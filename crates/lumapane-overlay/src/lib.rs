@@ -7,6 +7,7 @@ pub mod anchors;
 pub mod border;
 pub mod crop;
 pub mod d2d;
+pub mod interact;
 pub mod layered_hwnd;
 pub mod pip;
 pub mod toolbar;
@@ -31,6 +32,15 @@ pub use crop::{
 pub use d2d::{
     d2d_color_from_hex, d2d_color_rgba, D2dContext, PixelSize, PremultipliedDibSurface,
     MAX_DIB_DIMENSION_PX,
+};
+pub use interact::{
+    classify_smart_drag_target, compute_magnifier_screen_rect, inverse_map_pip_to_source,
+    is_edit_like_class, is_ibeam_cursor_active_for_window, is_text_editable_or_selectable_class,
+    pack_client_lparam, resolve_deepest_child_control, InverseMappedPoint, MagnifierOverlay,
+    PipInteractController, ResolvedChildControl, SmartDragClassification,
+    MAGNIFIER_CAPTURE_MIN_INTERVAL_MS, MAGNIFIER_CURSOR_OFFSET_DIP, MAGNIFIER_MAX_SIZE_PX,
+    MAGNIFIER_MAX_ZOOM, MAGNIFIER_MIN_SIZE_PX, MAGNIFIER_MIN_ZOOM, MAGNIFIER_OVERLAY_CLASS_SUFFIX,
+    MAX_CHILD_RESOLVE_DEPTH,
 };
 pub use layered_hwnd::{
     LayeredInputEvent, LayeredSurfaceWindow, LayeredWindowOptions, OverlayMouseButton,

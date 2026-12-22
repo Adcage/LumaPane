@@ -69,7 +69,7 @@
 - [x] **Task 12** (Stage 3): 实现桌面悬浮锚点（`AnchorOverlayManager`）—— Z-Order 三维分级、多键手势与 COM 拖拽唤起
 - [x] **Task 13** (Stage 4): 实现高帧率 PiP 悬浮小窗（DWM Thumbnail + 冻结帧 + 原窗口保活隐藏 + 顶部微控栏）
 - [x] **Task 14** (Stage 4): 实现区块边缘智能吸附局部裁剪器（`CropSelectorOverlay`）
-- [ ] **Task 15** (Stage 4): 实现 PiP Interact 穿透操控管线、光标跟随放大镜与 Smart Drag 智能拖拽
+- [x] **Task 15** (Stage 4): 实现 PiP Interact 穿透操控管线、光标跟随放大镜与 Smart Drag 智能拖拽
 - [ ] **Task 16** (Stage 5): 搭建 WGC 单窗零拷贝 → Direct3D 11 + DirectComposition 穿透滤镜覆盖层管线
 - [ ] **Task 17** (Stage 5): 编写 HLSL 着色器实现智能暗黑模式（图片原色保护）与三层语义分割毛玻璃模式
 - [ ] **Task 18** (Stage 5): 实现基于 `WDA_EXCLUDEFROMCAPTURE` 底层采样的 PiP 与悬浮锚点自动避让（Auto-Move）
