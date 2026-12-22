@@ -65,7 +65,7 @@
 - [x] **Task 8** (Stage 2): 实现独立 Win32 内核消息泵线程、`HWND_MESSAGE` 唤醒与 `SetWinEventHook` 调度器
 - [x] **Task 9** (Stage 3): 搭建 Direct2D + 32 位预乘 Alpha DIB + `UpdateLayeredWindow` 通用分层窗口底座
 - [x] **Task 10** (Stage 3): 实现置顶圆角高亮外框（`BorderOverlay`）与紧贴后置防切菜单 Z-Order 算法
-- [ ] **Task 11** (Stage 3): 实现窗口顶部无抢焦点悬浮工具栏（`HoverToolbarOverlay`）与二级悬停滑块子面板
+- [x] **Task 11** (Stage 3): 实现窗口顶部无抢焦点悬浮工具栏（`HoverToolbarOverlay`）与二级悬停滑块子面板
 - [ ] **Task 12** (Stage 3): 实现桌面悬浮锚点（`AnchorOverlayManager`）—— Z-Order 三维分级、多键手势与 COM 拖拽唤起
 - [ ] **Task 13** (Stage 4): 实现高帧率 PiP 悬浮小窗（DWM Thumbnail + 冻结帧 + 原窗口保活隐藏 + 顶部微控栏）
 - [ ] **Task 14** (Stage 4): 实现区块边缘智能吸附局部裁剪器（`CropSelectorOverlay`）

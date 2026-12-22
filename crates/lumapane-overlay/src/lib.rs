@@ -6,6 +6,7 @@
 pub mod border;
 pub mod d2d;
 pub mod layered_hwnd;
+pub mod toolbar;
 
 pub use border::{
     compute_border_geometry, BorderGeometry, BorderOverlayManager, BorderRenderCacheKey,
@@ -17,6 +18,11 @@ pub use d2d::{
 pub use layered_hwnd::{
     LayeredInputEvent, LayeredSurfaceWindow, LayeredWindowOptions, OverlayMouseButton,
     MAX_INPUT_QUEUE_CAPACITY,
+};
+pub use toolbar::{
+    compute_center_arrow_hotzone, compute_trigger_hotzone, HoverToolbarOverlay,
+    OverlayFeatureFlags, PipSubPanelItem, ToolbarCommand, ToolbarSubPanelKind, ToolbarTargetState,
+    TOOLBAR_GRACE_PERIOD_MS,
 };
 
 /// Returns the crate semantic version compiled into this binary.
