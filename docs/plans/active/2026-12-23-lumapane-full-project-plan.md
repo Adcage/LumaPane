@@ -34,6 +34,52 @@
    - **Stage 6（Task 19 ~ 21）**：Tauri v2 零 WebView2 常驻宿主壳、全局热键与五大批量宏、以及 React 19 + `shadcn/ui` + Mica 八大设置中心页面完整联调
    - **Stage 7（Task 22 ~ 24）**：真实浏览器/WebView2 连点回归（`/tests/browser/`）、原生桌面靶机 + Windows 系统应用（如 `notepad.exe`）真实点击 E2E 验收（`crates/lumapane-e2e`）、Release 构建与最终证据报告归档
 
+### 0.1 防上下文压缩跑偏协议 & 按阶段按需读档路由表
+
+> **长任务防失忆铁律**：在跨小时自动续轮或发生上下文压缩（Compaction）后，**严禁凭残存记忆猜进度，也严禁一次性通读全仓所有文档撑爆上下文**！每一轮唤醒或压缩恢复后固定执行以下 3 步定位：
+> 1. 执行 `git status --short` 与 `git log -n 5 --oneline`；
+> 2. 读取**本文件第 1 ~ 125 行**（即下方「24 任务实时执行台账」与本读档路由表）+ [.agent-memory/MEMORY.md](<../../../.agent-memory/MEMORY.md>)，锁定第一个状态为 `[ ]` 或 `[~]` 的 `Task N`；
+> 3. **仅按下方路由表按需局部读取**当前 `Task N` 正文段落及该阶段绑定的设计文档章节（绝不重读已完成阶段的细节，绝不把未完成功能擅自挪入 `docs/features/backlog.md` 逃避实现！）：
+
+| 当前所处阶段 | 仅需读取的规范与设计章节（按需精准读取） | 阶段收尾必须同步回写的文档 |
+| --- | --- | --- |
+| **Stage 1 (Task 1~4)** | [.agent/code-map.md](<../../../.agent/code-map.md>)、[Phase 1 设计第 2 & 6 节](<../../design/2026-12-23-phase1-core-architecture-design.md>)、[Phase 2~4 设计第 1 & 2.3 节](<../../design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>) | 本台账勾选 `[x]` + 更新 `.agent/code-map.md` 已初始化状态 |
+| **Stage 2 (Task 5~8)** | [Phase 1 设计第 3, 4 & 7 节](<../../design/2026-12-23-phase1-core-architecture-design.md>)（双线程通信、状态注册表、崩溃账本、DPI 与提权自启） | 本台账勾选 `[x]` + 如有 Win32 踩坑记入 `.agent-memory/MEMORY.md` |
+| **Stage 3 (Task 9~12)** | [Phase 1 设计第 5 节](<../../design/2026-12-23-phase1-core-architecture-design.md>)（置顶圆角外框后置 Z 序）、[Phase 2~4 设计第 2.1 & 2.2 节](<../../design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>)（悬浮条、锚点与 `IDropTarget`） | 本台账勾选 `[x]` + 更新 `.agent/code-map.md` 浮层入口 |
+| **Stage 4 (Task 13~15)** | [docs/product-spec.md 第 2.4 节](<../../product-spec.md>)、[Phase 2~4 设计第 3 节](<../../design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>)（PiP 保活隐藏、吸附裁剪、Interact 放大镜与 Smart Drag） | 本台账勾选 `[x]` |
+| **Stage 5 (Task 16~18)** | [docs/product-spec.md 第 2.6~2.8 节](<../../product-spec.md>)、[Phase 2~4 设计第 4 节](<../../design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>)（WGC→D3D11 HLSL 暗黑/毛玻璃、`WDA_EXCLUDEFROMCAPTURE` 自动避让） | 本台账勾选 `[x]` + 记录 D3D11/WGC 注意事项至 `MEMORY.md` |
+| **Stage 6 (Task 19~21)** | [.agent/frontend-rules.md](<../../../.agent/frontend-rules.md>)、[docs/product-spec.md 第 3 节](<../../product-spec.md>)、[Phase 1 设计第 3.4 & 8 节](<../../design/2026-12-23-phase1-core-architecture-design.md>) | 本台账勾选 `[x]` + **实时更新 `.agent/frontend-rules.md` 共享组件登记表** |
+| **Stage 7 (Task 22~24)** | [tests/browser/README.md](<../../../tests/browser/README.md>)、[Phase 2~4 设计第 5 节](<../../design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>)、[docs/product-spec.md 全文逐项核对](<../../product-spec.md>)、[docs/plans/README.md 归档五步法](<../README.md>) | 写 `docs/plans/reports/` 证据报告 + 将本计划 `git mv` 至 `completed/` + 更新 `docs/plans/README.md` |
+
+### 0.2 24 任务实时执行台账（上下文压缩恢复唯一进度锚点）
+
+> **强制更新纪律**：开始某任务时可将 `[ ]` 改为 `[~]`；该任务测试与 `pnpm check` 全绿准备提交 Git 时，**必须在同一次 Commit 内将对应行改为 `[x]`**。严禁跨过失败测试勾选 `[x]`！
+
+- [ ] **Task 1** (Stage 1): 初始化 Cargo Workspace 五包骨架与 React 19 + Vite + Tailwind v4 前端工程
+- [ ] **Task 2** (Stage 1): 实现全量 `AppConfig` v1 Schema、边界校验与原子 JSON 持久化（`lumapane-core`）
+- [ ] **Task 3** (Stage 1): 实现快捷键规范化冲突引擎、单应用规则匹配器与崩溃恢复账本模型（`lumapane-core`）
+- [ ] **Task 4** (Stage 1): 落地 Rust 双路脱敏滚动日志底座与前端唯一日志 / Tauri IPC 网关
+- [ ] **Task 5** (Stage 2): 实现 DWM 窗口几何/圆角/Cloak/全屏探测与运行中应用图标枚举器（`lumapane-win32`）
+- [ ] **Task 6** (Stage 2): 实现 `WindowStateRegistry` 外部窗口状态机与 `recovery_ledger.json` 崩溃对账恢复
+- [ ] **Task 7** (Stage 2): 实现按需启停悬停透明度渐显定时器与 UIPI 提权 / 计划任务静默自启（`lumapane-win32`）
+- [ ] **Task 8** (Stage 2): 实现独立 Win32 内核消息泵线程、`HWND_MESSAGE` 唤醒与 `SetWinEventHook` 调度器
+- [ ] **Task 9** (Stage 3): 搭建 Direct2D + 32 位预乘 Alpha DIB + `UpdateLayeredWindow` 通用分层窗口底座
+- [ ] **Task 10** (Stage 3): 实现置顶圆角高亮外框（`BorderOverlay`）与紧贴后置防切菜单 Z-Order 算法
+- [ ] **Task 11** (Stage 3): 实现窗口顶部无抢焦点悬浮工具栏（`HoverToolbarOverlay`）与二级悬停滑块子面板
+- [ ] **Task 12** (Stage 3): 实现桌面悬浮锚点（`AnchorOverlayManager`）—— Z-Order 三维分级、多键手势与 COM 拖拽唤起
+- [ ] **Task 13** (Stage 4): 实现高帧率 PiP 悬浮小窗（DWM Thumbnail + 冻结帧 + 原窗口保活隐藏 + 顶部微控栏）
+- [ ] **Task 14** (Stage 4): 实现区块边缘智能吸附局部裁剪器（`CropSelectorOverlay`）
+- [ ] **Task 15** (Stage 4): 实现 PiP Interact 穿透操控管线、光标跟随放大镜与 Smart Drag 智能拖拽
+- [ ] **Task 16** (Stage 5): 搭建 WGC 单窗零拷贝 → Direct3D 11 + DirectComposition 穿透滤镜覆盖层管线
+- [ ] **Task 17** (Stage 5): 编写 HLSL 着色器实现智能暗黑模式（图片原色保护）与三层语义分割毛玻璃模式
+- [ ] **Task 18** (Stage 5): 实现基于 `WDA_EXCLUDEFROMCAPTURE` 底层采样的 PiP 与悬浮锚点自动避让（Auto-Move）
+- [ ] **Task 19** (Stage 6): 完成 `src-tauri` 宿主组装 —— 零 WebView2 启动、托盘、热键/批量宏、按需建毁 Mica 设置窗与全量 IPC
+- [ ] **Task 20** (Stage 6): 构建 React 19 + `shadcn/ui` 基础原语层、领域业务组件库与 50ms 防抖 Zustand Store
+- [ ] **Task 21** (Stage 6): 完整实现设置中心左侧云母导航壳与全部八大功能设置页面
+- [ ] **Task 22** (Stage 7): 编写并实跑 `/tests/browser/` 设置中心八大页面真实浏览器与 Live IPC 连点测试套件
+- [ ] **Task 23** (Stage 7): 构建并实跑 `crates/lumapane-e2e` 原生桌面靶机 + `notepad.exe` 系统应用真实点击 E2E 套件
+- [ ] **Task 24** (Stage 7): Release 优化构建、全量门禁总验收、规范文档同步与交付报告归档
+
 ---
 
 ## Stage 1：工程脚手架、全量核心模型（`lumapane-core`）与日志/IPC 底座
