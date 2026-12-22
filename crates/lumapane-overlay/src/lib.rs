@@ -7,6 +7,7 @@ pub mod anchors;
 pub mod border;
 pub mod d2d;
 pub mod layered_hwnd;
+pub mod pip;
 pub mod toolbar;
 
 pub use anchors::{
@@ -25,6 +26,13 @@ pub use d2d::{
 pub use layered_hwnd::{
     LayeredInputEvent, LayeredSurfaceWindow, LayeredWindowOptions, OverlayMouseButton,
     MAX_INPUT_QUEUE_CAPACITY,
+};
+pub use pip::{
+    compute_aspect_locked_corner_resize, compute_crop_pixel_rect, compute_hover_zoom_rect,
+    hit_test_pip_corner, DwmThumbnailGuard, PipCommand, PipCorner, PipHostInputEvent,
+    PipHostWindow, PipManager, PipMiniBarButton, PipSessionSnapshot, PIP_CORNER_HIT_SIZE_DIP,
+    PIP_DEFAULT_MAX_WIDTH_DIP, PIP_DEFAULT_MIN_WIDTH_DIP, PIP_DRAG_THRESHOLD_DIP, PIP_GHOST_ALPHA,
+    PIP_HOST_CLASS_NAME, PIP_MINIBAR_CLASS_SUFFIX, PIP_MIN_WIDTH_DIP, PIP_RESCUE_TOP_ZONE_DIP,
 };
 pub use toolbar::{
     compute_center_arrow_hotzone, compute_trigger_hotzone, HoverToolbarOverlay,

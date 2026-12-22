@@ -8,6 +8,6 @@ description = "Native Direct2D/D3D11/DirectComposition non-activating overlays f
 [dependencies]
 lumapane-core = { path = "../lumapane-core" }
 lumapane-win32 = { path = "../lumapane-win32" }
-windows = { workspace = true, features = ["Foundation_Numerics", "Win32_System_SystemServices"] }
+windows = { workspace = true, features = ["Foundation_Numerics", "Win32_Storage_Xps", "Win32_System_SystemServices"] }
 tracing = { workspace = true }
 thiserror = { workspace = true }
