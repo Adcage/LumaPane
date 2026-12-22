@@ -36,7 +36,7 @@
 | Win32 钩子与内核消息泵 | `crates/lumapane-win32/src/hook/` | 独立线程 `GetMessageW` 循环、`HWND_MESSAGE` 指令唤醒窗与 `SetWinEventHook`；**严禁**全仓任何位置挂载 `WH_MOUSE_LL` / `WH_KEYBOARD_LL`（`ARCH001`） |
 | DWM 窗口几何与可见性探测 | `crates/lumapane-win32/src/window/` | 统一封装 `DWMWA_EXTENDED_FRAME_BOUNDS`、`DWMWA_CLOAKED`、`DWMWA_WINDOW_CORNER_PREFERENCE` 与全屏判定；禁止裸用带阴影偏移的 `GetWindowRect` 画贴合浮层 |
 | 原生浮层生命周期与渲染 | `crates/lumapane-overlay/src/` | 唯一 `OverlayManager`（`target_hwnd -> WindowAttachments`）与 Direct2D 分层绘制；移动窗口仅 `SetWindowPos` 零像素重绘 |
-| Rust 结构化脱敏日志底座 | `src-tauri/src/logging.rs`（及各 Crate `tracing` 宏） | 唯一 `tracing-subscriber` + `tracing-appender` 初始化入口；业务源码严禁裸调 `println!` / `eprintln!` / `dbg!`（`LOG001`） |
-| 前端唯一 Tauri IPC 通信层 | `src/lib/ipc/` | 唯一允许导入 `@tauri-apps/api/*`（`invoke` / `listen`）及封装错误归一化的目录；`pages/`、`components/`、`hooks/`、`stores/` 严禁直引 `@tauri-apps/api` 或裸调 `fetch`（`FE001` / `ARCH001`） |
-| 前端结构化日志诊断入口 | `src/lib/logger.ts` | 前端唯一受控日志与全局异常上报封装；业务组件严禁裸调 `console.log`（`LOG001`） |
+| Rust 结构化脱敏日志底座 | `src-tauri/src/logging.rs`（及各 Crate `tracing` 宏） | 唯一 `tracing-subscriber` + `tracing-appender` 双路初始化入口（按日滚动 `lumapane.log` + 开发态 stdout）、`LogGuard`、`redact_sensitive_text` 与 `sanitize_json_value` 敏感词掩码/长文本截断；业务源码严禁裸调 `println!` / `eprintln!` / `dbg!`（`LOG001`） |
+| 前端唯一 Tauri IPC 通信层 | `src/lib/ipc/{types,mock,client,index}.ts` | 唯一允许导入 `@tauri-apps/api/*`（`invoke` / `listen`）及封装错误归一化（`LumaPaneIpcError`）的目录；`types.ts` 1:1 镜像 `lumapane-core` 契约，`mock.ts` 提供纯浏览器状态化回退与 `window.__LUMAPANE_MOCK_STATE__` 观测，`client.ts`/`index.ts` 统一收口 `ipcClient`；`pages/`、`components/`、`hooks/`、`stores/` 严禁直引 `@tauri-apps/api` 或裸调 `fetch`（`FE001` / `ARCH001`） |
+| 前端结构化日志诊断入口 | `src/lib/logger.ts` | 前端唯一受控结构化日志（`createLogger`）、深层敏感字段 `[REDACTED]` 脱敏与长字符串截断（`sanitizeForLog`）及幂等全局异常捕获（`installGlobalErrorHandlers`）；业务组件严禁裸调 `console.log`（`LOG001`） |
 | 前端基础无头 UI 封装层 | `src/components/ui/` | 唯一允许直接导入 `@radix-ui/*` 原语的目录（`FE002`），统一收口 `shadcn/ui` 变体、焦点态与过渡动效 |

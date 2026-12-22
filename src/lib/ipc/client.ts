@@ -1,0 +1,311 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+
+import { createLogger } from '../logger';
+import { getBrowserMockBackend } from './mock';
+import {
+  LumaPaneIpcError,
+  type AppConfig,
+  type AppConfigPatch,
+  type BatchMacroAction,
+  type IpcErrorPayload,
+  type PatchConfigResult,
+  type RestoreWindowsResult,
+  type RunningAppInfo,
+  type RuntimeStatus,
+  type SavedAppProfile,
+} from './types';
+
+const CONFIG_UPDATED_EVENT = 'config-updated';
+
+const ipcLogger = createLogger('ipc');
+let clientTraceSeq = 1;
+
+function generateClientTraceId(): string {
+  const seq = clientTraceSeq++;
+  return `lp-fe-${Date.now().toString(16)}-${seq.toString(16).padStart(4, '0')}`;
+}
+
+const DEFAULT_ERROR_MESSAGES: Record<string, string> = {
+  UAC_CANCELLED: '已取消管理员权限提升请求',
+  VALIDATION_ERROR: '配置参数校验失败，请检查输入项后重试',
+  IO_ERROR: '配置文件读写失败，请检查目录读写权限',
+  JSON_ERROR: 'JSON 配置格式错误，请核对文件内容',
+  IPC_ERROR: '与后台服务通信失败，请重试',
+  IPC_UNKNOWN_ERROR: '发生未知通信错误，请查看诊断日志',
+};
+
+function defaultMessageForCode(code: string): string {
+  return DEFAULT_ERROR_MESSAGES[code] ?? '后台操作执行失败，请查看诊断日志';
+}
+
+function extractPayloadFromRecord(
+  record: Record<string, unknown>,
+  fallbackTraceId: string,
+): IpcErrorPayload | null {
+  const rawCode = typeof record.code === 'string' && record.code.trim().length > 0
+    ? record.code.trim()
+    : undefined;
+  const rawMessage = typeof record.message === 'string' ? record.message.trim() : undefined;
+  const rawTraceId =
+    typeof record.traceId === 'string' && record.traceId.trim().length > 0
+      ? record.traceId.trim()
+      : typeof record.trace_id === 'string' && record.trace_id.trim().length > 0
+        ? record.trace_id.trim()
+        : undefined;
+
+  if (!rawCode && !rawMessage && !rawTraceId) {
+    return null;
+  }
+
+  const code = rawCode ?? 'IPC_ERROR';
+  const message =
+    rawMessage && rawMessage.length > 0 ? rawMessage : defaultMessageForCode(code);
+
+  return {
+    code,
+    message,
+    traceId: rawTraceId ?? fallbackTraceId,
+    details: 'details' in record ? record.details : undefined,
+  };
+}
+
+export function normalizeIpcError(
+  err: unknown,
+  fallbackTraceId: string = generateClientTraceId(),
+): LumaPaneIpcError {
+  if (err instanceof LumaPaneIpcError) {
+    return err;
+  }
+
+  if (typeof err === 'string') {
+    const trimmed = err.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const payload = extractPayloadFromRecord(
+            parsed as Record<string, unknown>,
+            fallbackTraceId,
+          );
+          if (payload) {
+            return new LumaPaneIpcError(payload);
+          }
+        }
+      } catch {
+        // Fall through to plain string message
+      }
+    }
+
+    return new LumaPaneIpcError({
+      code: 'IPC_ERROR',
+      message: trimmed.length > 0 ? trimmed : defaultMessageForCode('IPC_ERROR'),
+      traceId: fallbackTraceId,
+    });
+  }
+
+  if (err && typeof err === 'object') {
+    const payload = extractPayloadFromRecord(
+      err as Record<string, unknown>,
+      fallbackTraceId,
+    );
+    if (payload) {
+      return new LumaPaneIpcError(payload);
+    }
+
+    if (err instanceof Error) {
+      return new LumaPaneIpcError({
+        code: 'IPC_ERROR',
+        message:
+          err.message.trim().length > 0 ? err.message : defaultMessageForCode('IPC_ERROR'),
+        traceId: fallbackTraceId,
+      });
+    }
+  }
+
+  return new LumaPaneIpcError({
+    code: 'IPC_UNKNOWN_ERROR',
+    message: defaultMessageForCode('IPC_UNKNOWN_ERROR'),
+    traceId: fallbackTraceId,
+  });
+}
+
+export function isTauriRuntime(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
+}
+
+function getInjectedBridge() {
+  if (typeof window === 'undefined') {
+    return undefined;
+  }
+  return window.__LUMAPANE_IPC_BRIDGE__;
+}
+
+async function callCommand<T>(
+  command: string,
+  args: Record<string, unknown> | undefined,
+  mockExecutor: () => Promise<T>,
+): Promise<T> {
+  const traceId = generateClientTraceId();
+
+  try {
+    const bridge = getInjectedBridge();
+    if (bridge) {
+      return args !== undefined
+        ? await bridge.invoke<T>(command, args)
+        : await bridge.invoke<T>(command);
+    }
+
+    if (isTauriRuntime()) {
+      return args !== undefined
+        ? await invoke<T>(command, args)
+        : await invoke<T>(command);
+    }
+
+    return await mockExecutor();
+  } catch (err) {
+    const normalized = normalizeIpcError(err, traceId);
+    ipcLogger.error(command, normalized, {
+      traceId: normalized.traceId,
+      code: normalized.code,
+    });
+    throw normalized;
+  }
+}
+
+export interface LumaPaneIpcClient {
+  getConfig(): Promise<AppConfig>;
+  patchConfig(patch: AppConfigPatch): Promise<PatchConfigResult>;
+  resetConfig(): Promise<PatchConfigResult>;
+  exportConfigJson(): Promise<string>;
+  importConfigJson(rawJson: string): Promise<PatchConfigResult>;
+  getRuntimeStatus(): Promise<RuntimeStatus>;
+  listRunningApps(): Promise<RunningAppInfo[]>;
+  saveAppProfile(profile: SavedAppProfile): Promise<AppConfig>;
+  deleteAppProfile(profileId: string): Promise<AppConfig>;
+  requestAdminRestart(): Promise<void>;
+  restoreAllWindows(): Promise<RestoreWindowsResult>;
+  triggerBatchMacro(action: BatchMacroAction): Promise<void>;
+  onConfigUpdated(handler: (config: AppConfig) => void): Promise<() => void>;
+}
+
+export const ipcClient: LumaPaneIpcClient = {
+  getConfig(): Promise<AppConfig> {
+    return callCommand('get_config', undefined, () => getBrowserMockBackend().getConfig());
+  },
+
+  patchConfig(patch: AppConfigPatch): Promise<PatchConfigResult> {
+    return callCommand('patch_config', { patch }, () =>
+      getBrowserMockBackend().patchConfig(patch),
+    );
+  },
+
+  resetConfig(): Promise<PatchConfigResult> {
+    return callCommand('reset_config', undefined, () =>
+      getBrowserMockBackend().resetConfig(),
+    );
+  },
+
+  exportConfigJson(): Promise<string> {
+    return callCommand('export_config_json', undefined, () =>
+      getBrowserMockBackend().exportConfigJson(),
+    );
+  },
+
+  importConfigJson(rawJson: string): Promise<PatchConfigResult> {
+    return callCommand('import_config_json', { rawJson }, () =>
+      getBrowserMockBackend().importConfigJson(rawJson),
+    );
+  },
+
+  getRuntimeStatus(): Promise<RuntimeStatus> {
+    return callCommand('get_runtime_status', undefined, () =>
+      getBrowserMockBackend().getRuntimeStatus(),
+    );
+  },
+
+  listRunningApps(): Promise<RunningAppInfo[]> {
+    return callCommand('list_running_apps', undefined, () =>
+      getBrowserMockBackend().listRunningApps(),
+    );
+  },
+
+  saveAppProfile(profile: SavedAppProfile): Promise<AppConfig> {
+    return callCommand('save_app_profile', { profile }, () =>
+      getBrowserMockBackend().saveAppProfile(profile),
+    );
+  },
+
+  deleteAppProfile(profileId: string): Promise<AppConfig> {
+    return callCommand('delete_app_profile', { profileId }, () =>
+      getBrowserMockBackend().deleteAppProfile(profileId),
+    );
+  },
+
+  requestAdminRestart(): Promise<void> {
+    return callCommand('request_admin_restart', undefined, () =>
+      getBrowserMockBackend().requestAdminRestart(),
+    );
+  },
+
+  restoreAllWindows(): Promise<RestoreWindowsResult> {
+    return callCommand('restore_all_windows', undefined, () =>
+      getBrowserMockBackend().restoreAllWindows(),
+    );
+  },
+
+  triggerBatchMacro(action: BatchMacroAction): Promise<void> {
+    return callCommand('trigger_batch_macro', { action }, () =>
+      getBrowserMockBackend().triggerBatchMacro(action),
+    );
+  },
+
+  async onConfigUpdated(handler: (config: AppConfig) => void): Promise<() => void> {
+    const traceId = generateClientTraceId();
+    try {
+      const bridge = getInjectedBridge();
+      if (bridge?.listen) {
+        return await bridge.listen<AppConfig>(CONFIG_UPDATED_EVENT, handler);
+      }
+
+      if (isTauriRuntime()) {
+        return await listen<AppConfig>(CONFIG_UPDATED_EVENT, (event) => {
+          handler(event.payload);
+        });
+      }
+
+      return await getBrowserMockBackend().onConfigUpdated(handler);
+    } catch (err) {
+      const normalized = normalizeIpcError(err, traceId);
+      ipcLogger.error('on_config_updated', normalized, {
+        traceId: normalized.traceId,
+        code: normalized.code,
+      });
+      throw normalized;
+    }
+  },
+};
+
+export const getConfig = (): Promise<AppConfig> => ipcClient.getConfig();
+export const patchConfig = (patch: AppConfigPatch): Promise<PatchConfigResult> =>
+  ipcClient.patchConfig(patch);
+export const resetConfig = (): Promise<PatchConfigResult> => ipcClient.resetConfig();
+export const exportConfigJson = (): Promise<string> => ipcClient.exportConfigJson();
+export const importConfigJson = (rawJson: string): Promise<PatchConfigResult> =>
+  ipcClient.importConfigJson(rawJson);
+export const getRuntimeStatus = (): Promise<RuntimeStatus> => ipcClient.getRuntimeStatus();
+export const listRunningApps = (): Promise<RunningAppInfo[]> => ipcClient.listRunningApps();
+export const saveAppProfile = (profile: SavedAppProfile): Promise<AppConfig> =>
+  ipcClient.saveAppProfile(profile);
+export const deleteAppProfile = (profileId: string): Promise<AppConfig> =>
+  ipcClient.deleteAppProfile(profileId);
+export const requestAdminRestart = (): Promise<void> => ipcClient.requestAdminRestart();
+export const restoreAllWindows = (): Promise<RestoreWindowsResult> =>
+  ipcClient.restoreAllWindows();
+export const triggerBatchMacro = (action: BatchMacroAction): Promise<void> =>
+  ipcClient.triggerBatchMacro(action);
+export const onConfigUpdated = (handler: (config: AppConfig) => void): Promise<() => void> =>
+  ipcClient.onConfigUpdated(handler);

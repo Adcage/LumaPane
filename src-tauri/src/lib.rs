@@ -3,6 +3,8 @@
 //! Coordinates the native Rust core crates and manages the on-demand settings
 //! WebView2 window lifecycle without keeping any WebView2 resident at startup.
 
+pub mod logging;
+
 /// Starts the LumaPane host application runtime.
 ///
 /// # Panics
