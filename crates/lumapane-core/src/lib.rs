@@ -6,6 +6,10 @@
 
 pub mod config;
 pub mod error;
+pub mod hotkey;
+pub mod ledger;
+pub mod protocol;
+pub mod rules;
 pub mod store;
 
 pub use config::{
@@ -16,6 +20,18 @@ pub use config::{
     TopmostConfig, CURRENT_SCHEMA_VERSION,
 };
 pub use error::{CoreError, CoreResult};
+pub use hotkey::{
+    analyze_hotkeys_config, normalize_hotkeys_config, parse_and_normalize_hotkey, HotkeyAction,
+    HotkeyBindState, HotkeyModifiers, ParsedHotkey,
+};
+pub use ledger::{
+    OriginalWindowSnapshot, RecoveryLedger, RecoveryLedgerStore, RectI32, LEDGER_SCHEMA_VERSION,
+};
+pub use protocol::{
+    BatchMacroAction, ForegroundAction, GpuAdapterInfo, HwndId, IpcError, KernelCommand,
+    KernelStats, PatchConfigResult, RunningAppInfo, RuntimeStatus, WindowAction,
+};
+pub use rules::{normalize_exe_name, AppRuleEngine, CompiledAppRules, WindowMatchTarget};
 pub use store::{atomic_write_json, resolve_data_paths, ConfigStore, DataPaths};
 
 /// Returns the crate semantic version compiled into this binary.
