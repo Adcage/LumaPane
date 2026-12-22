@@ -4,6 +4,26 @@
 //! window inspection, authoritative `WindowStateRegistry`, and crash recovery
 //! ledger without depending on Tauri or WebView2.
 
+pub mod apps;
+pub mod dpi;
+pub mod error;
+pub mod window;
+
+pub use apps::{enumerate_running_apps, extract_window_or_exe_icon_data_url};
+pub use dpi::{
+    get_dpi_for_hwnd, get_monitor_bounds_for_hwnd, get_virtual_screen_bounds, hwnd_from_id,
+    id_from_hwnd, scale_dip_to_px, scale_dip_to_px_f32, MonitorBounds, BASE_DPI,
+};
+pub use error::{Win32Error, Win32Result};
+pub use window::{
+    enumerate_visible_top_level_windows, get_caption_minimize_rect, get_extended_frame_bounds,
+    get_window_class_name, get_window_process_info, get_window_rect_raw, get_window_title,
+    is_eligible_target_window, is_eligible_target_window_with_pid_policy,
+    is_shell_or_system_blacklisted_class, is_valid_window, is_window_cloaked, is_window_fullscreen,
+    is_window_maximized, is_window_minimized, is_window_visible, is_windows_11_or_newer,
+    query_window_corner_kind, WindowCornerKind, WindowProcessInfo, LUMAPANE_OVERLAY_CLASS_PREFIX,
+};
+
 /// Returns the crate semantic version compiled into this binary.
 #[must_use]
 pub fn crate_version() -> &'static str {

@@ -59,7 +59,7 @@
 - [x] **Task 2** (Stage 1): 实现全量 `AppConfig` v1 Schema、边界校验与原子 JSON 持久化（`lumapane-core`）
 - [x] **Task 3** (Stage 1): 实现快捷键规范化冲突引擎、单应用规则匹配器与崩溃恢复账本模型（`lumapane-core`）
 - [x] **Task 4** (Stage 1): 落地 Rust 双路脱敏滚动日志底座与前端唯一日志 / Tauri IPC 网关
-- [ ] **Task 5** (Stage 2): 实现 DWM 窗口几何/圆角/Cloak/全屏探测与运行中应用图标枚举器（`lumapane-win32`）
+- [x] **Task 5** (Stage 2): 实现 DWM 窗口几何/圆角/Cloak/全屏探测与运行中应用图标枚举器（`lumapane-win32`）
 - [ ] **Task 6** (Stage 2): 实现 `WindowStateRegistry` 外部窗口状态机与 `recovery_ledger.json` 崩溃对账恢复
 - [ ] **Task 7** (Stage 2): 实现按需启停悬停透明度渐显定时器与 UIPI 提权 / 计划任务静默自启（`lumapane-win32`）
 - [ ] **Task 8** (Stage 2): 实现独立 Win32 内核消息泵线程、`HWND_MESSAGE` 唤醒与 `SetWinEventHook` 调度器

@@ -1,0 +1,592 @@
+//! Authoritative DWM window geometry, cloaking, rounded corners, caption hitboxes,
+//! process metadata, eligibility filtering, fullscreen detection, and Z-order enumeration.
+
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::sync::OnceLock;
+
+use lumapane_core::{normalize_exe_name, HwndId, RectI32};
+use windows::core::{s, w, PWSTR};
+use windows::Win32::Foundation::{
+    CloseHandle, BOOL, ERROR_INSUFFICIENT_BUFFER, HANDLE, LPARAM, RECT,
+};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CAPTION_BUTTON_BOUNDS, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWM_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    DWMWCP_ROUNDSMALL,
+};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetAncestor, GetClassNameW, GetWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, IsZoomed, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, WS_CAPTION,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+};
+
+use crate::dpi::{
+    get_dpi_for_hwnd, get_monitor_bounds_for_hwnd, hwnd_from_id, id_from_hwnd, scale_dip_to_px,
+    scale_dip_to_px_f32,
+};
+use crate::error::{Win32Error, Win32Result};
+
+/// Class name prefix reserved for LumaPane native overlay windows.
+pub const LUMAPANE_OVERLAY_CLASS_PREFIX: &str = "LumaPane.";
+
+const WINDOWS_11_MIN_BUILD: u32 = 22_000;
+
+static OS_BUILD_NUMBER: OnceLock<u32> = OnceLock::new();
+
+#[repr(C)]
+struct RtlOsVersionInfoW {
+    dw_os_version_info_size: u32,
+    dw_major_version: u32,
+    dw_minor_version: u32,
+    dw_build_number: u32,
+    dw_platform_id: u32,
+    sz_csd_version: [u16; 128],
+}
+
+type RtlGetVersionFn = unsafe extern "system" fn(*mut RtlOsVersionInfoW) -> i32;
+
+/// RAII wrapper ensuring Win32 kernel `HANDLE`s are always closed via `CloseHandle`.
+struct OwnedHandle(HANDLE);
+
+impl OwnedHandle {
+    fn raw(&self) -> HANDLE {
+        self.0
+    }
+}
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+/// Rounded corner profile reported for a top-level window on Windows 11+.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WindowCornerKind {
+    /// Standard Windows 11 window corner radius (8 DIP).
+    RoundDefault,
+    /// Compact corner radius requested via `DWMWCP_ROUNDSMALL` (4 DIP).
+    RoundSmall,
+    /// Square corners (Windows 10, maximized window, `DWMWCP_DONOTROUND`, or disabled adaptation).
+    Square,
+}
+
+impl WindowCornerKind {
+    /// Converts this corner profile to physical pixel radius at `dpi`.
+    #[must_use]
+    pub fn radius_px(self, dpi: u32) -> f32 {
+        match self {
+            Self::RoundDefault => scale_dip_to_px_f32(8.0, dpi),
+            Self::RoundSmall => scale_dip_to_px_f32(4.0, dpi),
+            Self::Square => 0.0,
+        }
+    }
+}
+
+/// Process ownership metadata resolved for a window handle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowProcessInfo {
+    /// Owning process identifier.
+    pub pid: u32,
+    /// Lowercase normalized executable filename (e.g. `"notepad.exe"`).
+    pub exe_name: String,
+    /// Full Win32 filesystem path to the owning executable image.
+    pub exe_path: String,
+}
+
+/// Returns `true` if `hwnd` is non-null and currently refers to an existing Win32 window.
+#[must_use]
+pub fn is_valid_window(hwnd: HwndId) -> bool {
+    hwnd.raw() != 0 && unsafe { IsWindow(hwnd_from_id(hwnd)).as_bool() }
+}
+
+/// Returns `true` if `hwnd` is valid and has the `WS_VISIBLE` flag set.
+#[must_use]
+pub fn is_window_visible(hwnd: HwndId) -> bool {
+    is_valid_window(hwnd) && unsafe { IsWindowVisible(hwnd_from_id(hwnd)).as_bool() }
+}
+
+/// Returns `true` if `hwnd` is valid and currently minimized (`IsIconic`).
+#[must_use]
+pub fn is_window_minimized(hwnd: HwndId) -> bool {
+    is_valid_window(hwnd) && unsafe { IsIconic(hwnd_from_id(hwnd)).as_bool() }
+}
+
+/// Returns `true` if `hwnd` is valid and currently maximized (`IsZoomed`).
+#[must_use]
+pub fn is_window_maximized(hwnd: HwndId) -> bool {
+    is_valid_window(hwnd) && unsafe { IsZoomed(hwnd_from_id(hwnd)).as_bool() }
+}
+
+/// Queries the raw Win32 `GetWindowRect` (which includes invisible DWM drop-shadow borders).
+pub fn get_window_rect_raw(hwnd: HwndId) -> Win32Result<RectI32> {
+    if !is_valid_window(hwnd) {
+        return Err(Win32Error::InvalidWindow(hwnd));
+    }
+
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hwnd_from_id(hwnd), &mut rect) }.map_err(|source| {
+        Win32Error::WinApi {
+            context: "GetWindowRect",
+            source,
+        }
+    })?;
+
+    Ok(rect_from_win32(rect))
+}
+
+/// Queries the visible DWM extended frame bounds without invisible resize shadows,
+/// falling back to [`get_window_rect_raw`] if DWM cannot provide a valid rectangle.
+pub fn get_extended_frame_bounds(hwnd: HwndId) -> Win32Result<RectI32> {
+    if !is_valid_window(hwnd) {
+        return Err(Win32Error::InvalidWindow(hwnd));
+    }
+
+    let mut rect = RECT::default();
+    let dwm_result = unsafe {
+        DwmGetWindowAttribute(
+            hwnd_from_id(hwnd),
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut rect as *mut RECT).cast::<c_void>(),
+            size_of::<RECT>() as u32,
+        )
+    };
+
+    if dwm_result.is_ok() {
+        let converted = rect_from_win32(rect);
+        if converted.width() > 0 && converted.height() > 0 {
+            return Ok(converted);
+        }
+    }
+
+    get_window_rect_raw(hwnd)
+}
+
+/// Returns `true` if DWM marks `hwnd` as cloaked (e.g. UWP background window or another virtual desktop).
+#[must_use]
+pub fn is_window_cloaked(hwnd: HwndId) -> bool {
+    if !is_valid_window(hwnd) {
+        return false;
+    }
+
+    let mut cloaked: u32 = 0;
+    let dwm_result = unsafe {
+        DwmGetWindowAttribute(
+            hwnd_from_id(hwnd),
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast::<c_void>(),
+            size_of::<u32>() as u32,
+        )
+    };
+
+    dwm_result.is_ok() && cloaked != 0
+}
+
+/// Queries the true Windows build number via `ntdll.dll!RtlGetVersion` (cached once)
+/// and returns `true` on Windows 11 (build 22000) or newer.
+#[must_use]
+pub fn is_windows_11_or_newer() -> bool {
+    let build = *OS_BUILD_NUMBER.get_or_init(query_os_build_number);
+    build >= WINDOWS_11_MIN_BUILD
+}
+
+fn query_os_build_number() -> u32 {
+    unsafe {
+        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else {
+            return 0;
+        };
+        let Some(proc_addr) = GetProcAddress(ntdll, s!("RtlGetVersion")) else {
+            return 0;
+        };
+        let rtl_get_version: RtlGetVersionFn = std::mem::transmute(proc_addr);
+
+        let mut info = RtlOsVersionInfoW {
+            dw_os_version_info_size: size_of::<RtlOsVersionInfoW>() as u32,
+            dw_major_version: 0,
+            dw_minor_version: 0,
+            dw_build_number: 0,
+            dw_platform_id: 0,
+            sz_csd_version: [0; 128],
+        };
+
+        if rtl_get_version(&mut info) == 0 {
+            info.dw_build_number
+        } else {
+            0
+        }
+    }
+}
+
+/// Determines the corner rounding profile for `hwnd` so overlays align with Windows 11 window frames.
+#[must_use]
+pub fn query_window_corner_kind(hwnd: HwndId, adapt_rounded: bool) -> WindowCornerKind {
+    if !adapt_rounded
+        || !is_valid_window(hwnd)
+        || is_window_maximized(hwnd)
+        || !is_windows_11_or_newer()
+    {
+        return WindowCornerKind::Square;
+    }
+
+    let mut preference = DWM_WINDOW_CORNER_PREFERENCE::default();
+    let dwm_result = unsafe {
+        DwmGetWindowAttribute(
+            hwnd_from_id(hwnd),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&mut preference as *mut DWM_WINDOW_CORNER_PREFERENCE).cast::<c_void>(),
+            size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        )
+    };
+
+    if dwm_result.is_err() {
+        return WindowCornerKind::RoundDefault;
+    }
+
+    match preference {
+        DWMWCP_DONOTROUND => WindowCornerKind::Square,
+        DWMWCP_ROUNDSMALL => WindowCornerKind::RoundSmall,
+        _ => WindowCornerKind::RoundDefault,
+    }
+}
+
+/// Computes the screen-space bounding box of a window's caption minimize button
+/// (using `DWMWA_CAPTION_BUTTON_BOUNDS` with a DPI-scaled fallback for custom titlebars).
+pub fn get_caption_minimize_rect(hwnd: HwndId) -> Win32Result<RectI32> {
+    let bounds = get_extended_frame_bounds(hwnd)?;
+    let raw = get_window_rect_raw(hwnd)?;
+    let dpi = get_dpi_for_hwnd(hwnd);
+
+    let mut caption_rect = RECT::default();
+    let dwm_result = unsafe {
+        DwmGetWindowAttribute(
+            hwnd_from_id(hwnd),
+            DWMWA_CAPTION_BUTTON_BOUNDS,
+            (&mut caption_rect as *mut RECT).cast::<c_void>(),
+            size_of::<RECT>() as u32,
+        )
+    };
+
+    if dwm_result.is_ok()
+        && caption_rect.right > caption_rect.left
+        && caption_rect.bottom > caption_rect.top
+    {
+        let screen_left = raw.left.saturating_add(caption_rect.left);
+        let screen_top = raw.top.saturating_add(caption_rect.top);
+        let screen_right = raw.left.saturating_add(caption_rect.right);
+        let screen_bottom = raw.top.saturating_add(caption_rect.bottom);
+        let cluster_width = screen_right.saturating_sub(screen_left);
+        let minimize_width = (cluster_width / 3).max(scale_dip_to_px(36.0, dpi));
+
+        return Ok(RectI32::new(
+            screen_left,
+            screen_top,
+            screen_left.saturating_add(minimize_width),
+            screen_bottom,
+        ));
+    }
+
+    let fallback_left = bounds.right.saturating_sub(scale_dip_to_px(145.0, dpi));
+    let fallback_right = bounds.right.saturating_sub(scale_dip_to_px(92.0, dpi));
+    let fallback_bottom = bounds
+        .top
+        .saturating_add(scale_dip_to_px(32.0, dpi))
+        .min(bounds.bottom);
+
+    Ok(RectI32::new(
+        fallback_left,
+        bounds.top,
+        fallback_right,
+        fallback_bottom,
+    ))
+}
+
+/// Reads the Win32 class name of `hwnd`, returning an empty string on failure.
+#[must_use]
+pub fn get_window_class_name(hwnd: HwndId) -> String {
+    if !is_valid_window(hwnd) {
+        return String::new();
+    }
+
+    let mut buf = [0u16; 257];
+    let len = unsafe { GetClassNameW(hwnd_from_id(hwnd), &mut buf) };
+    if len <= 0 {
+        return String::new();
+    }
+
+    let clamped = (len as usize).min(buf.len());
+    String::from_utf16_lossy(&buf[..clamped])
+}
+
+/// Reads the title text of `hwnd`, returning an empty string if untitled or invalid.
+#[must_use]
+pub fn get_window_title(hwnd: HwndId) -> String {
+    if !is_valid_window(hwnd) {
+        return String::new();
+    }
+
+    let raw = hwnd_from_id(hwnd);
+    let len = unsafe { GetWindowTextLengthW(raw) };
+    if len <= 0 {
+        return String::new();
+    }
+
+    let mut buf = vec![0u16; (len as usize).saturating_add(1)];
+    let copied = unsafe { GetWindowTextW(raw, &mut buf) };
+    if copied <= 0 {
+        return String::new();
+    }
+
+    let clamped = (copied as usize).min(buf.len());
+    String::from_utf16_lossy(&buf[..clamped])
+}
+
+/// Resolves the PID, full executable path, and normalized executable filename for `hwnd`.
+#[must_use]
+pub fn get_window_process_info(hwnd: HwndId) -> Option<WindowProcessInfo> {
+    if !is_valid_window(hwnd) {
+        return None;
+    }
+
+    let mut pid: u32 = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd_from_id(hwnd), Some(&mut pid));
+    }
+    if pid == 0 {
+        return None;
+    }
+
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+        .ok()
+        .map(OwnedHandle)?;
+
+    let mut buf = vec![0u16; 1024];
+    loop {
+        let mut size = buf.len() as u32;
+        let query_res = unsafe {
+            QueryFullProcessImageNameW(
+                handle.raw(),
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut size,
+            )
+        };
+
+        match query_res {
+            Ok(()) => {
+                let clamped = (size as usize).min(buf.len());
+                let exe_path = String::from_utf16_lossy(&buf[..clamped]);
+                let exe_name = normalize_exe_name(&exe_path);
+                return Some(WindowProcessInfo {
+                    pid,
+                    exe_name,
+                    exe_path,
+                });
+            }
+            Err(err) if err.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() => {
+                if buf.len() >= 32_768 {
+                    return None;
+                }
+                buf.resize(buf.len() * 2, 0);
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+/// Returns `true` if `class_name` belongs to Windows shell infrastructure or LumaPane overlays.
+#[must_use]
+pub fn is_shell_or_system_blacklisted_class(class_name: &str) -> bool {
+    matches!(
+        class_name,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "MultitaskingViewFrame"
+            | "Windows.UI.Core.CoreWindow"
+            | "XamlExplorerHostIslandWindow"
+            | "NotifyIconOverflowWindow"
+            | "TaskListThumbnailWnd"
+    ) || class_name.starts_with(LUMAPANE_OVERLAY_CLASS_PREFIX)
+}
+
+/// Evaluates whether `hwnd` is a valid, visible, non-cloaked top-level desktop target window,
+/// optionally excluding windows belonging to `excluded_pid`.
+#[must_use]
+pub fn is_eligible_target_window_with_pid_policy(
+    hwnd: HwndId,
+    excluded_pid: Option<u32>,
+) -> bool {
+    if !is_valid_window(hwnd) || !is_window_visible(hwnd) || is_window_cloaked(hwnd) {
+        return false;
+    }
+
+    let raw = hwnd_from_id(hwnd);
+
+    if let Some(excluded) = excluded_pid {
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(raw, Some(&mut pid));
+        }
+        if pid == 0 || pid == excluded {
+            return false;
+        }
+    }
+
+    let root = unsafe { GetAncestor(raw, GA_ROOT) };
+    if root != raw {
+        return false;
+    }
+
+    let ex_style = unsafe { GetWindowLongPtrW(raw, GWL_EXSTYLE) } as u32;
+    let has_app_window = (ex_style & WS_EX_APPWINDOW.0) != 0;
+    let has_tool_window = (ex_style & WS_EX_TOOLWINDOW.0) != 0;
+    if has_tool_window && !has_app_window {
+        return false;
+    }
+
+    let owner = unsafe { GetWindow(raw, GW_OWNER) }.unwrap_or_default();
+    if !owner.0.is_null() && !has_app_window {
+        return false;
+    }
+
+    let class_name = get_window_class_name(hwnd);
+    if class_name.is_empty() || is_shell_or_system_blacklisted_class(&class_name) {
+        return false;
+    }
+
+    let Ok(bounds) = get_extended_frame_bounds(hwnd) else {
+        return false;
+    };
+
+    bounds.width() > 0 && bounds.height() > 0
+}
+
+/// Production eligibility check excluding LumaPane's own process (`current_pid`).
+#[must_use]
+pub fn is_eligible_target_window(hwnd: HwndId, current_pid: u32) -> bool {
+    is_eligible_target_window_with_pid_policy(hwnd, Some(current_pid))
+}
+
+/// Returns `true` if `hwnd` is a visible, non-shell window covering its monitor's entire display area
+/// (excluding normal maximized windows bounded by a visible taskbar).
+#[must_use]
+pub fn is_window_fullscreen(hwnd: HwndId) -> bool {
+    if !is_valid_window(hwnd)
+        || !is_window_visible(hwnd)
+        || is_window_minimized(hwnd)
+        || is_window_cloaked(hwnd)
+    {
+        return false;
+    }
+
+    let class_name = get_window_class_name(hwnd);
+    if class_name.is_empty() || is_shell_or_system_blacklisted_class(&class_name) {
+        return false;
+    }
+
+    let Ok(bounds) = get_extended_frame_bounds(hwnd) else {
+        return false;
+    };
+    let Ok(mon) = get_monitor_bounds_for_hwnd(hwnd) else {
+        return false;
+    };
+
+    let covers_monitor = bounds.left <= mon.monitor_rect.left
+        && bounds.top <= mon.monitor_rect.top
+        && bounds.right >= mon.monitor_rect.right
+        && bounds.bottom >= mon.monitor_rect.bottom;
+    if !covers_monitor {
+        return false;
+    }
+
+    if is_window_maximized(hwnd) {
+        let has_visible_taskbar = mon.work_rect != mon.monitor_rect;
+        let style = unsafe { GetWindowLongPtrW(hwnd_from_id(hwnd), GWL_STYLE) } as u32;
+        let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
+        if has_visible_taskbar || has_caption {
+            return false;
+        }
+    }
+
+    true
+}
+
+struct EnumWindowsState {
+    excluded_pid: Option<u32>,
+    results: Vec<HwndId>,
+}
+
+unsafe extern "system" fn enum_visible_windows_proc(
+    hwnd: windows::Win32::Foundation::HWND,
+    lparam: LPARAM,
+) -> BOOL {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(state) = (lparam.0 as *mut EnumWindowsState).as_mut() else {
+            return BOOL(0);
+        };
+        let id = id_from_hwnd(hwnd);
+        if is_eligible_target_window_with_pid_policy(id, state.excluded_pid) {
+            state.results.push(id);
+        }
+        BOOL(1)
+    }));
+
+    result.unwrap_or(BOOL(0))
+}
+
+/// Enumerates all eligible visible non-cloaked top-level windows in top-to-bottom Z-order.
+#[must_use]
+pub fn enumerate_visible_top_level_windows(excluded_pid: Option<u32>) -> Vec<HwndId> {
+    let mut state = EnumWindowsState {
+        excluded_pid,
+        results: Vec::new(),
+    };
+
+    let lparam = LPARAM((&mut state as *mut EnumWindowsState) as isize);
+    let _ = unsafe { EnumWindows(Some(enum_visible_windows_proc), lparam) };
+    state.results
+}
+
+const fn rect_from_win32(rect: RECT) -> RectI32 {
+    RectI32::new(rect.left, rect.top, rect.right, rect.bottom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blacklisted_classes_cover_shell_and_lumapane_overlays() {
+        assert!(is_shell_or_system_blacklisted_class("Progman"));
+        assert!(is_shell_or_system_blacklisted_class("Shell_TrayWnd"));
+        assert!(is_shell_or_system_blacklisted_class("LumaPane.Border"));
+        assert!(!is_shell_or_system_blacklisted_class("Notepad"));
+    }
+
+    #[test]
+    fn corner_radius_scales_with_dpi() {
+        assert_eq!(WindowCornerKind::Square.radius_px(96), 0.0);
+        assert!((WindowCornerKind::RoundSmall.radius_px(96) - 4.0).abs() < f32::EPSILON);
+        assert!((WindowCornerKind::RoundDefault.radius_px(96) - 8.0).abs() < f32::EPSILON);
+        assert!((WindowCornerKind::RoundDefault.radius_px(144) - 12.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn enum_callback_returns_false_on_null_lparam() {
+        let res = unsafe {
+            enum_visible_windows_proc(windows::Win32::Foundation::HWND::default(), LPARAM(0))
+        };
+        assert_eq!(res, BOOL(0));
+    }
+}
