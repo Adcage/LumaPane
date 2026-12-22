@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const rootDir = process.cwd();
+
+function runStep(label, command, args) {
+  console.log(`\n==> [check] ${label}: ${command} ${args.join(' ')}`);
+  const isWinCmd = process.platform === 'win32' && /\.(?:cmd|bat)$/iu.test(command);
+  const res = isWinCmd
+    ? spawnSync('cmd.exe', ['/d', '/s', '/c', `${command} ${args.join(' ')}`], {
+        cwd: rootDir,
+        stdio: 'inherit',
+      })
+    : spawnSync(command, args, {
+        cwd: rootDir,
+        stdio: 'inherit',
+      });
+  if (res.status !== 0) {
+    console.error(`==> [check] FAILED at step: ${label}`);
+    process.exit(res.status ?? 1);
+  }
+}
+
+// 1. 项目静态规范门禁（始终执行）
+runStep('Project static governance rules', process.execPath, ['scripts/check-rules.mjs']);
+
+// 2. Rust Workspace 编译与静态检查（脚手架初始化后自动激活）
+if (fs.existsSync(path.join(rootDir, 'Cargo.toml'))) {
+  runStep('Rust workspace check', 'cargo', ['check', '--workspace']);
+  runStep('Rust clippy lint', 'cargo', ['clippy', '--workspace', '--all-targets', '--', '-D', 'warnings']);
+} else {
+  console.log('==> [check] Cargo.toml not yet initialized (skipping Rust checks until Phase 1 scaffold).');
+}
+
+// 3. 前端 TypeScript 类型检查（脚手架初始化后自动激活）
+if (fs.existsSync(path.join(rootDir, 'tsconfig.json')) && fs.existsSync(path.join(rootDir, 'node_modules'))) {
+  const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+  runStep('Frontend TypeScript check', pnpmCmd, ['exec', 'tsc', '--noEmit']);
+} else {
+  console.log('==> [check] tsconfig.json / node_modules not yet initialized (skipping TS checks until Phase 1 scaffold).');
+}
+
+console.log('\n==> [check] All active checks PASSED.');

@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ "${SKIP_GIT_HOOKS:-0}" = "1" ]; then
+  exit 0
+fi
+
+echo "==> [pre-commit] Running LumaPane static checks..."
+
+if command -v pnpm >/dev/null 2>&1 && [ -f "package.json" ]; then
+  pnpm run precommit
+elif [ -f "package.json" ]; then
+  npm run precommit
+else
+  node scripts/check-rules.mjs
+fi

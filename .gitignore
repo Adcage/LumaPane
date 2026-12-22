@@ -1,0 +1,43 @@
+# Root single .env & local secrets (keep configs/.env.example tracked)
+.env
+.env.*
+!.env.example
+!configs/*.example
+!configs/*.example.*
+
+# Rust / Cargo / Tauri build artifacts
+/target/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.pdb
+
+# Unified service rolling logs
+/logs/
+*.log
+
+# Ephemeral test, lint cache & forensics
+/.tmp/
+test-results/
+playwright-report/
+coverage/
+
+# Parallel AI agent git worktrees
+/.worktrees/
+/worktrees/
+
+# Frontend dependencies & build outputs
+node_modules/
+dist/
+dist-ssr/
+build/
+bin/
+design-demos/*/node_modules/
+design-demos/*/dist/
+
+# Portable local runtime files (if testing in root)
+portable.flag
+recovery_ledger.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db

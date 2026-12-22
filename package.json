@@ -1,0 +1,13 @@
+{
+  "name": "lumapane",
+  "private": true,
+  "version": "0.1.0",
+  "description": "High-performance Windows desktop window utility powered by native Rust Win32/Direct2D core and Tauri v2 + React 19 on-demand settings UI",
+  "type": "module",
+  "scripts": {
+    "hooks:install": "git config core.hooksPath .githooks",
+    "check:rules": "node scripts/check-rules.mjs",
+    "check": "node scripts/run-checks.mjs",
+    "precommit": "node scripts/run-checks.mjs"
+  }
+}

@@ -1,0 +1,40 @@
+# LumaPane 代码与唯一入口地图
+
+用于快速定位各端目录、唯一真相入口与唯一写边界。**新增模块、Crate 或公共能力前必须先查本表，严禁另建平行目录或平行实现；目录与核心入口随代码落地或变更时，必须在同次交付内实时同步更新本文件。**
+
+> **当前状态说明（Day-0 规范与设计基线已就绪）**：
+> - **已落地**：AI 协作工程规范体系（`AGENTS.md`、`.agent/`、`scripts/`、`.githooks/`）、原型沙箱（`design-demos/`）与总体/Phase 1 技术设计文档（`docs/`）。
+> - **待按 Phase 1 计划初始化**：Rust Cargo Workspace（`crates/*`、`src-tauri/`）与 React 19 设置前端（`src/`）。下方列出已锁定的目标目录与唯一职责边界，Phase 1 脚手架初始化时严格按此路径创建。
+
+---
+
+## 一、 顶层目录与多端边界
+
+| 路径 | 职责 | 边界约束 |
+| --- | --- | --- |
+| `crates/lumapane-core/` *(Phase 1 建)* | 纯业务核心模型：JSON 配置 Schema、原子读写、命令/事件枚举、热键解析与应用规则匹配 | **零宿主/零平台耦合（`ARCH002`）**：严禁依赖 `tauri`、`windows`、`wry`、`tao`，支持纯内存秒级单测 |
+| `crates/lumapane-win32/` *(Phase 1 建)* | Win32 系统内核：独立消息泵、`SetWinEventHook`、DWM 窗口探测、`WindowStateRegistry`、恢复账本与 UAC/自启管理 | **严禁反向依赖 `tauri`（`ARCH002`）**；全仓操作外部 `HWND` 样式的唯一权威模块 |
+| `crates/lumapane-overlay/` *(Phase 1 建)* | 原生高频浮层：Direct2D + `UpdateLayeredWindow`（置顶边框、工具栏、锚点）及后续 D3D11 滤镜层 | **严禁反向依赖 `tauri`（`ARCH002`）**；所有浮层强制 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW` |
+| `src-tauri/` *(Phase 1 建)* | Tauri v2 宿主壳：单实例锁、系统托盘、`global-hotkey` 桥接、按需创建与 `destroy()` 设置窗、IPC 命令路由 | 默认启动 `windows: []` 零 WebView2 常驻；关闭设置窗拦截进程退出并彻底销毁 WebView2 |
+| `src/` *(Phase 1 建)* | React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` + Zustand 设置中心前端 | 严格执行 `ui -> business -> pages` 单向依赖与 `src/lib/ipc/` 唯一通信出口 |
+| `design-demos/` | 界面视觉方向探索、排版对比与静态/独立 HTML 交互原型沙箱 | 严禁被 `src/` 导入（`FE003`）；严禁将 `.html` 原型放进 `docs/`（`DOC001`） |
+| `configs/` | 根目录环境变量模板（`configs/.env.example`） | 真实 `.env` 仅置于仓库根目录且不入 Git（`ENV001`） |
+| `scripts/` | 项目静态规范门禁（`check-rules.mjs` / `rules.config.mjs`）、统一检查调度与 Vite 原型预览插件 | 统一经根目录 `pnpm check` / `pnpm check:rules` 调度 |
+| `docs/` | 全量功能目标（`product-spec.md`）、架构总蓝图（`architecture.md`）、任务技术设计（`design/`）、暂缓需求池（`features/`）、实施计划与报告（`plans/`）、开发手册（`runbooks/`） | 严禁放置 `.html` 原型或可执行测试脚本（`DOC001/002`） |
+| `logs/` *(运行时创建)* | Rust 常驻内核滚动运行日志目录（开发/便携调试态） | 已在 `.gitignore` 忽略，严禁各子目录散落 `.log` |
+
+---
+
+## 二、 核心模块与公共底座唯一归属
+
+| 领域 / 横切能力 | 唯一权威路径 | 职责与禁止的平行写法 |
+| --- | --- | --- |
+| 配置模型与原子持久化 | `crates/lumapane-core/src/config/` | 唯一 `AppConfig` 定义、`schemaVersion` 默认值补齐及 `.tmp -> rename` 原子写盘；禁止各模块私自读写 `config.json` |
+| 外部窗口状态托管与崩溃恢复 | `crates/lumapane-win32/src/registry/` | 唯一 `WindowStateRegistry` 与 `recovery_ledger.json` 账本；**严禁**在其他模块裸调 `SetWindowLongPtrW` / `SetLayeredWindowAttributes` 修改外部窗口（`ARCH001`） |
+| Win32 钩子与内核消息泵 | `crates/lumapane-win32/src/hook/` | 独立线程 `GetMessageW` 循环、`HWND_MESSAGE` 指令唤醒窗与 `SetWinEventHook`；**严禁**全仓任何位置挂载 `WH_MOUSE_LL` / `WH_KEYBOARD_LL`（`ARCH001`） |
+| DWM 窗口几何与可见性探测 | `crates/lumapane-win32/src/window/` | 统一封装 `DWMWA_EXTENDED_FRAME_BOUNDS`、`DWMWA_CLOAKED`、`DWMWA_WINDOW_CORNER_PREFERENCE` 与全屏判定；禁止裸用带阴影偏移的 `GetWindowRect` 画贴合浮层 |
+| 原生浮层生命周期与渲染 | `crates/lumapane-overlay/src/` | 唯一 `OverlayManager`（`target_hwnd -> WindowAttachments`）与 Direct2D 分层绘制；移动窗口仅 `SetWindowPos` 零像素重绘 |
+| Rust 结构化脱敏日志底座 | `src-tauri/src/logging.rs`（及各 Crate `tracing` 宏） | 唯一 `tracing-subscriber` + `tracing-appender` 初始化入口；业务源码严禁裸调 `println!` / `eprintln!` / `dbg!`（`LOG001`） |
+| 前端唯一 Tauri IPC 通信层 | `src/lib/ipc/` | 唯一允许导入 `@tauri-apps/api/*`（`invoke` / `listen`）及封装错误归一化的目录；`pages/`、`components/`、`hooks/`、`stores/` 严禁直引 `@tauri-apps/api` 或裸调 `fetch`（`FE001` / `ARCH001`） |
+| 前端结构化日志诊断入口 | `src/lib/logger.ts` | 前端唯一受控日志与全局异常上报封装；业务组件严禁裸调 `console.log`（`LOG001`） |
+| 前端基础无头 UI 封装层 | `src/components/ui/` | 唯一允许直接导入 `@radix-ui/*` 原语的目录（`FE002`），统一收口 `shadcn/ui` 变体、焦点态与过渡动效 |
