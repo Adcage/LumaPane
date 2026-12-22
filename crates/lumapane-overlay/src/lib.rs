@@ -5,6 +5,7 @@
 
 pub mod anchors;
 pub mod border;
+pub mod crop;
 pub mod d2d;
 pub mod layered_hwnd;
 pub mod pip;
@@ -18,6 +19,14 @@ pub use anchors::{
 
 pub use border::{
     compute_border_geometry, BorderGeometry, BorderOverlayManager, BorderRenderCacheKey,
+};
+pub use crop::{
+    apply_eight_handle_resize, collect_magnetic_snap_blocks, filter_and_sort_candidate_blocks,
+    find_smallest_enclosing_block, normalized_crop_to_screen_rect,
+    screen_selection_to_normalized_crop, snap_coordinate_to_edges, CropActionButton, CropHandle,
+    CropInteractionPhase, CropOutcome, CropSelectorOverlay, CROP_DRAG_THRESHOLD_DIP,
+    CROP_EDGE_SNAP_THRESHOLD_DIP, CROP_HANDLE_HIT_RADIUS_DIP, CROP_MIN_BLOCK_SIZE_DIP,
+    CROP_OVERLAY_CLASS_SUFFIX, CROP_UIA_MAX_ELEMENTS,
 };
 pub use d2d::{
     d2d_color_from_hex, d2d_color_rgba, D2dContext, PixelSize, PremultipliedDibSurface,
