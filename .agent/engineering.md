@@ -62,6 +62,7 @@
 | `FE001` | **已启用** | 前端 `src/` 业务代码绕过 `src/lib/ipc/` 裸调 `fetch` / `axios` / `EventSource` / `WebSocket` |
 | `FE002` | **已启用** | `src/pages/` 与 `src/components/business/` 跨层直引 `@radix-ui/*` 原语（必须经 `src/components/ui/` 封装） |
 | `FE003` | **已启用** | 前端正式源码 `import` `design-demos/` 下的任何原型文件 |
+| `BROWSER001` / `002` | **已启用** | `/tests/browser/` 外引入 Playwright、自建 `playwright.config.*`、裸调 `page.route` 或硬编码截图/端口（由 `scripts/check-browser-rules.mjs` 守护） |
 | `ARCH001` | **已启用** | ① 前端非 `src/lib/ipc/` 目录直引 `@tauri-apps/api`；② 全仓使用 `WH_MOUSE_LL`/`WH_KEYBOARD_LL` 低级全局钩子；③ 非 `lumapane-win32` 模块裸调 `SetWindowLongPtrW`/`SetLayeredWindowAttributes` |
 | `ARCH002` | **已启用** | ① `lumapane-core` 越界依赖 `tauri`/`windows`/`wry`/`tao`；② `lumapane-win32` 或 `lumapane-overlay` 反向依赖 `tauri` |
 

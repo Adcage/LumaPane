@@ -40,10 +40,11 @@ docs/
 ### 专题设计（`docs/design/`）
 
 - [2026-12-23 · Phase 1 核心架构与基础窗口控制技术设计方案](<../design/2026-12-23-phase1-core-architecture-design.md>) — 锁定 Cargo Workspace 单向分层、双线程零锁通信、`WindowStateRegistry` 与崩溃恢复账本、Direct2D 圆角高亮边框防切菜单 Z 序、JSON 配置 50ms/300ms 双层防抖同步与计划任务静默提权自启方案。
+- [2026-12-23 · Phase 2~4 高阶特性与全量真实 E2E 测试技术设计方案](<../design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>) — 锁定八大模块完整 JSON Schema、顶部无抢焦点悬浮工具栏、桌面 Z-Order 分级悬浮锚点与 COM 拖放唤起、DWM Thumbnail (`rcSource`) + WGC 画中画与非 `SW_HIDE` 原窗保活隐藏、磁吸裁剪与 Smart Drag、D3D11 智能暗黑/三层语义毛玻璃 HLSL 着色器、`WDA_EXCLUDEFROMCAPTURE` 自动避让，以及 `/tests/browser/` + `crates/lumapane-e2e` 双轨真机点击 E2E 测试架构。
 
 ### 进行中计划（`docs/plans/active/`）
 
-*(待基于 Phase 1 技术设计方案拆解生成实施计划)*
+- [2026-12-23 · LumaPane 全量功能与真实 E2E 交付完整实施计划](<active/2026-12-23-lumapane-full-project-plan.md>) — 划分为 7 大执行阶段、24 个 TDD 可验证原子任务，覆盖全量 10 大功能域、React 19 + `shadcn/ui` 八大设置页、真实浏览器/WebView2 连点测试与原生桌面靶机/`notepad.exe` 点击 E2E 验收。
 
 ### 已归档计划与报告（`docs/plans/completed/` & `docs/plans/reports/`）
 

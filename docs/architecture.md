@@ -66,10 +66,10 @@ crates/lumapane-core  ◄──  crates/lumapane-win32  ◄──  crates/lumapa
 
 | 阶段 | 核心交付范围 | 关键技术方案 | 专题设计文档状态 |
 | --- | --- | --- | --- |
-| **Phase 1** | 架构底座、无窗托盘与按需设置窗、置顶（含圆角高亮框+最大化退让）、透明度（含悬停渐显）、点击穿透、基础热键与批量取消置顶宏 | 双线程零锁架构、`WindowStateRegistry` + `recovery_ledger.json`、Direct2D `UpdateLayeredWindow` 外描边防切菜单 Z 序、Manifest `PerMonitorV2`、计划任务静默提权自启 | **已定稿**：[Phase 1 核心架构与 MVP 技术设计](<design/2026-12-23-phase1-core-architecture-design.md>) |
-| **Phase 2** | 窗口顶部无抢焦点悬浮工具栏（居中箭头 / 最小化按钮融合）、桌面 Z-Order 分级悬浮锚点（含拖拽文件悬停唤起）、单应用配置记忆与黑白名单 | `WM_MOUSEACTIVATE -> MA_NOACTIVATE`、窗口矩形遮挡判定树、OLE/光标拖拽悬停探测、运行中进程图标拾取器 | 已收入 [后续功能清单](<features/backlog.md>) |
-| **Phase 3** | 高帧率 PiP 画中画悬浮小窗、区块智能吸附局部裁剪（Crop）、跨窗口穿透交互（Interact Mode）、局部放大镜与智能拖拽 | DWM Thumbnail + WGC 双引擎、原窗口离屏/非 `SW_HIDE` 保活防停绘、逆矩阵坐标输入映射、光标形态/UIA 划词识别 | 已收入 [后续功能清单](<features/backlog.md>) |
-| **Phase 4** | 强制智能暗黑滤镜（保护图片原色）、三层语义分割智能毛玻璃（背景磨砂+文字锐利）、PiP 与锚点自动避让屏幕文字图片 | WGC 单窗口 `ID3D11Texture2D` 零拷贝 → D3D11 HLSL Pixel Shader + DirectComposition 覆盖层、局部边缘密度快速采样 | 已收入 [后续功能清单](<features/backlog.md>) |
+| **Phase 1** | 架构底座、无窗托盘与按需设置窗、置顶（含圆角高亮框+最大化退让）、透明度（含悬停渐显）、点击穿透、基础热键与批量取消置顶宏 | 双线程零锁架构、`WindowStateRegistry` + `recovery_ledger.json`、Direct2D `UpdateLayeredWindow` 外描边防切菜单 Z 序、Manifest `PerMonitorV2`、计划任务静默提权自启 | **已定稿**：[Phase 1 核心架构与基础窗口控制技术设计](<design/2026-12-23-phase1-core-architecture-design.md>) |
+| **Phase 2** | 窗口顶部无抢焦点悬浮工具栏（居中箭头 / 最小化按钮融合）、桌面 Z-Order 分级悬浮锚点（含拖拽文件悬停唤起）、单应用配置记忆与黑白名单 | `WM_MOUSEACTIVATE -> MA_NOACTIVATE`、窗口矩形遮挡判定树、COM `IDropTarget` 300ms 拖放悬停唤醒、运行中进程图标拾取器 | **已定稿**：[Phase 2~4 高阶特性与全量真实 E2E 技术设计](<design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>) |
+| **Phase 3** | 高帧率 PiP 画中画悬浮小窗、区块智能吸附局部裁剪（Crop）、跨窗口穿透交互（Interact Mode）、局部放大镜与智能拖拽 | DWM Thumbnail (`rcSource`) + WGC 双后端、原窗口非 `SW_HIDE` 保活防停绘 + `ITaskbarList` 摘槽、逆矩阵输入映射、`IDC_IBEAM`/UIA 智能拖拽 | **已定稿**：[Phase 2~4 高阶特性与全量真实 E2E 技术设计](<design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>) |
+| **Phase 4** | 强制智能暗黑滤镜（保护图片原色）、三层语义分割智能毛玻璃（背景磨砂+文字锐利）、PiP 与锚点自动避让屏幕文字图片、全套真机点击 E2E | WGC 单窗口 `ID3D11Texture2D` 零拷贝 → D3D11 HLSL Pixel Shader + DirectComposition 覆盖层、`WDA_EXCLUDEFROMCAPTURE` 无闪烁底层采样避让、双轨真机点击 E2E | **已定稿**：[Phase 2~4 高阶特性与全量真实 E2E 技术设计](<design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>) |
 
 ---
 

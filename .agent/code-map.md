@@ -14,9 +14,11 @@
 | --- | --- | --- |
 | `crates/lumapane-core/` *(Phase 1 建)* | 纯业务核心模型：JSON 配置 Schema、原子读写、命令/事件枚举、热键解析与应用规则匹配 | **零宿主/零平台耦合（`ARCH002`）**：严禁依赖 `tauri`、`windows`、`wry`、`tao`，支持纯内存秒级单测 |
 | `crates/lumapane-win32/` *(Phase 1 建)* | Win32 系统内核：独立消息泵、`SetWinEventHook`、DWM 窗口探测、`WindowStateRegistry`、恢复账本与 UAC/自启管理 | **严禁反向依赖 `tauri`（`ARCH002`）**；全仓操作外部 `HWND` 样式的唯一权威模块 |
-| `crates/lumapane-overlay/` *(Phase 1 建)* | 原生高频浮层：Direct2D + `UpdateLayeredWindow`（置顶边框、工具栏、锚点）及后续 D3D11 滤镜层 | **严禁反向依赖 `tauri`（`ARCH002`）**；所有浮层强制 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW` |
-| `src-tauri/` *(Phase 1 建)* | Tauri v2 宿主壳：单实例锁、系统托盘、`global-hotkey` 桥接、按需创建与 `destroy()` 设置窗、IPC 命令路由 | 默认启动 `windows: []` 零 WebView2 常驻；关闭设置窗拦截进程退出并彻底销毁 WebView2 |
-| `src/` *(Phase 1 建)* | React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` + Zustand 设置中心前端 | 严格执行 `ui -> business -> pages` 单向依赖与 `src/lib/ipc/` 唯一通信出口 |
+| `crates/lumapane-overlay/` *(阶段 3 建)* | 原生高频浮层：Direct2D + `UpdateLayeredWindow`（置顶边框、工具栏、锚点）及 D3D11 + DirectComposition 滤镜层 | **严禁反向依赖 `tauri`（`ARCH002`）**；所有浮层强制 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW` |
+| `crates/lumapane-e2e/` *(阶段 7 建)* | 真实 Windows 桌面与系统应用点击 E2E 测试套件（含受控 Win32 测试靶机进程与真实窗口/点击/像素/崩溃恢复验证） | 隔离使用临时数据目录 `.tmp/e2e/`，测试收尾必须 100% 清理靶机窗口与进程 |
+| `src-tauri/` *(阶段 1/6 建)* | Tauri v2 宿主壳：单实例锁、系统托盘、`global-hotkey` 桥接、按需创建与 `destroy()` 设置窗、IPC 命令路由 | 默认启动 `windows: []` 零 WebView2 常驻；关闭设置窗拦截进程退出并彻底销毁 WebView2 |
+| `src/` *(阶段 1/6 建)* | React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` + Zustand 设置中心前端 | 严格执行 `ui -> business -> pages` 单向依赖与 `src/lib/ipc/` 唯一通信出口 |
+| `tests/browser/` | 设置中心真实浏览器 / WebView2 CDP 连点测试框架（唯一入口 `node tests/browser/cli.mjs`） | 严禁在目录外引入 Playwright 或硬编码截图路径（`BROWSER001/002`），产物隔离在 `.tmp/browser/` |
 | `design-demos/` | 界面视觉方向探索、排版对比与静态/独立 HTML 交互原型沙箱 | 严禁被 `src/` 导入（`FE003`）；严禁将 `.html` 原型放进 `docs/`（`DOC001`） |
 | `configs/` | 根目录环境变量模板（`configs/.env.example`） | 真实 `.env` 仅置于仓库根目录且不入 Git（`ENV001`） |
 | `scripts/` | 项目静态规范门禁（`check-rules.mjs` / `rules.config.mjs`）、统一检查调度与 Vite 原型预览插件 | 统一经根目录 `pnpm check` / `pnpm check:rules` 调度 |

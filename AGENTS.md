@@ -20,6 +20,7 @@ LumaPane 是基于 **Rust Win32 常驻内核 + Direct2D/D3D11 原生浮层 + Tau
 | 定位目录、Crate 职责、唯一入口与写边界 | [代码与唯一入口地图](<.agent/code-map.md>) |
 | 改环境配置、IPC 契约、日志底座、核心包边界或静态门禁 | [工程规范与静态门禁](<.agent/engineering.md>) |
 | 写设置中心 React 页面、组件、样式、IPC 调用或交互原型 | [前端组件与交互防呆规范](<.agent/frontend-rules.md>)、[原型沙箱规范](<design-demos/README.md>) |
+| 编写或运行设置中心真实浏览器/WebView2 连点与桌面 E2E 测试 | [真实浏览器连点测试框架](<tests/browser/README.md>) |
 | 核对项目整体定位、十大核心功能域交互目标或四阶段里程碑 | [项目目标与全量功能规划](<docs/product-spec.md>)、[总体架构规划](<docs/architecture.md>) |
 | 写阶段/任务技术设计、任务实施计划或交付验收报告 | [设计、计划与报告规范](<docs/plans/README.md>) |
 | 查看或登记“已决定要做但暂缓实施”的需求 | [后续功能清单规范](<docs/features/README.md>) |
@@ -40,7 +41,7 @@ LumaPane 是基于 **Rust Win32 常驻内核 + Direct2D/D3D11 原生浮层 + Tau
 4. **根目录唯一配置、前端分层与原型隔离（`ENV001` / `FE001~003` / `DOC001~002` 守护）**：
    * 全仓仅允许根目录唯一 `.env`（模板 `configs/.env.example`），热重载与 Lint 必须显式排除 `.git`、`.worktrees`、`target`、`logs`、`.tmp`、`design-demos`；
    * 前端严格遵循 `@radix-ui/* → src/components/ui/ → src/components/business/ → src/pages/` 单向依赖，所有 Tauri `invoke/listen` 与网络调用统一收口于 `src/lib/ipc/`，报错须展示可读中文原因；
-   * 所有界面视觉与 HTML 交互原型必须置于 `design-demos/<topic>/`，严禁混入 `docs/` 或正式 `src/`。
+   * 所有界面视觉与 HTML 交互原型必须置于 `design-demos/<topic>/`，严禁混入 `docs/` 或正式 `src/`；所有真实浏览器/WebView2 页面连点回归统一收口在 `/tests/browser/`（唯一入口 `pnpm test:browser`，截图隔离于 `.tmp/browser/<run-id>/`，`BROWSER001~002` 守护）。
 5. **LumaPane 核心包解耦与 Windows 系统安全三铁律（`ARCH001~002` 门禁守护）**：
    * **核心 Crate 单向物理隔离**：`crates/lumapane-core` 严禁引入 `tauri`、`windows`、`wry`、`tao`（保持纯内存可测）；`crates/lumapane-win32` 与 `crates/lumapane-overlay` 严禁反向依赖 `tauri`；
    * **外部窗口修改必经注册表与恢复账本**：对外部 `HWND` 修改置顶、透明度、点击穿透或显隐前，必须经 `lumapane-win32` 唯一 `WindowStateRegistry` 备份原始样式并同步 `recovery_ledger.json`，严禁业务侧裸调 `SetWindowLongPtrW` / `SetLayeredWindowAttributes` 操作外部窗口；

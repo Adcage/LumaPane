@@ -25,6 +25,9 @@ function runStep(label, command, args) {
 
 // 1. 项目静态规范门禁（始终执行）
 runStep('Project static governance rules', process.execPath, ['scripts/check-rules.mjs']);
+if (fs.existsSync(path.join(rootDir, 'scripts', 'check-browser-rules.mjs'))) {
+  runStep('Browser testing isolation rules', process.execPath, ['scripts/check-browser-rules.mjs']);
+}
 
 // 2. Rust Workspace 编译与静态检查（脚手架初始化后自动激活）
 if (fs.existsSync(path.join(rootDir, 'Cargo.toml'))) {

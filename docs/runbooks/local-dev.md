@@ -37,8 +37,10 @@
 | 运行全套静态与编译检查 | `pnpm check` | 串联项目规范静态门禁；Phase 1 脚手架落盘后自动串联 `cargo check/clippy` 与前端 `tsc --noEmit` |
 | 仅运行项目规范静态门禁 | `pnpm check:rules` | 秒级扫描 `ENV001`、`DOC001/002`、`COMMENT001`、`LOG001`、`FE001~003`、`ARCH001/002` 等物理红线 |
 | 安装 Git Pre-commit 钩子 | `pnpm hooks:install` | 将 `core.hooksPath` 指向仓库内 `.githooks` |
-| 运行纯核心层单元测试 *(Phase 1 建后)* | `cargo test -p lumapane-core` | 零 Win32/WebView2 依赖秒级测试 JSON 配置、原子读写与热键冲突算法 |
-| 运行 Win32 窗口集成测试 *(Phase 1 建后)* | `cargo test -p lumapane-win32` | 创建真实测试窗口自动验证置顶、最大化退让、透明度还原与崩溃恢复账本 |
+| 运行纯核心层单元测试 | `cargo test -p lumapane-core` | 零 Win32/WebView2 依赖秒级测试 JSON 配置、原子读写、热键冲突与应用规则引擎 |
+| 运行 Win32 窗口集成测试 | `cargo test -p lumapane-win32` | 创建真实测试窗口自动验证置顶、最大化退让、透明度还原与崩溃恢复账本 |
+| 运行真实桌面与系统应用点击 E2E 测试 | `cargo test -p lumapane-e2e -- --test-threads=1` | 拉起真实靶机窗口与 `lumapane.exe`，执行悬浮条/穿透点击/锚点/PiP/着色器/崩溃恢复真机验收 |
+| 枚举/运行设置中心真实浏览器连点测试 | `pnpm test:browser -- --list` / `pnpm test:browser -- --all --screenshots checkpoints --headless` | 复用本机 Edge / WebView2 执行八大设置页真实点击拖拽与配置联动回归，截图输出至 `.tmp/browser/<run-id>/` |
 
 ---
 
