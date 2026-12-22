@@ -56,7 +56,7 @@
 > **强制更新纪律**：开始某任务时可将 `[ ]` 改为 `[~]`；该任务测试与 `pnpm check` 全绿准备提交 Git 时，**必须在同一次 Commit 内将对应行改为 `[x]`**。严禁跨过失败测试勾选 `[x]`！
 
 - [x] **Task 1** (Stage 1): 初始化 Cargo Workspace 五包骨架与 React 19 + Vite + Tailwind v4 前端工程
-- [ ] **Task 2** (Stage 1): 实现全量 `AppConfig` v1 Schema、边界校验与原子 JSON 持久化（`lumapane-core`）
+- [x] **Task 2** (Stage 1): 实现全量 `AppConfig` v1 Schema、边界校验与原子 JSON 持久化（`lumapane-core`）
 - [ ] **Task 3** (Stage 1): 实现快捷键规范化冲突引擎、单应用规则匹配器与崩溃恢复账本模型（`lumapane-core`）
 - [ ] **Task 4** (Stage 1): 落地 Rust 双路脱敏滚动日志底座与前端唯一日志 / Tauri IPC 网关
 - [ ] **Task 5** (Stage 2): 实现 DWM 窗口几何/圆角/Cloak/全屏探测与运行中应用图标枚举器（`lumapane-win32`）

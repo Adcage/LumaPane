@@ -31,7 +31,7 @@
 
 | 领域 / 横切能力 | 唯一权威路径 | 职责与禁止的平行写法 |
 | --- | --- | --- |
-| 配置模型与原子持久化 | `crates/lumapane-core/src/config/` | 唯一 `AppConfig` 定义、`schemaVersion` 默认值补齐及 `.tmp -> rename` 原子写盘；禁止各模块私自读写 `config.json` |
+| 配置模型与原子持久化 | `crates/lumapane-core/src/{config,store,error}.rs` | 唯一 `AppConfig` 定义、`schemaVersion` 默认值补齐、校验钳位、JSON Patch 及 `.tmp -> rename` 原子写盘/损坏备份恢复；禁止各模块私自读写 `config.json` |
 | 外部窗口状态托管与崩溃恢复 | `crates/lumapane-win32/src/registry/` | 唯一 `WindowStateRegistry` 与 `recovery_ledger.json` 账本；**严禁**在其他模块裸调 `SetWindowLongPtrW` / `SetLayeredWindowAttributes` 修改外部窗口（`ARCH001`） |
 | Win32 钩子与内核消息泵 | `crates/lumapane-win32/src/hook/` | 独立线程 `GetMessageW` 循环、`HWND_MESSAGE` 指令唤醒窗与 `SetWinEventHook`；**严禁**全仓任何位置挂载 `WH_MOUSE_LL` / `WH_KEYBOARD_LL`（`ARCH001`） |
 | DWM 窗口几何与可见性探测 | `crates/lumapane-win32/src/window/` | 统一封装 `DWMWA_EXTENDED_FRAME_BOUNDS`、`DWMWA_CLOAKED`、`DWMWA_WINDOW_CORNER_PREFERENCE` 与全屏判定；禁止裸用带阴影偏移的 `GetWindowRect` 画贴合浮层 |
