@@ -3,9 +3,13 @@
 //! Manages non-activating desktop overlays (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`)
 //! including pinned borders, floating toolbars, anchors, and visual filter surfaces.
 
+pub mod border;
 pub mod d2d;
 pub mod layered_hwnd;
 
+pub use border::{
+    compute_border_geometry, BorderGeometry, BorderOverlayManager, BorderRenderCacheKey,
+};
 pub use d2d::{
     d2d_color_from_hex, d2d_color_rgba, D2dContext, PixelSize, PremultipliedDibSurface,
     MAX_DIB_DIMENSION_PX,
