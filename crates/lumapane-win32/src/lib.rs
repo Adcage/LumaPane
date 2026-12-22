@@ -14,7 +14,10 @@ pub mod privilege;
 pub mod registry;
 pub mod window;
 
-pub use apps::{enumerate_running_apps, extract_window_or_exe_icon_data_url};
+pub use apps::{
+    enumerate_running_apps, extract_window_or_exe_icon_data_url,
+    extract_window_or_exe_icon_premultiplied_bgra32,
+};
 pub use dpi::{
     get_dpi_for_hwnd, get_monitor_bounds_for_hwnd, get_virtual_screen_bounds, hwnd_from_id,
     id_from_hwnd, scale_dip_to_px, scale_dip_to_px_f32, MonitorBounds, BASE_DPI,

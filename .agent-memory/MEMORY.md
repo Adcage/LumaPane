@@ -24,3 +24,6 @@
 - **Win32 消息泵同步重入与 `RefCell` 借用安全**：
   - **现象**：内核线程在执行 `SetWindowPos` / `ShowWindow` 等 API 时，操作系统可能在同一线程同步重入 `SetWinEventHook` 回调或 `WndProc`，若直接在回调内 `borrow_mut()` 线程局部 `KernelRuntime` 会触发 `BorrowMutError` panic。
   - **已验证解法**：回调入口统一包覆 `catch_unwind`，并将重入事件推入独立线程局部 FIFO 队列 `PENDING_EVENTS`；外层事件循环通过 `try_borrow_mut()` 消费队列，重入发生时仅入队立即返回，由最外层分发循环顺序排空。
+- **OLE `RegisterDragDrop` 线程初始化与 `windows v0.58` `Cargo.lock` 约束**：
+  - **现象**：仅调用 `CoInitializeEx(COINIT_APARTMENTTHREADED)` 而未调用 `OleInitialize(None)` 时，`RegisterDragDrop` 会返回 `CO_E_NOTINITIALIZED` / `E_OUTOFMEMORY`；且启用 `windows` 的 `#[implement]` 属性宏若未预先在 `Cargo.lock` 锁定 `windows-implement` 子依赖，会触发锁文件变更或 MSRV 解析问题。
+  - **已验证解法**：在 STA 线程使用 RAII `OleStaGuard`（`OleInitialize(None)`，并严格按 `RevokeDragDrop` → `DestroyWindow` → `OleUninitialize` 顺序释放）；在不改动 `Cargo.lock` 的前提下可直接使用标准 `IDropTarget_Vtbl` 静态虚表布局实现 COM 接口。

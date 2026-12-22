@@ -3,10 +3,17 @@
 //! Manages non-activating desktop overlays (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`)
 //! including pinned borders, floating toolbars, anchors, and visual filter surfaces.
 
+pub mod anchors;
 pub mod border;
 pub mod d2d;
 pub mod layered_hwnd;
 pub mod toolbar;
+
+pub use anchors::{
+    compute_occlusion_ratio, AnchorCommand, AnchorMenuOption, AnchorOverlayManager,
+    AnchorVisualSpec, ANCHOR_DRAG_THRESHOLD_DIP, ANCHOR_DRAG_WAKE_DELAY_MS,
+    ANCHOR_OCCLUSION_THRESHOLD, TIMER_ID_DRAG_HOVER_WAKE,
+};
 
 pub use border::{
     compute_border_geometry, BorderGeometry, BorderOverlayManager, BorderRenderCacheKey,

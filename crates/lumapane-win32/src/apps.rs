@@ -188,6 +188,18 @@ pub fn extract_window_or_exe_icon_data_url(hwnd: HwndId, exe_path: &str) -> Opti
     render_icon_to_png_data_url(icon.raw)
 }
 
+/// Extracts a 32x32 top-down premultiplied BGRA (`4096`-byte) icon buffer suitable for
+/// `ID2D1RenderTarget::CreateBitmap` (`DXGI_FORMAT_B8G8R8A8_UNORM` + `D2D1_ALPHA_MODE_PREMULTIPLIED`).
+#[must_use]
+pub fn extract_window_or_exe_icon_premultiplied_bgra32(
+    hwnd: HwndId,
+    exe_path: &str,
+) -> Option<Vec<u8>> {
+    let icon = resolve_icon_handle(hwnd, exe_path)?;
+    let straight_bgra = render_icon_to_straight_bgra32(icon.raw)?;
+    Some(premultiply_straight_bgra(&straight_bgra))
+}
+
 fn resolve_icon_handle(hwnd: HwndId, exe_path: &str) -> Option<IconHandle> {
     if !exe_path.is_empty() {
         let wide_path: Vec<u16> = exe_path.encode_utf16().chain(std::iter::once(0)).collect();
@@ -244,7 +256,7 @@ fn resolve_icon_handle(hwnd: HwndId, exe_path: &str) -> Option<IconHandle> {
     IconHandle::borrowed(fallback)
 }
 
-fn render_icon_to_png_data_url(hicon: HICON) -> Option<String> {
+fn render_icon_to_straight_bgra32(hicon: HICON) -> Option<Vec<u8>> {
     // Declaration order guarantees Drop runs in reverse: SelectedGdiObject -> OwnedDibSection -> OwnedMemoryDc.
     let mem_dc = OwnedMemoryDc::create_compatible()?;
     let dib = OwnedDibSection::create_top_down_bgra(mem_dc.raw(), ICON_SIZE_PX, ICON_SIZE_PX)?;
@@ -267,37 +279,64 @@ fn render_icon_to_png_data_url(hicon: HICON) -> Option<String> {
         let _ = GdiFlush();
     }
 
-    let bgra = unsafe { std::slice::from_raw_parts(dib.bits_mut_ptr(), ICON_BYTE_LEN) };
-    let rgba = convert_bgra_to_rgba_with_legacy_alpha_fixup(bgra);
+    let raw_bgra = unsafe { std::slice::from_raw_parts(dib.bits_mut_ptr(), ICON_BYTE_LEN) };
+    Some(normalize_straight_bgra_with_legacy_alpha_fixup(raw_bgra))
+}
+
+fn render_icon_to_png_data_url(hicon: HICON) -> Option<String> {
+    let straight_bgra = render_icon_to_straight_bgra32(hicon)?;
+    let rgba = convert_straight_bgra_to_rgba(&straight_bgra);
 
     let png_bytes = encode_rgba_png(&rgba, ICON_SIZE_PX as u32, ICON_SIZE_PX as u32)?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
     Some(format!("data:image/png;base64,{encoded}"))
 }
 
-fn convert_bgra_to_rgba_with_legacy_alpha_fixup(bgra: &[u8]) -> Vec<u8> {
-    let mut rgba = vec![0u8; bgra.len()];
-    let mut all_alpha_zero = true;
-
-    for (src, dst) in bgra.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
-        dst[0] = src[2];
-        dst[1] = src[1];
-        dst[2] = src[0];
-        dst[3] = src[3];
-        if src[3] != 0 {
-            all_alpha_zero = false;
-        }
-    }
+fn normalize_straight_bgra_with_legacy_alpha_fixup(bgra: &[u8]) -> Vec<u8> {
+    let mut normalized = bgra.to_vec();
+    let all_alpha_zero = normalized.chunks_exact(4).all(|px| px[3] == 0);
 
     if all_alpha_zero {
-        for px in rgba.chunks_exact_mut(4) {
+        for px in normalized.chunks_exact_mut(4) {
             if px[0] != 0 || px[1] != 0 || px[2] != 0 {
                 px[3] = 255;
             }
         }
     }
 
+    normalized
+}
+
+fn convert_straight_bgra_to_rgba(straight_bgra: &[u8]) -> Vec<u8> {
+    let mut rgba = vec![0u8; straight_bgra.len()];
+    for (src, dst) in straight_bgra.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
+        dst[0] = src[2];
+        dst[1] = src[1];
+        dst[2] = src[0];
+        dst[3] = src[3];
+    }
     rgba
+}
+
+fn premultiply_straight_bgra(straight_bgra: &[u8]) -> Vec<u8> {
+    let mut premul = vec![0u8; straight_bgra.len()];
+    for (src, dst) in straight_bgra
+        .chunks_exact(4)
+        .zip(premul.chunks_exact_mut(4))
+    {
+        let alpha = u16::from(src[3]);
+        dst[0] = ((u16::from(src[0]) * alpha + 127) / 255) as u8;
+        dst[1] = ((u16::from(src[1]) * alpha + 127) / 255) as u8;
+        dst[2] = ((u16::from(src[2]) * alpha + 127) / 255) as u8;
+        dst[3] = src[3];
+    }
+    premul
+}
+
+#[cfg(test)]
+fn convert_bgra_to_rgba_with_legacy_alpha_fixup(bgra: &[u8]) -> Vec<u8> {
+    let straight = normalize_straight_bgra_with_legacy_alpha_fixup(bgra);
+    convert_straight_bgra_to_rgba(&straight)
 }
 
 fn encode_rgba_png(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
@@ -380,5 +419,25 @@ mod tests {
         let rgba = vec![255u8; 4 * 4 * 4];
         let encoded = encode_rgba_png(&rgba, 4, 4).expect("png encoding should succeed");
         assert!(encoded.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn premultiply_bgra_scales_channels_accurately_and_handles_legacy_alpha() {
+        let modern_raw = [100u8, 200, 50, 128, 255, 128, 64, 255, 90, 90, 90, 0];
+        let normalized = normalize_straight_bgra_with_legacy_alpha_fixup(&modern_raw);
+        let premul = premultiply_straight_bgra(&normalized);
+        assert_eq!(
+            premul,
+            vec![
+                50, 100, 25, 128, // (c * 128 + 127) / 255
+                255, 128, 64, 255, // opaque identity
+                0, 0, 0, 0 // transparent zeroed
+            ]
+        );
+
+        let legacy_raw = [40u8, 80, 160, 0, 0, 0, 0, 0];
+        let legacy_norm = normalize_straight_bgra_with_legacy_alpha_fixup(&legacy_raw);
+        let legacy_premul = premultiply_straight_bgra(&legacy_norm);
+        assert_eq!(legacy_premul, vec![40, 80, 160, 255, 0, 0, 0, 0]);
     }
 }

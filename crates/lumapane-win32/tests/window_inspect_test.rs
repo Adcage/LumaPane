@@ -3,7 +3,10 @@ use std::sync::Once;
 
 use base64::Engine as _;
 use lumapane_core::{HwndId, RectI32};
-use lumapane_win32::apps::{enumerate_running_apps, extract_window_or_exe_icon_data_url};
+use lumapane_win32::apps::{
+    enumerate_running_apps, extract_window_or_exe_icon_data_url,
+    extract_window_or_exe_icon_premultiplied_bgra32,
+};
 use lumapane_win32::dpi::{
     get_dpi_for_hwnd, get_monitor_bounds_for_hwnd, get_virtual_screen_bounds, hwnd_from_id,
     id_from_hwnd, scale_dip_to_px, scale_dip_to_px_f32, BASE_DPI,
@@ -379,6 +382,21 @@ fn enumerate_running_apps_finds_test_window_with_valid_png_icon() {
     let direct_icon = extract_window_or_exe_icon_data_url(id, &proc_info.exe_path)
         .expect("icon data URL should be extracted");
     assert!(direct_icon.starts_with("data:image/png;base64,"));
+
+    let premul_bgra = extract_window_or_exe_icon_premultiplied_bgra32(id, &proc_info.exe_path)
+        .expect("premultiplied 32x32 BGRA icon bytes should be extracted");
+    assert_eq!(premul_bgra.len(), 32 * 32 * 4);
+    assert!(
+        premul_bgra.chunks_exact(4).any(|px| px[3] > 0),
+        "extracted 32x32 BGRA icon must contain visible non-zero alpha pixels"
+    );
+    for px in premul_bgra.chunks_exact(4) {
+        let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
+        assert!(
+            b <= a && g <= a && r <= a,
+            "premultiplied BGRA pixel [{b}, {g}, {r}, {a}] must satisfy B,G,R <= A"
+        );
+    }
 
     let apps = enumerate_running_apps(None);
     let found = apps
