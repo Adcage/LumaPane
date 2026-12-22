@@ -7,6 +7,8 @@
 pub mod apps;
 pub mod dpi;
 pub mod error;
+pub mod hover_timer;
+pub mod privilege;
 pub mod registry;
 pub mod window;
 
@@ -16,6 +18,15 @@ pub use dpi::{
     id_from_hwnd, scale_dip_to_px, scale_dip_to_px_f32, MonitorBounds, BASE_DPI,
 };
 pub use error::{Win32Error, Win32Result};
+pub use hover_timer::{HoverOpacityAnimator, HOVER_ANIM_INTERVAL_MS, HOVER_POLL_INTERVAL_MS};
+pub use privilege::{
+    apply_autostart_policy, build_admin_autostart_task_xml, build_elevated_relaunch_params,
+    format_registry_autostart_command, get_hkcu_run_entry, is_current_process_elevated,
+    parse_startup_cli_flags, register_admin_autostart_task, remove_hkcu_run_entry,
+    request_uac_elevation_relaunch, set_hkcu_run_entry, sync_system_autostart,
+    unregister_admin_autostart_task, wait_for_process_exit, AutostartConfigTarget, StartupCliFlags,
+    RUN_REGISTRY_SUBKEY, RUN_REGISTRY_VALUE_NAME, TASK_SCHEDULER_FOLDER, TASK_SCHEDULER_NAME,
+};
 pub use registry::{
     alpha_to_percent, percent_to_alpha, reconcile_crash_ledger_on_startup, set_taskbar_tab_visible,
     ManagedWindowEntry, OriginalWindowStyle, WindowStateRegistry,
