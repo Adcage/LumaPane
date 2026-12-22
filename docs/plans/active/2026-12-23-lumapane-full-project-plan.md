@@ -70,7 +70,7 @@
 - [x] **Task 13** (Stage 4): 实现高帧率 PiP 悬浮小窗（DWM Thumbnail + 冻结帧 + 原窗口保活隐藏 + 顶部微控栏）
 - [x] **Task 14** (Stage 4): 实现区块边缘智能吸附局部裁剪器（`CropSelectorOverlay`）
 - [x] **Task 15** (Stage 4): 实现 PiP Interact 穿透操控管线、光标跟随放大镜与 Smart Drag 智能拖拽
-- [ ] **Task 16** (Stage 5): 搭建 WGC 单窗零拷贝 → Direct3D 11 + DirectComposition 穿透滤镜覆盖层管线
+- [x] **Task 16** (Stage 5): 搭建 WGC 单窗零拷贝 → Direct3D 11 + DirectComposition 穿透滤镜覆盖层管线
 - [ ] **Task 17** (Stage 5): 编写 HLSL 着色器实现智能暗黑模式（图片原色保护）与三层语义分割毛玻璃模式
 - [ ] **Task 18** (Stage 5): 实现基于 `WDA_EXCLUDEFROMCAPTURE` 底层采样的 PiP 与悬浮锚点自动避让（Auto-Move）
 - [ ] **Task 19** (Stage 6): 完成 `src-tauri` 宿主组装 —— 零 WebView2 启动、托盘、热键/批量宏、按需建毁 Mica 设置窗与全量 IPC

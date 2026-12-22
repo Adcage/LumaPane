@@ -27,3 +27,6 @@
 - **OLE `RegisterDragDrop` 线程初始化与 `windows v0.58` `Cargo.lock` 约束**：
   - **现象**：仅调用 `CoInitializeEx(COINIT_APARTMENTTHREADED)` 而未调用 `OleInitialize(None)` 时，`RegisterDragDrop` 会返回 `CO_E_NOTINITIALIZED` / `E_OUTOFMEMORY`；且启用 `windows` 的 `#[implement]` 属性宏若未预先在 `Cargo.lock` 锁定 `windows-implement` 子依赖，会触发锁文件变更或 MSRV 解析问题。
   - **已验证解法**：在 STA 线程使用 RAII `OleStaGuard`（`OleInitialize(None)`，并严格按 `RevokeDragDrop` → `DestroyWindow` → `OleUninitialize` 顺序释放）；在不改动 `Cargo.lock` 的前提下可直接使用标准 `IDropTarget_Vtbl` 静态虚表布局实现 COM 接口。
+- **D3D11 / DXGI 组合交换链 `ResizeBuffers` 延迟销毁引用与 WGC 静态窗缓存**：
+  - **现象**：前序帧若在 `ClearRenderTargetView` / Draw 后因错误提前返回未执行 `Present()`，仅清空 `ID3D11RenderTargetView` 并调 `OMSetRenderTargets(None, None)` 后立即调 `ResizeBuffers` 仍可能报 `DXGI_ERROR_INVALID_CALL`；且静态窗口静止期间 WGC `TryGetNextFrame` 不再产出新帧。
+  - **已验证解法**：`ResizeBuffers`（及析构）前在释放 RTV 后必须显式调用 `ID3D11DeviceContext::Flush()` 清空即时上下文延迟销毁引用；WGC 新帧到达时在显存内通过 `CopySubresourceRegion` 零 CPU 拷贝同步至常驻 `GpuTextureSurface`，确保静态窗口拖动模糊/透明度滑块时仍可 60fps 实时重绘。
