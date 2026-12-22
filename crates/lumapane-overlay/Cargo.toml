@@ -1,0 +1,13 @@
+[package]
+name = "lumapane-overlay"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Native Direct2D/D3D11/DirectComposition non-activating overlays for LumaPane"
+
+[dependencies]
+lumapane-core = { path = "../lumapane-core" }
+lumapane-win32 = { path = "../lumapane-win32" }
+windows = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }

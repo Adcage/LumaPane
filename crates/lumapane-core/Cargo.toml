@@ -1,0 +1,12 @@
+[package]
+name = "lumapane-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Pure platform-independent domain models, configuration schema, hotkey parser, and rule matcher for LumaPane"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+regex = { workspace = true }

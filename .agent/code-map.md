@@ -2,9 +2,9 @@
 
 用于快速定位各端目录、唯一真相入口与唯一写边界。**新增模块、Crate 或公共能力前必须先查本表，严禁另建平行目录或平行实现；目录与核心入口随代码落地或变更时，必须在同次交付内实时同步更新本文件。**
 
-> **当前状态说明（Day-0 规范与设计基线已就绪）**：
-> - **已落地**：AI 协作工程规范体系（`AGENTS.md`、`.agent/`、`scripts/`、`.githooks/`）、原型沙箱（`design-demos/`）与总体/Phase 1 技术设计文档（`docs/`）。
-> - **待按 Phase 1 计划初始化**：Rust Cargo Workspace（`crates/*`、`src-tauri/`）与 React 19 设置前端（`src/`）。下方列出已锁定的目标目录与唯一职责边界，Phase 1 脚手架初始化时严格按此路径创建。
+> **当前状态说明（基础脚手架与规范基线已就绪）**：
+> - **已落地**：AI 协作工程规范体系（`AGENTS.md`、`.agent/`、`scripts/`、`.githooks/`）、原型沙箱（`design-demos/`）、总体与阶段技术设计文档（`docs/`）、5-Crate Rust Cargo Workspace 骨架（`Cargo.toml`、`crates/*`、`src-tauri/`）以及 React 19 + TypeScript + Vite + Tailwind CSS v4 设置中心前端骨架（`src/`）。
+> - **后续按计划填充业务实现**：各 Crate 与设置中心页面的核心业务逻辑将按实施计划逐阶段落地，下方列出已锁定的目录与唯一职责边界。
 
 ---
 
@@ -12,12 +12,12 @@
 
 | 路径 | 职责 | 边界约束 |
 | --- | --- | --- |
-| `crates/lumapane-core/` *(Phase 1 建)* | 纯业务核心模型：JSON 配置 Schema、原子读写、命令/事件枚举、热键解析与应用规则匹配 | **零宿主/零平台耦合（`ARCH002`）**：严禁依赖 `tauri`、`windows`、`wry`、`tao`，支持纯内存秒级单测 |
-| `crates/lumapane-win32/` *(Phase 1 建)* | Win32 系统内核：独立消息泵、`SetWinEventHook`、DWM 窗口探测、`WindowStateRegistry`、恢复账本与 UAC/自启管理 | **严禁反向依赖 `tauri`（`ARCH002`）**；全仓操作外部 `HWND` 样式的唯一权威模块 |
-| `crates/lumapane-overlay/` *(阶段 3 建)* | 原生高频浮层：Direct2D + `UpdateLayeredWindow`（置顶边框、工具栏、锚点）及 D3D11 + DirectComposition 滤镜层 | **严禁反向依赖 `tauri`（`ARCH002`）**；所有浮层强制 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW` |
-| `crates/lumapane-e2e/` *(阶段 7 建)* | 真实 Windows 桌面与系统应用点击 E2E 测试套件（含受控 Win32 测试靶机进程与真实窗口/点击/像素/崩溃恢复验证） | 隔离使用临时数据目录 `.tmp/e2e/`，测试收尾必须 100% 清理靶机窗口与进程 |
-| `src-tauri/` *(阶段 1/6 建)* | Tauri v2 宿主壳：单实例锁、系统托盘、`global-hotkey` 桥接、按需创建与 `destroy()` 设置窗、IPC 命令路由 | 默认启动 `windows: []` 零 WebView2 常驻；关闭设置窗拦截进程退出并彻底销毁 WebView2 |
-| `src/` *(阶段 1/6 建)* | React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` + Zustand 设置中心前端 | 严格执行 `ui -> business -> pages` 单向依赖与 `src/lib/ipc/` 唯一通信出口 |
+| `crates/lumapane-core/` *(骨架已建)* | 纯业务核心模型：JSON 配置 Schema、原子读写、命令/事件枚举、热键解析与应用规则匹配 | **零宿主/零平台耦合（`ARCH002`）**：严禁依赖 `tauri`、`windows`、`wry`、`tao`，支持纯内存秒级单测 |
+| `crates/lumapane-win32/` *(骨架已建)* | Win32 系统内核：独立消息泵、`SetWinEventHook`、DWM 窗口探测、`WindowStateRegistry`、恢复账本与 UAC/自启管理 | **严禁反向依赖 `tauri`（`ARCH002`）**；全仓操作外部 `HWND` 样式的唯一权威模块 |
+| `crates/lumapane-overlay/` *(骨架已建)* | 原生高频浮层：Direct2D + `UpdateLayeredWindow`（置顶边框、工具栏、锚点）及 D3D11 + DirectComposition 滤镜层 | **严禁反向依赖 `tauri`（`ARCH002`）**；所有浮层强制 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW` |
+| `crates/lumapane-e2e/` *(骨架已建)* | 真实 Windows 桌面与系统应用点击 E2E 测试套件（含受控 Win32 测试靶机进程与真实窗口/点击/像素/崩溃恢复验证） | 隔离使用临时数据目录 `.tmp/e2e/`，测试收尾必须 100% 清理靶机窗口与进程 |
+| `src-tauri/` *(骨架已建)* | Tauri v2 宿主壳：单实例锁、系统托盘、`global-hotkey` 桥接、按需创建与 `destroy()` 设置窗、IPC 命令路由 | 默认启动 `windows: []` 零 WebView2 常驻；关闭设置窗拦截进程退出并彻底销毁 WebView2 |
+| `src/` *(骨架已建)* | React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` + Zustand 设置中心前端 | 严格执行 `ui -> business -> pages` 单向依赖与 `src/lib/ipc/` 唯一通信出口 |
 | `tests/browser/` | 设置中心真实浏览器 / WebView2 CDP 连点测试框架（唯一入口 `node tests/browser/cli.mjs`） | 严禁在目录外引入 Playwright 或硬编码截图路径（`BROWSER001/002`），产物隔离在 `.tmp/browser/` |
 | `design-demos/` | 界面视觉方向探索、排版对比与静态/独立 HTML 交互原型沙箱 | 严禁被 `src/` 导入（`FE003`）；严禁将 `.html` 原型放进 `docs/`（`DOC001`） |
 | `configs/` | 根目录环境变量模板（`configs/.env.example`） | 真实 `.env` 仅置于仓库根目录且不入 Git（`ENV001`） |

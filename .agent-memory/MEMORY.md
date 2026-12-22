@@ -11,4 +11,10 @@
 
 ## 环境与工程踩坑记录
 
-*(暂无踩坑记录。后续遇到非显而易见的 Win32 / DWM / Tauri v2 行为或编译环境根因时，按「现象 → 根因 → 已验证解法」格式补充于此。)*
+- **Tauri v2 与本机 `rustc 1.91.0` MSRV 锁定**：
+  - **现象**：最新 `tauri 2.13.x` / `tauri-build 2.8.x` 要求 `rustc >= 1.92`，在本机 `rustc 1.91.0` 直接解析最新版会报 MSRV 不兼容。
+  - **根因**：上游小版本提升了 `rust-version`。
+  - **已验证解法**：仓库根 `Cargo.lock` 已通过 `cargo generate-lockfile -Z / --config resolver.incompatible-rust-versions="fallback"` 锁定兼容 `rustc 1.91.0` 的 `tauri 2.12.7` 与 `tauri-build 2.7.6`；后续添加新依赖时**严禁删除 `Cargo.lock` 或盲跑全量 `cargo update`**（如需新增依赖直接编辑 `Cargo.toml` 让 Cargo 增量解析，必要时附带 `--config resolver.incompatible-rust-versions="fallback"`）。
+- **只读审查子 Agent 沙箱限制**：
+  - **现象**：`access: "read"` 子 Agent 内运行 `vitest`（`esbuild` spawn）报 `EPERM`，`mcp_dsh-tools_agent` `batchMode: "sequence"` 同步等待超过 3 分钟会触发 MCP 调用超时。
+  - **已验证解法**：`vitest` / `cargo test` 在写权限子 Agent 或主会话执行验证；子 Agent 调度一律使用立即异步返回的 `action: "start"`（或 `batchMode: "parallel"`），不使用同步阻塞的 `batchMode: "sequence"`。

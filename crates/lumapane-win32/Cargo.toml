@@ -1,0 +1,16 @@
+[package]
+name = "lumapane-win32"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Native Windows Win32 kernel, DWM probing, window state registry, recovery ledger, and elevation/autostart services for LumaPane"
+
+[dependencies]
+lumapane-core = { path = "../lumapane-core" }
+windows = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+png = { workspace = true }
+base64 = { workspace = true }

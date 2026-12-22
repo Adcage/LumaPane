@@ -1,0 +1,13 @@
+[package]
+name = "lumapane-e2e"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Real Windows desktop and target-window end-to-end verification suite for LumaPane"
+
+[dependencies]
+lumapane-core = { path = "../lumapane-core" }
+lumapane-win32 = { path = "../lumapane-win32" }
+windows = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
