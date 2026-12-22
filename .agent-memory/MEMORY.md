@@ -20,4 +20,7 @@
   - **已验证解法**：`vitest` / `cargo test` 在写权限子 Agent 或主会话执行验证；子 Agent 调度一律使用立即异步返回的 `action: "start"`（或 `batchMode: "parallel"`），不使用同步阻塞的 `batchMode: "sequence"`。
 - **Win10/11 后台常驻进程调用 `SetWindowPos(HWND_TOPMOST)` 被内核静默忽略问题**：
   - **现象**：后台非前台进程对外部窗口调用 `SetWindowPos(hwnd, HWND_TOPMOST, ..., SWP_NOACTIVATE)` 时返回 `TRUE`，但目标窗口 `GWL_EXSTYLE & WS_EX_TOPMOST` 仍为 `0`（被 `win32kfull!CheckTopmost` 前台锁静默丢弃）。
-  - **已验证解法**：调用后立即复查 `GWL_EXSTYLE & WS_EX_TOPMOST`；若未生效，使用 RAII `ThreadInputAttachGuard` 短暂 `AttachThreadInput` 当前前台线程后带 `SWP_NOACTIVATE` 重试并在 `Drop` 中立即解绑，可在零抢焦点前提下 100% 可靠生效。
+  - **已验证解法**：调用后立即复查 `GWL_EXSTYLE & WS_EX_TOPMOST`；若未生效，使用 RAII `ThreadInputAttachGuard`（按 `(current_tid, fg_tid, window_tid)` 去重无序线程对，覆盖跨 GUI 线程目标窗并避免自绑或重复绑定）短暂 `AttachThreadInput` 后带 `SWP_NOACTIVATE` 重试并在 `Drop` 中逆序解绑，可在零抢焦点前提下 100% 可靠生效。
+- **Win32 消息泵同步重入与 `RefCell` 借用安全**：
+  - **现象**：内核线程在执行 `SetWindowPos` / `ShowWindow` 等 API 时，操作系统可能在同一线程同步重入 `SetWinEventHook` 回调或 `WndProc`，若直接在回调内 `borrow_mut()` 线程局部 `KernelRuntime` 会触发 `BorrowMutError` panic。
+  - **已验证解法**：回调入口统一包覆 `catch_unwind`，并将重入事件推入独立线程局部 FIFO 队列 `PENDING_EVENTS`；外层事件循环通过 `try_borrow_mut()` 消费队列，重入发生时仅入队立即返回，由最外层分发循环顺序排空。

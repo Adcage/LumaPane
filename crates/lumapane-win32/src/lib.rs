@@ -7,7 +7,9 @@
 pub mod apps;
 pub mod dpi;
 pub mod error;
+pub mod hook;
 pub mod hover_timer;
+pub mod kernel;
 pub mod privilege;
 pub mod registry;
 pub mod window;
@@ -18,7 +20,13 @@ pub use dpi::{
     id_from_hwnd, scale_dip_to_px, scale_dip_to_px_f32, MonitorBounds, BASE_DPI,
 };
 pub use error::{Win32Error, Win32Result};
+pub use hook::{WinEventHookGuard, WinEventNotification, KERNEL_WINEVENT_RANGES};
 pub use hover_timer::{HoverOpacityAnimator, HOVER_ANIM_INTERVAL_MS, HOVER_POLL_INTERVAL_MS};
+pub use kernel::{
+    FilterKind, KernelHandle, KernelSpawnOptions, NoopOverlayController, OverlayController,
+    PipOverlayAction, ToggleOrSet, KERNEL_MESSAGE_WINDOW_CLASS, SAVED_PROFILE_APPLY_DELAY_MS,
+    UI_PERIODIC_INTERVAL_MS, WM_APP_WAKE,
+};
 pub use privilege::{
     apply_autostart_policy, build_admin_autostart_task_xml, build_elevated_relaunch_params,
     format_registry_autostart_command, get_hkcu_run_entry, is_current_process_elevated,

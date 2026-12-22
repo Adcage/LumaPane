@@ -62,7 +62,7 @@
 - [x] **Task 5** (Stage 2): 实现 DWM 窗口几何/圆角/Cloak/全屏探测与运行中应用图标枚举器（`lumapane-win32`）
 - [x] **Task 6** (Stage 2): 实现 `WindowStateRegistry` 外部窗口状态机与 `recovery_ledger.json` 崩溃对账恢复
 - [x] **Task 7** (Stage 2): 实现按需启停悬停透明度渐显定时器与 UIPI 提权 / 计划任务静默自启（`lumapane-win32`）
-- [ ] **Task 8** (Stage 2): 实现独立 Win32 内核消息泵线程、`HWND_MESSAGE` 唤醒与 `SetWinEventHook` 调度器
+- [x] **Task 8** (Stage 2): 实现独立 Win32 内核消息泵线程、`HWND_MESSAGE` 唤醒与 `SetWinEventHook` 调度器
 - [ ] **Task 9** (Stage 3): 搭建 Direct2D + 32 位预乘 Alpha DIB + `UpdateLayeredWindow` 通用分层窗口底座
 - [ ] **Task 10** (Stage 3): 实现置顶圆角高亮外框（`BorderOverlay`）与紧贴后置防切菜单 Z-Order 算法
 - [ ] **Task 11** (Stage 3): 实现窗口顶部无抢焦点悬浮工具栏（`HoverToolbarOverlay`）与二级悬停滑块子面板

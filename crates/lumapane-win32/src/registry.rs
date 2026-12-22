@@ -1467,20 +1467,7 @@ fn apply_restored_zorder_and_placement(
         )?;
     }
 
-    let has_topmost = (get_window_ex_style(hwnd) & WS_EX_TOPMOST.0) != 0;
-    if has_topmost != had_topmost {
-        let _attach_guard = ThreadInputAttachGuard::try_attach_foreground();
-        set_window_pos_checked(
-            hwnd,
-            z_insert_after,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        )?;
-    }
-
+    ensure_topmost_flag_matches(hwnd, had_topmost)?;
     Ok(())
 }
 
@@ -1541,47 +1528,87 @@ fn flush_nonclient_frame(hwnd: HwndId) -> Win32Result<()> {
     )
 }
 
-struct ThreadInputAttachGuard {
-    current_tid: u32,
-    target_tid: u32,
-    attached: bool,
+static ATTACH_INPUT_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct ThreadInputAttachGuard<'a> {
+    _lock: std::sync::MutexGuard<'a, ()>,
+    pairs: [(u32, u32, bool); 3],
 }
 
-impl ThreadInputAttachGuard {
-    fn try_attach_foreground() -> Self {
+impl ThreadInputAttachGuard<'_> {
+    fn try_attach_for_window(hwnd: HwndId) -> Self {
+        let lock = match ATTACH_INPUT_MUTEX.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
         let current_tid = unsafe { GetCurrentThreadId() };
+        let window_tid = unsafe { GetWindowThreadProcessId(hwnd_from_id(hwnd), None) };
         let fg_hwnd = unsafe { GetForegroundWindow() };
-        if fg_hwnd.0.is_null() {
-            return Self {
-                current_tid,
-                target_tid: 0,
-                attached: false,
-            };
-        }
+        let fg_tid = if fg_hwnd.0.is_null() {
+            0
+        } else {
+            unsafe { GetWindowThreadProcessId(fg_hwnd, None) }
+        };
 
-        let target_tid = unsafe { GetWindowThreadProcessId(fg_hwnd, None) };
-        if target_tid == 0 || target_tid == current_tid {
-            return Self {
-                current_tid,
-                target_tid,
-                attached: false,
-            };
-        }
-
-        let attached = unsafe { AttachThreadInput(current_tid, target_tid, true).as_bool() };
-        Self {
+        let pairs = compute_thread_attach_pairs(
             current_tid,
-            target_tid,
-            attached,
-        }
+            fg_tid,
+            window_tid,
+            |from_tid, to_tid| unsafe { AttachThreadInput(from_tid, to_tid, true).as_bool() },
+        );
+
+        Self { _lock: lock, pairs }
     }
 }
 
-impl Drop for ThreadInputAttachGuard {
+fn compute_thread_attach_pairs<F>(
+    current_tid: u32,
+    fg_tid: u32,
+    window_tid: u32,
+    mut attach_fn: F,
+) -> [(u32, u32, bool); 3]
+where
+    F: FnMut(u32, u32) -> bool,
+{
+    let mut pairs = [(0_u32, 0_u32, false); 3];
+    if current_tid == 0 {
+        return pairs;
+    }
+
+    if fg_tid != 0 && fg_tid != current_tid {
+        let ok = attach_fn(current_tid, fg_tid);
+        pairs[0] = (current_tid, fg_tid, ok);
+    }
+
+    if window_tid != 0
+        && fg_tid != 0
+        && fg_tid != current_tid
+        && window_tid != fg_tid
+        && window_tid != current_tid
+    {
+        let ok = attach_fn(window_tid, fg_tid);
+        pairs[1] = (window_tid, fg_tid, ok);
+    }
+
+    if window_tid != 0
+        && window_tid != current_tid
+        && window_tid != fg_tid
+        && !(pairs[0].2 && pairs[1].2)
+    {
+        let ok = attach_fn(current_tid, window_tid);
+        pairs[2] = (current_tid, window_tid, ok);
+    }
+
+    pairs
+}
+
+impl Drop for ThreadInputAttachGuard<'_> {
     fn drop(&mut self) {
-        if self.attached {
-            unsafe {
-                let _ = AttachThreadInput(self.current_tid, self.target_tid, false);
+        for &(from_tid, to_tid, attached) in self.pairs.iter().rev() {
+            if attached {
+                unsafe {
+                    let _ = AttachThreadInput(from_tid, to_tid, false);
+                }
             }
         }
     }
@@ -1596,11 +1623,32 @@ fn set_window_topmost_zorder(hwnd: HwndId, topmost: bool) -> Win32Result<()> {
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
 
     set_window_pos_checked(hwnd, insert_after, 0, 0, 0, 0, flags)?;
+    ensure_topmost_flag_matches(hwnd, topmost)
+}
 
-    let has_topmost = (get_window_ex_style(hwnd) & WS_EX_TOPMOST.0) != 0;
-    if has_topmost != topmost {
-        let _attach_guard = ThreadInputAttachGuard::try_attach_foreground();
-        set_window_pos_checked(hwnd, insert_after, 0, 0, 0, 0, flags)?;
+fn ensure_topmost_flag_matches(hwnd: HwndId, expected_topmost: bool) -> Win32Result<()> {
+    if ((get_window_ex_style(hwnd) & WS_EX_TOPMOST.0) != 0) == expected_topmost {
+        return Ok(());
+    }
+
+    let insert_after = if expected_topmost {
+        HWND_TOPMOST
+    } else {
+        HWND_NOTOPMOST
+    };
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+
+    for attempt in 0..5_u8 {
+        {
+            let _attach_guard = ThreadInputAttachGuard::try_attach_for_window(hwnd);
+            set_window_pos_checked(hwnd, insert_after, 0, 0, 0, 0, flags)?;
+        }
+        if ((get_window_ex_style(hwnd) & WS_EX_TOPMOST.0) != 0) == expected_topmost {
+            return Ok(());
+        }
+        if attempt < 4 {
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
     }
 
     Ok(())
@@ -1676,5 +1724,92 @@ fn map_win32_mutation_error(action: &'static str, source: WinError) -> Win32Erro
             context: action,
             source,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::compute_thread_attach_pairs;
+
+    #[test]
+    fn thread_attach_pairs_never_self_attach_zero_attach_or_duplicate_unordered_pairs() {
+        let tids = [0_u32, 10, 20, 30];
+
+        for &current_tid in &tids {
+            for &fg_tid in &tids {
+                for &window_tid in &tids {
+                    for ok_mask in 0_u8..8 {
+                        let mut call_idx = 0_u8;
+                        let mut attempted = Vec::new();
+                        let pairs =
+                            compute_thread_attach_pairs(current_tid, fg_tid, window_tid, |a, b| {
+                                attempted.push((a, b));
+                                let bit = (ok_mask >> call_idx) & 1 != 0;
+                                call_idx += 1;
+                                bit
+                            });
+
+                        let mut seen_attempted = HashSet::new();
+                        for &(a, b) in &attempted {
+                            assert_ne!(
+                                a, 0,
+                                "must never attach from tid 0 (cur={current_tid}, fg={fg_tid}, win={window_tid})"
+                            );
+                            assert_ne!(
+                                b, 0,
+                                "must never attach to tid 0 (cur={current_tid}, fg={fg_tid}, win={window_tid})"
+                            );
+                            assert_ne!(
+                                a, b,
+                                "must never self-attach tid {a} (cur={current_tid}, fg={fg_tid}, win={window_tid})"
+                            );
+                            let unordered = (a.min(b), a.max(b));
+                            assert!(
+                                seen_attempted.insert(unordered),
+                                "duplicate unordered pair {unordered:?} attempted for (cur={current_tid}, fg={fg_tid}, win={window_tid}, mask={ok_mask}): {attempted:?}"
+                            );
+                        }
+
+                        let mut seen_attached = HashSet::new();
+                        for &(a, b, attached) in &pairs {
+                            if attached {
+                                assert_ne!(a, 0);
+                                assert_ne!(b, 0);
+                                assert_ne!(a, b);
+                                let unordered = (a.min(b), a.max(b));
+                                assert!(
+                                    seen_attached.insert(unordered),
+                                    "duplicate unordered pair {unordered:?} marked attached for (cur={current_tid}, fg={fg_tid}, win={window_tid}, mask={ok_mask})"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Explicit spot checks for common production topologies
+        let mut calls_fg_same_as_win = Vec::new();
+        let _ = compute_thread_attach_pairs(10, 20, 20, |a, b| {
+            calls_fg_same_as_win.push((a, b));
+            true
+        });
+        assert_eq!(calls_fg_same_as_win, vec![(10, 20)]);
+
+        let mut calls_fg_same_as_cur = Vec::new();
+        let _ = compute_thread_attach_pairs(10, 10, 30, |a, b| {
+            calls_fg_same_as_cur.push((a, b));
+            true
+        });
+        assert_eq!(calls_fg_same_as_cur, vec![(10, 30)]);
+
+        let mut calls_three_distinct_ok = Vec::new();
+        let _ = compute_thread_attach_pairs(10, 20, 30, |a, b| {
+            calls_three_distinct_ok.push((a, b));
+            true
+        });
+        assert_eq!(calls_three_distinct_ok, vec![(10, 20), (30, 20)]);
     }
 }
