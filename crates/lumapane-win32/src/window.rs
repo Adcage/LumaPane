@@ -12,8 +12,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CAPTION_BUTTON_BOUNDS, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWM_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
-    DWMWCP_ROUNDSMALL,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUNDSMALL,
+    DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::{
@@ -423,10 +423,7 @@ pub fn is_shell_or_system_blacklisted_class(class_name: &str) -> bool {
 /// Evaluates whether `hwnd` is a valid, visible, non-cloaked top-level desktop target window,
 /// optionally excluding windows belonging to `excluded_pid`.
 #[must_use]
-pub fn is_eligible_target_window_with_pid_policy(
-    hwnd: HwndId,
-    excluded_pid: Option<u32>,
-) -> bool {
+pub fn is_eligible_target_window_with_pid_policy(hwnd: HwndId, excluded_pid: Option<u32>) -> bool {
     if !is_valid_window(hwnd) || !is_window_visible(hwnd) || is_window_cloaked(hwnd) {
         return false;
     }

@@ -32,7 +32,7 @@
 | 领域 / 横切能力 | 唯一权威路径 | 职责与禁止的平行写法 |
 | --- | --- | --- |
 | 配置模型、热键、规则、账本与协议底座 | `crates/lumapane-core/src/{config,store,error,hotkey,rules,ledger,protocol}.rs` | 唯一 `AppConfig` 定义、校验钳位、JSON Patch 与原子写盘；快捷键归一化与内部冲突分析；进程黑白名单与窗口规则匹配；`RectI32` / `RecoveryLedger` 幂等崩溃账本；跨层纯协议类型（`HwndId`、`KernelCommand`、`RuntimeStatus`、`IpcError`）；禁止各模块私自读写 `config.json` 或复制平行解析逻辑 |
-| 外部窗口状态托管与崩溃恢复 | `crates/lumapane-win32/src/registry/` | 唯一 `WindowStateRegistry` 与 `recovery_ledger.json` 账本；**严禁**在其他模块裸调 `SetWindowLongPtrW` / `SetLayeredWindowAttributes` 修改外部窗口（`ARCH001`） |
+| 外部窗口状态托管与崩溃恢复 | `crates/lumapane-win32/src/registry.rs` | 唯一 `WindowStateRegistry`（`OriginalWindowStyle` / `ManagedWindowEntry` 首次接管幂等快照、置顶与最大化自动暂停、原生 `WS_EX_LAYERED` 保护与悬停无盘插值、点击穿透 `WS_EX_LAYERED \| WS_EX_TRANSPARENT`、PiP 非 `SW_HIDE` 虚拟桌面边缘保活隐藏与 `ITaskbarList` 任务栏槽位摘除还原）及 `reconcile_crash_ledger_on_startup` `(hwnd, pid, exe_name)` 三元组崩溃对账恢复；**严禁**在其他模块裸调 `SetWindowLongPtrW` / `SetLayeredWindowAttributes` 修改外部窗口（`ARCH001`） |
 | Win32 钩子与内核消息泵 | `crates/lumapane-win32/src/hook/` | 独立线程 `GetMessageW` 循环、`HWND_MESSAGE` 指令唤醒窗与 `SetWinEventHook`；**严禁**全仓任何位置挂载 `WH_MOUSE_LL` / `WH_KEYBOARD_LL`（`ARCH001`） |
 | Win32 错误、DPI、DWM 窗口探测与应用枚举 | `crates/lumapane-win32/src/{error,dpi,window,apps}.rs` | 统一封装 `Win32Error`、DPI V2/显示器几何、`DWMWA_EXTENDED_FRAME_BOUNDS`、`DWMWA_CLOAKED`、`DWMWA_WINDOW_CORNER_PREFERENCE`、`DWMWA_CAPTION_BUTTON_BOUNDS`、目标窗资格过滤、全屏判定及带 RAII GDI 回收的运行中应用与 32×32 PNG 图标提取；禁止裸用带阴影偏移的 `GetWindowRect` 画贴合浮层 |
 | 原生浮层生命周期与渲染 | `crates/lumapane-overlay/src/` | 唯一 `OverlayManager`（`target_hwnd -> WindowAttachments`）与 Direct2D 分层绘制；移动窗口仅 `SetWindowPos` 零像素重绘 |

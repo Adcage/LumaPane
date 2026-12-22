@@ -7,6 +7,7 @@
 pub mod apps;
 pub mod dpi;
 pub mod error;
+pub mod registry;
 pub mod window;
 
 pub use apps::{enumerate_running_apps, extract_window_or_exe_icon_data_url};
@@ -15,6 +16,10 @@ pub use dpi::{
     id_from_hwnd, scale_dip_to_px, scale_dip_to_px_f32, MonitorBounds, BASE_DPI,
 };
 pub use error::{Win32Error, Win32Result};
+pub use registry::{
+    alpha_to_percent, percent_to_alpha, reconcile_crash_ledger_on_startup, set_taskbar_tab_visible,
+    ManagedWindowEntry, OriginalWindowStyle, WindowStateRegistry,
+};
 pub use window::{
     enumerate_visible_top_level_windows, get_caption_minimize_rect, get_extended_frame_bounds,
     get_window_class_name, get_window_process_info, get_window_rect_raw, get_window_title,

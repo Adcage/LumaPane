@@ -245,9 +245,9 @@ fn eligibility_filters_pid_toolwindow_overlay_class_and_hidden_windows() {
         RectI32::new(180, 180, 580, 480),
         true,
     );
-    assert!(is_shell_or_system_blacklisted_class(&get_window_class_name(
-        overlay.id()
-    )));
+    assert!(is_shell_or_system_blacklisted_class(
+        &get_window_class_name(overlay.id())
+    ));
     assert!(
         !is_eligible_target_window_with_pid_policy(overlay.id(), None),
         "LumaPane.* overlay class must be excluded"
@@ -300,7 +300,10 @@ fn caption_minimize_rect_and_corner_kind_match_window_geometry() {
         bounds.top
     );
 
-    assert_eq!(query_window_corner_kind(id, false), WindowCornerKind::Square);
+    assert_eq!(
+        query_window_corner_kind(id, false),
+        WindowCornerKind::Square
+    );
     assert_eq!(WindowCornerKind::Square.radius_px(96), 0.0);
     assert!((WindowCornerKind::RoundSmall.radius_px(96) - 4.0).abs() < 0.01);
     assert!((WindowCornerKind::RoundDefault.radius_px(192) - 16.0).abs() < 0.01);

@@ -117,9 +117,8 @@ impl OwnedDibSection {
         };
 
         let mut bits_ptr: *mut c_void = ptr::null_mut();
-        let bitmap = unsafe {
-            CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0).ok()?
-        };
+        let bitmap =
+            unsafe { CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0).ok()? };
 
         if bitmap.is_invalid() || bits_ptr.is_null() {
             if !bitmap.is_invalid() {

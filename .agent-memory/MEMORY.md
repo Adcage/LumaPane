@@ -18,3 +18,6 @@
 - **只读审查子 Agent 沙箱限制**：
   - **现象**：`access: "read"` 子 Agent 内运行 `vitest`（`esbuild` spawn）报 `EPERM`，`mcp_dsh-tools_agent` `batchMode: "sequence"` 同步等待超过 3 分钟会触发 MCP 调用超时。
   - **已验证解法**：`vitest` / `cargo test` 在写权限子 Agent 或主会话执行验证；子 Agent 调度一律使用立即异步返回的 `action: "start"`（或 `batchMode: "parallel"`），不使用同步阻塞的 `batchMode: "sequence"`。
+- **Win10/11 后台常驻进程调用 `SetWindowPos(HWND_TOPMOST)` 被内核静默忽略问题**：
+  - **现象**：后台非前台进程对外部窗口调用 `SetWindowPos(hwnd, HWND_TOPMOST, ..., SWP_NOACTIVATE)` 时返回 `TRUE`，但目标窗口 `GWL_EXSTYLE & WS_EX_TOPMOST` 仍为 `0`（被 `win32kfull!CheckTopmost` 前台锁静默丢弃）。
+  - **已验证解法**：调用后立即复查 `GWL_EXSTYLE & WS_EX_TOPMOST`；若未生效，使用 RAII `ThreadInputAttachGuard` 短暂 `AttachThreadInput` 当前前台线程后带 `SWP_NOACTIVATE` 重试并在 `Drop` 中立即解绑，可在零抢焦点前提下 100% 可靠生效。

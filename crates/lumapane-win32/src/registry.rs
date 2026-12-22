@@ -1,0 +1,1680 @@
+//! Safety-critical Win32 external window state registry and crash-ledger reconciliation.
+//!
+//! All mutations to external process windows (`WS_EX_TOPMOST`, `WS_EX_LAYERED`,
+//! `WS_EX_TRANSPARENT`, `WS_EX_TOOLWINDOW`, `SetLayeredWindowAttributes`, and PiP
+//! keep-alive positioning) must flow exclusively through [`WindowStateRegistry`] so
+//! baseline properties are idempotently backed up to `recovery_ledger.json`.
+
+use std::collections::HashMap;
+
+use lumapane_core::{
+    HwndId, KernelStats, OriginalWindowSnapshot, RecoveryLedger, RecoveryLedgerStore, RectI32,
+};
+use serde::{Deserialize, Serialize};
+use tracing::{debug, info, trace, warn};
+use windows::core::Error as WinError;
+use windows::Win32::Foundation::{
+    GetLastError, SetLastError, COLORREF, ERROR_ACCESS_DENIED, HWND, S_FALSE, S_OK, WIN32_ERROR,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowThreadProcessId,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST,
+    HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, SET_WINDOW_POS_FLAGS,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+};
+
+use crate::dpi::{get_virtual_screen_bounds, hwnd_from_id};
+use crate::error::{Win32Error, Win32Result};
+use crate::window::{
+    get_window_process_info, get_window_rect_raw, is_valid_window, is_window_maximized,
+};
+
+const MODULE_NAME: &str = "win32::registry";
+const MIN_EFFECTIVE_ALPHA: u8 = 26;
+const FULL_OPAQUE_ALPHA: u8 = 255;
+const PIP_CORNER_VISIBLE_PX: i32 = 2;
+const UIPI_ACCESS_DENIED_HINT: &str =
+    "目标窗口具有更高管理员权限（受 Windows UIPI 保护），请在设置中开启管理员模式后重试";
+
+/// Immutable baseline Win32 extended styles captured prior to LumaPane's first mutation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OriginalWindowStyle {
+    pub had_topmost: bool,
+    pub had_layered: bool,
+    pub had_transparent: bool,
+    pub had_toolwindow: bool,
+    pub had_appwindow: bool,
+    pub initial_alpha: u8,
+}
+
+impl OriginalWindowStyle {
+    /// Captures the live extended style bits and layered alpha of `hwnd`.
+    #[must_use]
+    pub fn capture(hwnd: HwndId) -> Self {
+        let ex_style = get_window_ex_style(hwnd);
+        let had_topmost = (ex_style & WS_EX_TOPMOST.0) != 0;
+        let had_layered = (ex_style & WS_EX_LAYERED.0) != 0;
+        let had_transparent = (ex_style & WS_EX_TRANSPARENT.0) != 0;
+        let had_toolwindow = (ex_style & WS_EX_TOOLWINDOW.0) != 0;
+        let had_appwindow = (ex_style & WS_EX_APPWINDOW.0) != 0;
+        let initial_alpha = if had_layered {
+            query_layered_window_alpha(hwnd).unwrap_or(FULL_OPAQUE_ALPHA)
+        } else {
+            FULL_OPAQUE_ALPHA
+        };
+
+        Self {
+            had_topmost,
+            had_layered,
+            had_transparent,
+            had_toolwindow,
+            had_appwindow,
+            initial_alpha,
+        }
+    }
+}
+
+/// Live state tracked for an external window currently modified or decorated by LumaPane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedWindowEntry {
+    pub hwnd: HwndId,
+    pub pid: u32,
+    pub exe_name: String,
+    pub original: OriginalWindowStyle,
+    pub topmost_enabled: bool,
+    pub topmost_paused_by_maximize: bool,
+    pub opacity_enabled: bool,
+    pub target_alpha: u8,
+    pub current_alpha: u8,
+    pub hover_restored: bool,
+    pub click_through: bool,
+    pub pip_hidden_active: bool,
+    pub saved_rect: Option<RectI32>,
+    pub taskbar_removed: bool,
+    pub dark_mode: bool,
+    pub glass_mode: bool,
+    pub manual_anchor: bool,
+}
+
+impl ManagedWindowEntry {
+    /// Returns `true` when no LumaPane window mutation or overlay feature remains active.
+    #[must_use]
+    pub fn is_at_baseline(&self) -> bool {
+        !self.topmost_enabled
+            && !self.topmost_paused_by_maximize
+            && !self.opacity_enabled
+            && !self.hover_restored
+            && !self.click_through
+            && !self.pip_hidden_active
+            && self.saved_rect.is_none()
+            && !self.taskbar_removed
+            && !self.dark_mode
+            && !self.glass_mode
+            && !self.manual_anchor
+    }
+
+    /// Returns `true` when Always-on-Top is enabled and not currently paused due to maximization.
+    #[must_use]
+    pub fn is_effectively_topmost(&self) -> bool {
+        self.topmost_enabled && !self.topmost_paused_by_maximize
+    }
+}
+
+/// Converts an opacity percentage (`10%..=100%`) to a clamped Win32 byte alpha (`26..=255`).
+#[must_use]
+pub fn percent_to_alpha(percent: u8) -> u8 {
+    let clamped = percent.clamp(10, 100);
+    ((u16::from(clamped) * 255 + 50) / 100)
+        .clamp(u16::from(MIN_EFFECTIVE_ALPHA), u16::from(FULL_OPAQUE_ALPHA)) as u8
+}
+
+/// Converts a Win32 byte alpha (`0..=255`) to a rounded opacity percentage (`10%..=100%`).
+#[must_use]
+pub fn alpha_to_percent(alpha: u8) -> u8 {
+    ((u16::from(alpha) * 100 + 127) / 255).clamp(10, 100) as u8
+}
+
+struct ComApartmentGuard {
+    should_uninit: bool,
+}
+
+impl ComApartmentGuard {
+    fn acquire_sta() -> Self {
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        Self {
+            should_uninit: hr == S_OK || hr == S_FALSE,
+        }
+    }
+}
+
+impl Drop for ComApartmentGuard {
+    fn drop(&mut self) {
+        if self.should_uninit {
+            unsafe {
+                CoUninitialize();
+            }
+        }
+    }
+}
+
+/// Best-effort COM `ITaskbarList` helper that adds or removes a window's taskbar button.
+pub fn set_taskbar_tab_visible(hwnd: HwndId, visible: bool) -> bool {
+    if !is_valid_window(hwnd) {
+        return false;
+    }
+
+    let _com_guard = ComApartmentGuard::acquire_sta();
+    let taskbar: ITaskbarList =
+        match unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) } {
+            Ok(instance) => instance,
+            Err(err) => {
+                debug!(
+                    module = MODULE_NAME,
+                    action = "taskbar_com_create",
+                    hwnd = hwnd.as_i64(),
+                    visible,
+                    error = %err,
+                    "ITaskbarList unavailable in current shell environment"
+                );
+                return false;
+            }
+        };
+
+    if let Err(err) = unsafe { taskbar.HrInit() } {
+        debug!(
+            module = MODULE_NAME,
+            action = "taskbar_hr_init",
+            hwnd = hwnd.as_i64(),
+            visible,
+            error = %err,
+            "ITaskbarList::HrInit failed"
+        );
+        return false;
+    }
+
+    let raw = hwnd_from_id(hwnd);
+    let op_res = if visible {
+        unsafe { taskbar.AddTab(raw) }
+    } else {
+        unsafe { taskbar.DeleteTab(raw) }
+    };
+
+    match op_res {
+        Ok(()) => true,
+        Err(err) => {
+            debug!(
+                module = MODULE_NAME,
+                action = "taskbar_tab_toggle",
+                hwnd = hwnd.as_i64(),
+                visible,
+                error = %err,
+                "ITaskbarList tab visibility update failed"
+            );
+            false
+        }
+    }
+}
+
+/// Authoritative state machine managing all external Win32 window style modifications.
+#[derive(Debug)]
+pub struct WindowStateRegistry {
+    entries: HashMap<HwndId, ManagedWindowEntry>,
+    ledger: RecoveryLedger,
+    ledger_store: Option<RecoveryLedgerStore>,
+}
+
+impl WindowStateRegistry {
+    /// Creates a disk-backed registry synchronized with `recovery_ledger.json`.
+    pub fn new(ledger_store: RecoveryLedgerStore) -> Win32Result<Self> {
+        let ledger = ledger_store.load_or_empty()?;
+        Ok(Self {
+            entries: HashMap::new(),
+            ledger,
+            ledger_store: Some(ledger_store),
+        })
+    }
+
+    /// Creates an in-memory registry without disk persistence for isolated unit testing.
+    #[must_use]
+    pub fn with_in_memory_ledger() -> Self {
+        Self {
+            entries: HashMap::new(),
+            ledger: RecoveryLedger::default(),
+            ledger_store: None,
+        }
+    }
+
+    /// Looks up the active managed entry for `hwnd`.
+    #[must_use]
+    pub fn entry(&self, hwnd: HwndId) -> Option<&ManagedWindowEntry> {
+        self.entries.get(&hwnd)
+    }
+
+    /// Iterates over all currently managed window entries.
+    pub fn entries(&self) -> impl Iterator<Item = &ManagedWindowEntry> {
+        self.entries.values()
+    }
+
+    /// Returns the number of currently managed external windows.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` when no external windows are currently managed.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Returns an immutable reference to the in-memory recovery ledger snapshot.
+    #[must_use]
+    pub fn ledger(&self) -> &RecoveryLedger {
+        &self.ledger
+    }
+
+    /// Aggregates live window counters for [`KernelStats`].
+    #[must_use]
+    pub fn stats(&self) -> KernelStats {
+        let mut stats = KernelStats {
+            managed_window_count: self.entries.len(),
+            ..Default::default()
+        };
+
+        for entry in self.entries.values() {
+            if entry.topmost_enabled {
+                stats.topmost_window_count += 1;
+            }
+            if entry.opacity_enabled {
+                stats.opaque_modified_count += 1;
+            }
+            if entry.click_through {
+                stats.click_through_count += 1;
+            }
+            if entry.pip_hidden_active {
+                stats.pip_window_count += 1;
+            }
+            if entry.manual_anchor {
+                stats.anchor_count += 1;
+            }
+            if entry.dark_mode || entry.glass_mode {
+                stats.filter_overlay_count += 1;
+            }
+        }
+
+        stats
+    }
+
+    /// Enables or disables Always-on-Top on `hwnd`, honoring `pause_when_maximized`.
+    ///
+    /// Returns whether the window is effectively topmost after the operation (used by
+    /// the overlay subsystem to show or hide the highlight border).
+    pub fn set_topmost(
+        &mut self,
+        hwnd: HwndId,
+        enabled: bool,
+        pause_when_maximized: bool,
+    ) -> Win32Result<bool> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        if !enabled && !self.entries.contains_key(&hwnd) {
+            return Ok(false);
+        }
+
+        if enabled {
+            self.ensure_managed_entry(hwnd)?;
+            let should_pause = pause_when_maximized && is_window_maximized(hwnd);
+            if let Err(err) = set_window_topmost_zorder(hwnd, !should_pause) {
+                let _ = self.prune_if_at_baseline(hwnd);
+                return Err(err);
+            }
+
+            if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.topmost_enabled = true;
+                entry.topmost_paused_by_maximize = should_pause;
+            }
+
+            let effective = !should_pause;
+            info!(
+                module = MODULE_NAME,
+                action = "set_topmost",
+                hwnd = hwnd.as_i64(),
+                enabled = true,
+                paused_by_maximize = should_pause,
+                effective_topmost = effective,
+                "Updated window topmost state"
+            );
+            Ok(effective)
+        } else {
+            let restore_topmost = self
+                .entries
+                .get(&hwnd)
+                .is_some_and(|entry| entry.original.had_topmost);
+            set_window_topmost_zorder(hwnd, restore_topmost)?;
+
+            if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.topmost_enabled = false;
+                entry.topmost_paused_by_maximize = false;
+            }
+
+            info!(
+                module = MODULE_NAME,
+                action = "set_topmost",
+                hwnd = hwnd.as_i64(),
+                enabled = false,
+                restored_native_topmost = restore_topmost,
+                "Disabled LumaPane window topmost override"
+            );
+            self.prune_if_at_baseline(hwnd)?;
+            Ok(false)
+        }
+    }
+
+    /// Toggles Always-on-Top for `hwnd` and returns whether it is now effectively topmost.
+    pub fn toggle_topmost(
+        &mut self,
+        hwnd: HwndId,
+        pause_when_maximized: bool,
+    ) -> Win32Result<bool> {
+        let currently_enabled = self
+            .entries
+            .get(&hwnd)
+            .is_some_and(|entry| entry.topmost_enabled);
+        self.set_topmost(hwnd, !currently_enabled, pause_when_maximized)
+    }
+
+    /// Queries `IsZoomed(hwnd)` and pauses or resumes `WS_EX_TOPMOST` when needed.
+    ///
+    /// Returns `Some(false)` when paused (hide border), `Some(true)` when resumed (show border),
+    /// or `None` when no Z-order transition occurred.
+    pub fn on_window_maximize_check(
+        &mut self,
+        hwnd: HwndId,
+        pause_when_maximized: bool,
+    ) -> Win32Result<Option<bool>> {
+        if !self.entries.contains_key(&hwnd) {
+            return Ok(None);
+        }
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        let maximized = is_window_maximized(hwnd);
+        self.apply_maximized_state(hwnd, maximized, pause_when_maximized)
+    }
+
+    /// Applies a known maximization state to a managed window's topmost auto-pause state machine.
+    pub fn apply_maximized_state(
+        &mut self,
+        hwnd: HwndId,
+        is_maximized: bool,
+        pause_when_maximized: bool,
+    ) -> Win32Result<Option<bool>> {
+        let Some((topmost_enabled, paused)) = self
+            .entries
+            .get(&hwnd)
+            .map(|e| (e.topmost_enabled, e.topmost_paused_by_maximize))
+        else {
+            return Ok(None);
+        };
+
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        if !topmost_enabled {
+            return Ok(None);
+        }
+
+        if pause_when_maximized && is_maximized && !paused {
+            set_window_topmost_zorder(hwnd, false)?;
+            if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.topmost_paused_by_maximize = true;
+            }
+            debug!(
+                module = MODULE_NAME,
+                action = "pause_topmost_on_maximize",
+                hwnd = hwnd.as_i64(),
+                "Temporarily paused topmost while window is maximized"
+            );
+            return Ok(Some(false));
+        }
+
+        if (!pause_when_maximized || !is_maximized) && paused {
+            set_window_topmost_zorder(hwnd, true)?;
+            if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.topmost_paused_by_maximize = false;
+            }
+            debug!(
+                module = MODULE_NAME,
+                action = "resume_topmost_after_maximize",
+                hwnd = hwnd.as_i64(),
+                "Resumed topmost after window exited maximized pause"
+            );
+            return Ok(Some(true));
+        }
+
+        Ok(None)
+    }
+
+    /// Disables Always-on-Top on all currently topmost managed windows and returns affected handles.
+    pub fn untop_all_windows(&mut self) -> Vec<HwndId> {
+        let candidates: Vec<HwndId> = self
+            .entries
+            .values()
+            .filter(|entry| entry.topmost_enabled)
+            .map(|entry| entry.hwnd)
+            .collect();
+
+        let mut affected = Vec::with_capacity(candidates.len());
+        for hwnd in candidates {
+            if !is_valid_window(hwnd) {
+                self.on_window_destroyed(hwnd);
+                affected.push(hwnd);
+                continue;
+            }
+
+            match self.set_topmost(hwnd, false, false) {
+                Ok(_) => affected.push(hwnd),
+                Err(err) => {
+                    warn!(
+                        module = MODULE_NAME,
+                        action = "untop_all_windows",
+                        hwnd = hwnd.as_i64(),
+                        error = %err,
+                        "Failed to clear topmost during batch untop"
+                    );
+                }
+            }
+        }
+
+        affected
+    }
+
+    /// Sets LumaPane's opacity override alpha (`26..=255`, where `255` disables the override).
+    pub fn set_opacity_alpha(&mut self, hwnd: HwndId, alpha: u8) -> Win32Result<()> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        let clamped = alpha.max(MIN_EFFECTIVE_ALPHA);
+        if clamped == FULL_OPAQUE_ALPHA && !self.entries.contains_key(&hwnd) {
+            return Ok(());
+        }
+
+        if clamped < FULL_OPAQUE_ALPHA {
+            self.ensure_managed_entry(hwnd)?;
+            let hover_restored = self
+                .entries
+                .get(&hwnd)
+                .is_some_and(|entry| entry.hover_restored);
+
+            let prev_ex = get_window_ex_style(hwnd);
+            let mut ex_changed = false;
+            let res = (|| -> Win32Result<()> {
+                if (prev_ex & WS_EX_LAYERED.0) == 0 {
+                    set_window_ex_style(hwnd, prev_ex | WS_EX_LAYERED.0)?;
+                    ex_changed = true;
+                }
+                if !hover_restored {
+                    set_layered_alpha(hwnd, clamped)?;
+                }
+                Ok(())
+            })();
+
+            if let Err(err) = res {
+                if ex_changed {
+                    let _ = set_window_ex_style(hwnd, prev_ex);
+                }
+                let _ = self.prune_if_at_baseline(hwnd);
+                return Err(err);
+            }
+
+            if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.opacity_enabled = true;
+                entry.target_alpha = clamped;
+                if !entry.hover_restored {
+                    entry.current_alpha = clamped;
+                }
+            }
+
+            debug!(
+                module = MODULE_NAME,
+                action = "set_opacity_alpha",
+                hwnd = hwnd.as_i64(),
+                target_alpha = clamped,
+                "Applied LumaPane window opacity"
+            );
+            Ok(())
+        } else {
+            let (click_through, original) = match self.entries.get(&hwnd) {
+                Some(entry) => (entry.click_through, entry.original),
+                None => return Ok(()),
+            };
+
+            reconcile_layered_style_on_opacity_off(hwnd, click_through, original)?;
+
+            if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.opacity_enabled = false;
+                entry.target_alpha = FULL_OPAQUE_ALPHA;
+                entry.current_alpha = FULL_OPAQUE_ALPHA;
+                entry.hover_restored = false;
+            }
+
+            debug!(
+                module = MODULE_NAME,
+                action = "disable_opacity_override",
+                hwnd = hwnd.as_i64(),
+                preserved_layered = click_through || original.had_layered,
+                "Cleared LumaPane window opacity override"
+            );
+            self.prune_if_at_baseline(hwnd)?;
+            Ok(())
+        }
+    }
+
+    /// Toggles window opacity between `percent_to_alpha(default_percent)` and `255`.
+    ///
+    /// Returns `true` when opacity override is active after toggling, or `false` when reset to `255`.
+    pub fn toggle_opacity_preset(
+        &mut self,
+        hwnd: HwndId,
+        default_percent: u8,
+    ) -> Win32Result<bool> {
+        let currently_enabled = self
+            .entries
+            .get(&hwnd)
+            .is_some_and(|entry| entry.opacity_enabled);
+        if currently_enabled {
+            self.set_opacity_alpha(hwnd, FULL_OPAQUE_ALPHA)?;
+            Ok(false)
+        } else {
+            let target = percent_to_alpha(default_percent);
+            self.set_opacity_alpha(hwnd, target)?;
+            Ok(target < FULL_OPAQUE_ALPHA)
+        }
+    }
+
+    /// Updates interpolated alpha on 16ms hover-fade ticks without touching disk `recovery_ledger.json`.
+    pub fn apply_hover_interpolated_alpha(
+        &mut self,
+        hwnd: HwndId,
+        alpha: u8,
+        hover_restored: bool,
+    ) -> Win32Result<()> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        let is_opacity_active = self
+            .entries
+            .get(&hwnd)
+            .is_some_and(|entry| entry.opacity_enabled);
+        if !is_opacity_active {
+            return Ok(());
+        }
+
+        let clamped = alpha.max(MIN_EFFECTIVE_ALPHA);
+        let prev_ex = get_window_ex_style(hwnd);
+        let mut ex_changed = false;
+        if (prev_ex & WS_EX_LAYERED.0) == 0 {
+            set_window_ex_style(hwnd, prev_ex | WS_EX_LAYERED.0)?;
+            ex_changed = true;
+        }
+        if let Err(err) = set_layered_alpha(hwnd, clamped) {
+            if ex_changed {
+                let _ = set_window_ex_style(hwnd, prev_ex);
+            }
+            return Err(err);
+        }
+
+        if let Some(entry) = self.entries.get_mut(&hwnd) {
+            entry.current_alpha = clamped;
+            entry.hover_restored = hover_restored;
+        }
+
+        trace!(
+            module = MODULE_NAME,
+            action = "hover_alpha_tick",
+            hwnd = hwnd.as_i64(),
+            current_alpha = clamped,
+            hover_restored
+        );
+        Ok(())
+    }
+
+    /// Enables or disables mouse click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) on `hwnd`.
+    pub fn set_click_through(&mut self, hwnd: HwndId, enabled: bool) -> Win32Result<bool> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        if !enabled && !self.entries.contains_key(&hwnd) {
+            return Ok(false);
+        }
+
+        if enabled {
+            self.ensure_managed_entry(hwnd)?;
+            let effective_alpha = self.entries.get(&hwnd).map_or(FULL_OPAQUE_ALPHA, |entry| {
+                if entry.opacity_enabled {
+                    entry.current_alpha
+                } else {
+                    entry.original.initial_alpha
+                }
+            });
+
+            let prev_ex = get_window_ex_style(hwnd);
+            let next_ex = prev_ex | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+            let mut ex_changed = false;
+            let res = (|| -> Win32Result<()> {
+                if next_ex != prev_ex {
+                    set_window_ex_style(hwnd, next_ex)?;
+                    ex_changed = true;
+                }
+                set_layered_alpha(hwnd, effective_alpha)?;
+                Ok(())
+            })();
+
+            if let Err(err) = res {
+                if ex_changed {
+                    let _ = set_window_ex_style(hwnd, prev_ex);
+                }
+                let _ = self.prune_if_at_baseline(hwnd);
+                return Err(err);
+            }
+
+            if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.click_through = true;
+            }
+
+            info!(
+                module = MODULE_NAME,
+                action = "set_click_through",
+                hwnd = hwnd.as_i64(),
+                enabled = true,
+                effective_alpha,
+                "Enabled window click-through"
+            );
+            Ok(true)
+        } else {
+            let (opacity_enabled, current_alpha, original) = match self.entries.get(&hwnd) {
+                Some(entry) => (entry.opacity_enabled, entry.current_alpha, entry.original),
+                None => return Ok(false),
+            };
+
+            let prev_ex = get_window_ex_style(hwnd);
+            let mut ex_style = prev_ex;
+            if original.had_transparent {
+                ex_style |= WS_EX_TRANSPARENT.0;
+            } else {
+                ex_style &= !WS_EX_TRANSPARENT.0;
+            }
+
+            let mut ex_changed = false;
+            let reconcile_res = (|| -> Win32Result<()> {
+                if opacity_enabled {
+                    ex_style |= WS_EX_LAYERED.0;
+                    if ex_style != prev_ex {
+                        set_window_ex_style(hwnd, ex_style)?;
+                        ex_changed = true;
+                    }
+                    set_layered_alpha(hwnd, current_alpha)?;
+                } else if original.had_layered {
+                    ex_style |= WS_EX_LAYERED.0;
+                    if ex_style != prev_ex {
+                        set_window_ex_style(hwnd, ex_style)?;
+                        ex_changed = true;
+                    }
+                    set_layered_alpha(hwnd, original.initial_alpha)?;
+                } else {
+                    if (prev_ex & WS_EX_LAYERED.0) != 0 {
+                        let _ = set_layered_alpha(hwnd, FULL_OPAQUE_ALPHA);
+                    }
+                    ex_style &= !WS_EX_LAYERED.0;
+                    if ex_style != prev_ex {
+                        set_window_ex_style(hwnd, ex_style)?;
+                        ex_changed = true;
+                    }
+                    flush_nonclient_frame(hwnd)?;
+                }
+                Ok(())
+            })();
+
+            if let Err(err) = reconcile_res {
+                if ex_changed {
+                    let _ = set_window_ex_style(hwnd, prev_ex);
+                }
+                return Err(err);
+            }
+
+            if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.click_through = false;
+            }
+
+            info!(
+                module = MODULE_NAME,
+                action = "set_click_through",
+                hwnd = hwnd.as_i64(),
+                enabled = false,
+                "Disabled window click-through"
+            );
+
+            if !self.prune_if_at_baseline(hwnd)? {
+                self.persist_ledger()?;
+            }
+            Ok(false)
+        }
+    }
+
+    /// Toggles mouse click-through for `hwnd` and returns the new enabled state.
+    pub fn toggle_click_through(&mut self, hwnd: HwndId) -> Win32Result<bool> {
+        let currently_enabled = self
+            .entries
+            .get(&hwnd)
+            .is_some_and(|entry| entry.click_through);
+        self.set_click_through(hwnd, !currently_enabled)
+    }
+
+    /// Moves a PiP source window to a 2x2 virtual-desktop corner without calling `SW_HIDE`,
+    /// removing its taskbar and `Alt+Tab` presence while keeping live DWM frame composition active.
+    pub fn enter_pip_keepalive_hide(&mut self, hwnd: HwndId) -> Win32Result<RectI32> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        self.ensure_managed_entry(hwnd)?;
+
+        let existing_saved = self.entries.get(&hwnd).and_then(|entry| entry.saved_rect);
+        let raw_rect = match existing_saved {
+            Some(saved) => saved,
+            None => match get_window_rect_raw(hwnd) {
+                Ok(rect) => rect,
+                Err(err) => {
+                    let _ = self.prune_if_at_baseline(hwnd);
+                    return Err(err);
+                }
+            },
+        };
+
+        let already_removed = self
+            .entries
+            .get(&hwnd)
+            .is_some_and(|entry| entry.taskbar_removed);
+        let removed_now = if already_removed {
+            false
+        } else {
+            set_taskbar_tab_visible(hwnd, false)
+        };
+        let taskbar_removed = already_removed || removed_now;
+
+        self.ledger
+            .record_pip_placement_if_unset(hwnd.as_i64(), raw_rect, taskbar_removed);
+
+        let current_ex = get_window_ex_style(hwnd);
+        let hidden_ex = (current_ex | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0;
+        let mut ex_style_mutated = false;
+
+        let apply_res = (|| -> Win32Result<(i32, i32)> {
+            self.persist_ledger()?;
+
+            if hidden_ex != current_ex {
+                set_window_ex_style(hwnd, hidden_ex)?;
+                ex_style_mutated = true;
+            }
+
+            let vscreen = get_virtual_screen_bounds();
+            let corner_x = vscreen.right.saturating_sub(PIP_CORNER_VISIBLE_PX);
+            let corner_y = vscreen.bottom.saturating_sub(PIP_CORNER_VISIBLE_PX);
+            set_window_pos_checked(
+                hwnd,
+                HWND::default(),
+                corner_x,
+                corner_y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )?;
+            Ok((corner_x, corner_y))
+        })();
+
+        let (corner_x, corner_y) = match apply_res {
+            Ok(coords) => coords,
+            Err(err) => {
+                if ex_style_mutated {
+                    let _ = set_window_ex_style(hwnd, current_ex);
+                }
+                if !already_removed && removed_now {
+                    let _ = set_taskbar_tab_visible(hwnd, true);
+                }
+                if existing_saved.is_none() {
+                    self.ledger.clear_pip_placement(hwnd.as_i64());
+                }
+                if let Ok(false) = self.prune_if_at_baseline(hwnd) {
+                    let _ = self.persist_ledger();
+                }
+                return Err(err);
+            }
+        };
+
+        if let Some(entry) = self.entries.get_mut(&hwnd) {
+            entry.pip_hidden_active = true;
+            entry.saved_rect = Some(raw_rect);
+            entry.taskbar_removed = taskbar_removed;
+        }
+
+        info!(
+            module = MODULE_NAME,
+            action = "enter_pip_keepalive_hide",
+            hwnd = hwnd.as_i64(),
+            corner_x,
+            corner_y,
+            taskbar_removed,
+            "Moved PiP source window to keep-alive virtual screen corner"
+        );
+        Ok(raw_rect)
+    }
+
+    /// Restores a PiP-hidden window back to its pre-PiP screen rectangle, `Alt+Tab` style, and taskbar slot.
+    pub fn exit_pip_restore(&mut self, hwnd: HwndId) -> Win32Result<()> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        let Some((original, saved_rect, taskbar_removed, pip_active)) =
+            self.entries.get(&hwnd).map(|entry| {
+                (
+                    entry.original,
+                    entry.saved_rect,
+                    entry.taskbar_removed,
+                    entry.pip_hidden_active,
+                )
+            })
+        else {
+            return Ok(());
+        };
+
+        if !pip_active && saved_rect.is_none() && !taskbar_removed {
+            return Ok(());
+        }
+
+        let mut ex_style = get_window_ex_style(hwnd);
+        if original.had_toolwindow {
+            ex_style |= WS_EX_TOOLWINDOW.0;
+        } else {
+            ex_style &= !WS_EX_TOOLWINDOW.0;
+        }
+        if original.had_appwindow {
+            ex_style |= WS_EX_APPWINDOW.0;
+        } else {
+            ex_style &= !WS_EX_APPWINDOW.0;
+        }
+        set_window_ex_style(hwnd, ex_style)?;
+
+        if let Some(rect) = saved_rect {
+            set_window_pos_checked(
+                hwnd,
+                HWND::default(),
+                rect.left,
+                rect.top,
+                rect.width(),
+                rect.height(),
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )?;
+        } else {
+            flush_nonclient_frame(hwnd)?;
+        }
+
+        if taskbar_removed {
+            let _ = set_taskbar_tab_visible(hwnd, true);
+        }
+
+        if let Some(entry) = self.entries.get_mut(&hwnd) {
+            entry.pip_hidden_active = false;
+            entry.saved_rect = None;
+            entry.taskbar_removed = false;
+        }
+
+        self.ledger.clear_pip_placement(hwnd.as_i64());
+        if !self.prune_if_at_baseline(hwnd)? {
+            self.persist_ledger()?;
+        }
+
+        info!(
+            module = MODULE_NAME,
+            action = "exit_pip_restore",
+            hwnd = hwnd.as_i64(),
+            "Restored PiP source window placement and shell visibility"
+        );
+        Ok(())
+    }
+
+    /// Updates all three non-style overlay flags (`dark_mode`, `glass_mode`, `manual_anchor`) at once.
+    pub fn set_overlay_flags(
+        &mut self,
+        hwnd: HwndId,
+        dark_mode: bool,
+        glass_mode: bool,
+        manual_anchor: bool,
+    ) -> Win32Result<()> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        if !dark_mode && !glass_mode && !manual_anchor && !self.entries.contains_key(&hwnd) {
+            return Ok(());
+        }
+
+        self.ensure_managed_entry(hwnd)?;
+        if let Some(entry) = self.entries.get_mut(&hwnd) {
+            entry.dark_mode = dark_mode;
+            entry.glass_mode = glass_mode;
+            entry.manual_anchor = manual_anchor;
+        }
+        self.prune_if_at_baseline(hwnd)?;
+        Ok(())
+    }
+
+    /// Updates the dark-filter overlay state flag for `hwnd`.
+    pub fn set_dark_mode(&mut self, hwnd: HwndId, enabled: bool) -> Win32Result<bool> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+        if !enabled && !self.entries.contains_key(&hwnd) {
+            return Ok(false);
+        }
+
+        self.ensure_managed_entry(hwnd)?;
+        if let Some(entry) = self.entries.get_mut(&hwnd) {
+            entry.dark_mode = enabled;
+        }
+        self.prune_if_at_baseline(hwnd)?;
+        Ok(enabled)
+    }
+
+    /// Returns whether dark-filter mode is active on `hwnd`.
+    #[must_use]
+    pub fn is_dark_mode(&self, hwnd: HwndId) -> bool {
+        self.entries.get(&hwnd).is_some_and(|e| e.dark_mode)
+    }
+
+    /// Updates the frosted-glass overlay state flag for `hwnd`.
+    pub fn set_glass_mode(&mut self, hwnd: HwndId, enabled: bool) -> Win32Result<bool> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+        if !enabled && !self.entries.contains_key(&hwnd) {
+            return Ok(false);
+        }
+
+        self.ensure_managed_entry(hwnd)?;
+        if let Some(entry) = self.entries.get_mut(&hwnd) {
+            entry.glass_mode = enabled;
+        }
+        self.prune_if_at_baseline(hwnd)?;
+        Ok(enabled)
+    }
+
+    /// Returns whether frosted-glass mode is active on `hwnd`.
+    #[must_use]
+    pub fn is_glass_mode(&self, hwnd: HwndId) -> bool {
+        self.entries.get(&hwnd).is_some_and(|e| e.glass_mode)
+    }
+
+    /// Updates the manual desktop-anchor attachment flag for `hwnd`.
+    pub fn set_manual_anchor(&mut self, hwnd: HwndId, enabled: bool) -> Win32Result<bool> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+        if !enabled && !self.entries.contains_key(&hwnd) {
+            return Ok(false);
+        }
+
+        self.ensure_managed_entry(hwnd)?;
+        if let Some(entry) = self.entries.get_mut(&hwnd) {
+            entry.manual_anchor = enabled;
+        }
+        self.prune_if_at_baseline(hwnd)?;
+        Ok(enabled)
+    }
+
+    /// Returns whether a manual desktop anchor is attached to `hwnd`.
+    #[must_use]
+    pub fn is_manual_anchor(&self, hwnd: HwndId) -> bool {
+        self.entries.get(&hwnd).is_some_and(|e| e.manual_anchor)
+    }
+
+    /// Purges a destroyed `hwnd` from memory and `recovery_ledger.json` without calling Win32 APIs.
+    pub fn on_window_destroyed(&mut self, hwnd: HwndId) -> bool {
+        let removed_entry = self.entries.remove(&hwnd).is_some();
+        let removed_ledger = self.ledger.remove_hwnd(hwnd.as_i64()).is_some();
+
+        if removed_ledger {
+            if let Err(err) = self.persist_ledger() {
+                warn!(
+                    module = MODULE_NAME,
+                    action = "on_window_destroyed",
+                    hwnd = hwnd.as_i64(),
+                    error = %err,
+                    "Failed to persist recovery ledger after window destruction"
+                );
+            }
+        }
+
+        if removed_entry || removed_ledger {
+            debug!(
+                module = MODULE_NAME,
+                action = "on_window_destroyed",
+                hwnd = hwnd.as_i64(),
+                "Purged destroyed window from state registry and ledger"
+            );
+        }
+
+        removed_entry || removed_ledger
+    }
+
+    /// Restores a single managed live external window completely back to its baseline snapshot.
+    pub fn restore_window(&mut self, hwnd: HwndId) -> Win32Result<bool> {
+        let Some(entry) = self.entries.get(&hwnd).cloned() else {
+            return Ok(false);
+        };
+
+        if !is_valid_window(hwnd) {
+            self.on_window_destroyed(hwnd);
+            return Ok(false);
+        }
+
+        restore_live_window_from_entry(&entry)?;
+
+        self.entries.remove(&hwnd);
+        self.ledger.remove_hwnd(hwnd.as_i64());
+        self.persist_ledger()?;
+
+        info!(
+            module = MODULE_NAME,
+            action = "restore_window",
+            hwnd = hwnd.as_i64(),
+            exe_name = %entry.exe_name,
+            "Restored external window to original baseline state"
+        );
+        Ok(true)
+    }
+
+    /// Restores all managed live external windows back to baseline and clears `recovery_ledger.json`.
+    pub fn restore_all_windows(&mut self) -> usize {
+        let entries: Vec<ManagedWindowEntry> = self.entries.values().cloned().collect();
+        let mut restored_count = 0_usize;
+
+        for entry in &entries {
+            if !is_valid_window(entry.hwnd) {
+                continue;
+            }
+
+            match restore_live_window_from_entry(entry) {
+                Ok(()) => {
+                    restored_count += 1;
+                }
+                Err(err) => {
+                    warn!(
+                        module = MODULE_NAME,
+                        action = "restore_all_windows",
+                        hwnd = entry.hwnd.as_i64(),
+                        exe_name = %entry.exe_name,
+                        error = %err,
+                        "Failed to fully restore external window during bulk shutdown/reset"
+                    );
+                }
+            }
+        }
+
+        self.entries.clear();
+        self.ledger.clear();
+        if let Some(store) = &self.ledger_store {
+            if let Err(err) = store.clear_on_disk() {
+                warn!(
+                    module = MODULE_NAME,
+                    action = "clear_ledger_on_restore_all",
+                    error = %err,
+                    "Failed to clear recovery_ledger.json on disk"
+                );
+            }
+        }
+
+        info!(
+            module = MODULE_NAME,
+            action = "restore_all_windows",
+            restored_count,
+            "Completed bulk restoration of managed external windows"
+        );
+        restored_count
+    }
+
+    fn ensure_managed_entry(&mut self, hwnd: HwndId) -> Win32Result<()> {
+        if self.entries.contains_key(&hwnd) {
+            return Ok(());
+        }
+
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        let Some(proc_info) = get_window_process_info(hwnd) else {
+            if !is_valid_window(hwnd) {
+                return Err(Win32Error::InvalidWindow(hwnd));
+            }
+            return Err(Win32Error::AccessDenied {
+                action: "OpenProcess",
+                detail: UIPI_ACCESS_DENIED_HINT.to_string(),
+            });
+        };
+
+        let original = OriginalWindowStyle::capture(hwnd);
+        let snapshot = OriginalWindowSnapshot {
+            hwnd: hwnd.as_i64(),
+            pid: proc_info.pid,
+            exe_name: proc_info.exe_name.clone(),
+            had_topmost: original.had_topmost,
+            had_layered: original.had_layered,
+            had_transparent: original.had_transparent,
+            initial_alpha: original.initial_alpha,
+            saved_rect: None,
+            taskbar_removed: false,
+        };
+
+        let inserted = self.ledger.record_first_touch(snapshot);
+        if inserted {
+            if let Err(err) = self.persist_ledger() {
+                self.ledger.remove_hwnd(hwnd.as_i64());
+                return Err(err);
+            }
+        }
+
+        let entry = ManagedWindowEntry {
+            hwnd,
+            pid: proc_info.pid,
+            exe_name: proc_info.exe_name,
+            original,
+            topmost_enabled: false,
+            topmost_paused_by_maximize: false,
+            opacity_enabled: false,
+            target_alpha: FULL_OPAQUE_ALPHA,
+            current_alpha: FULL_OPAQUE_ALPHA,
+            hover_restored: false,
+            click_through: false,
+            pip_hidden_active: false,
+            saved_rect: None,
+            taskbar_removed: false,
+            dark_mode: false,
+            glass_mode: false,
+            manual_anchor: false,
+        };
+
+        debug!(
+            module = MODULE_NAME,
+            action = "capture_first_touch_baseline",
+            hwnd = hwnd.as_i64(),
+            pid = entry.pid,
+            exe_name = %entry.exe_name,
+            had_topmost = original.had_topmost,
+            had_layered = original.had_layered,
+            had_transparent = original.had_transparent,
+            initial_alpha = original.initial_alpha,
+            "Captured immutable first-touch baseline for external window"
+        );
+
+        self.entries.insert(hwnd, entry);
+        Ok(())
+    }
+
+    fn prune_if_at_baseline(&mut self, hwnd: HwndId) -> Win32Result<bool> {
+        let should_prune = self
+            .entries
+            .get(&hwnd)
+            .is_some_and(ManagedWindowEntry::is_at_baseline);
+        if !should_prune {
+            return Ok(false);
+        }
+
+        self.entries.remove(&hwnd);
+        if self.ledger.remove_hwnd(hwnd.as_i64()).is_some() {
+            self.persist_ledger()?;
+        }
+
+        debug!(
+            module = MODULE_NAME,
+            action = "prune_baseline_entry",
+            hwnd = hwnd.as_i64(),
+            "Pruned baseline external window from registry and recovery ledger"
+        );
+        Ok(true)
+    }
+
+    fn persist_ledger(&self) -> Win32Result<()> {
+        if let Some(store) = &self.ledger_store {
+            store.save(&self.ledger)?;
+        }
+        Ok(())
+    }
+}
+
+/// Reconciles `recovery_ledger.json` on startup, restoring only live windows whose
+/// `(hwnd, pid, exe_name)` triple strictly matches the recorded pre-crash snapshot.
+pub fn reconcile_crash_ledger_on_startup(ledger_store: &RecoveryLedgerStore) -> Win32Result<usize> {
+    let ledger = ledger_store.load_or_empty()?;
+    if ledger.is_empty() {
+        return Ok(0);
+    }
+
+    let mut recovered_count = 0_usize;
+    for snap in &ledger.entries {
+        let hwnd = HwndId::from_i64(snap.hwnd);
+        if !is_valid_window(hwnd) {
+            debug!(
+                module = MODULE_NAME,
+                action = "reconcile_skip_dead_hwnd",
+                hwnd = snap.hwnd,
+                "Skipped stale HWND from crash ledger (window no longer exists)"
+            );
+            continue;
+        }
+
+        let Some(live) = get_window_process_info(hwnd) else {
+            debug!(
+                module = MODULE_NAME,
+                action = "reconcile_skip_unresolvable_proc",
+                hwnd = snap.hwnd,
+                "Skipped HWND from crash ledger (process metadata unavailable)"
+            );
+            continue;
+        };
+
+        if live.pid != snap.pid || !live.exe_name.eq_ignore_ascii_case(&snap.exe_name) {
+            info!(
+                module = MODULE_NAME,
+                action = "reconcile_skip_recycled_hwnd",
+                hwnd = snap.hwnd,
+                expected_pid = snap.pid,
+                actual_pid = live.pid,
+                expected_exe = %snap.exe_name,
+                actual_exe = %live.exe_name,
+                "Skipped recycled HWND whose owning PID or executable changed"
+            );
+            continue;
+        }
+
+        match restore_live_window_from_snapshot(hwnd, snap) {
+            Ok(()) => {
+                recovered_count += 1;
+                info!(
+                    module = MODULE_NAME,
+                    action = "reconcile_recovered_window",
+                    hwnd = snap.hwnd,
+                    pid = snap.pid,
+                    exe_name = %snap.exe_name,
+                    "Recovered external window from pre-crash ledger snapshot"
+                );
+            }
+            Err(err) => {
+                warn!(
+                    module = MODULE_NAME,
+                    action = "reconcile_restore_failed",
+                    hwnd = snap.hwnd,
+                    pid = snap.pid,
+                    exe_name = %snap.exe_name,
+                    error = %err,
+                    "Failed to restore matching window from crash ledger"
+                );
+            }
+        }
+    }
+
+    ledger_store.clear_on_disk()?;
+    Ok(recovered_count)
+}
+
+fn restore_live_window_from_entry(entry: &ManagedWindowEntry) -> Win32Result<()> {
+    let hwnd = entry.hwnd;
+    let original = entry.original;
+
+    let current_ex = get_window_ex_style(hwnd);
+    let mut next_ex = current_ex;
+
+    if original.had_transparent {
+        next_ex |= WS_EX_TRANSPARENT.0;
+    } else {
+        next_ex &= !WS_EX_TRANSPARENT.0;
+    }
+
+    if original.had_toolwindow {
+        next_ex |= WS_EX_TOOLWINDOW.0;
+    } else {
+        next_ex &= !WS_EX_TOOLWINDOW.0;
+    }
+
+    if original.had_appwindow {
+        next_ex |= WS_EX_APPWINDOW.0;
+    } else {
+        next_ex &= !WS_EX_APPWINDOW.0;
+    }
+
+    if original.had_layered {
+        next_ex |= WS_EX_LAYERED.0;
+        if next_ex != current_ex {
+            set_window_ex_style(hwnd, next_ex)?;
+        }
+        set_layered_alpha(hwnd, original.initial_alpha)?;
+    } else {
+        if (current_ex & WS_EX_LAYERED.0) != 0 {
+            let _ = set_layered_alpha(hwnd, FULL_OPAQUE_ALPHA);
+        }
+        next_ex &= !WS_EX_LAYERED.0;
+        if next_ex != current_ex {
+            set_window_ex_style(hwnd, next_ex)?;
+        }
+    }
+
+    apply_restored_zorder_and_placement(hwnd, original.had_topmost, entry.saved_rect)?;
+
+    if entry.taskbar_removed {
+        let _ = set_taskbar_tab_visible(hwnd, true);
+    }
+
+    Ok(())
+}
+
+fn restore_live_window_from_snapshot(
+    hwnd: HwndId,
+    snap: &OriginalWindowSnapshot,
+) -> Win32Result<()> {
+    let current_ex = get_window_ex_style(hwnd);
+    let mut next_ex = current_ex;
+
+    if snap.had_transparent {
+        next_ex |= WS_EX_TRANSPARENT.0;
+    } else {
+        next_ex &= !WS_EX_TRANSPARENT.0;
+    }
+
+    if snap.saved_rect.is_some() || snap.taskbar_removed {
+        next_ex &= !WS_EX_TOOLWINDOW.0;
+    }
+
+    if snap.had_layered {
+        next_ex |= WS_EX_LAYERED.0;
+        if next_ex != current_ex {
+            set_window_ex_style(hwnd, next_ex)?;
+        }
+        set_layered_alpha(hwnd, snap.initial_alpha)?;
+    } else {
+        if (current_ex & WS_EX_LAYERED.0) != 0 {
+            let _ = set_layered_alpha(hwnd, FULL_OPAQUE_ALPHA);
+        }
+        next_ex &= !WS_EX_LAYERED.0;
+        if next_ex != current_ex {
+            set_window_ex_style(hwnd, next_ex)?;
+        }
+    }
+
+    apply_restored_zorder_and_placement(hwnd, snap.had_topmost, snap.saved_rect)?;
+
+    if snap.taskbar_removed {
+        let _ = set_taskbar_tab_visible(hwnd, true);
+    }
+
+    Ok(())
+}
+
+fn apply_restored_zorder_and_placement(
+    hwnd: HwndId,
+    had_topmost: bool,
+    saved_rect: Option<RectI32>,
+) -> Win32Result<()> {
+    let z_insert_after = if had_topmost {
+        HWND_TOPMOST
+    } else {
+        HWND_NOTOPMOST
+    };
+
+    if let Some(rect) = saved_rect {
+        set_window_pos_checked(
+            hwnd,
+            z_insert_after,
+            rect.left,
+            rect.top,
+            rect.width(),
+            rect.height(),
+            SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        )?;
+    } else {
+        set_window_pos_checked(
+            hwnd,
+            z_insert_after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        )?;
+    }
+
+    let has_topmost = (get_window_ex_style(hwnd) & WS_EX_TOPMOST.0) != 0;
+    if has_topmost != had_topmost {
+        let _attach_guard = ThreadInputAttachGuard::try_attach_foreground();
+        set_window_pos_checked(
+            hwnd,
+            z_insert_after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )?;
+    }
+
+    Ok(())
+}
+
+fn reconcile_layered_style_on_opacity_off(
+    hwnd: HwndId,
+    click_through: bool,
+    original: OriginalWindowStyle,
+) -> Win32Result<()> {
+    let prev_ex = get_window_ex_style(hwnd);
+    let mut ex_changed = false;
+    let res = (|| -> Win32Result<()> {
+        if click_through {
+            let next_ex = prev_ex | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+            if next_ex != prev_ex {
+                set_window_ex_style(hwnd, next_ex)?;
+                ex_changed = true;
+            }
+            set_layered_alpha(hwnd, original.initial_alpha)?;
+        } else if original.had_layered {
+            let next_ex = prev_ex | WS_EX_LAYERED.0;
+            if next_ex != prev_ex {
+                set_window_ex_style(hwnd, next_ex)?;
+                ex_changed = true;
+            }
+            set_layered_alpha(hwnd, original.initial_alpha)?;
+        } else {
+            if (prev_ex & WS_EX_LAYERED.0) != 0 {
+                let _ = set_layered_alpha(hwnd, FULL_OPAQUE_ALPHA);
+            }
+            let next_ex = prev_ex & !WS_EX_LAYERED.0;
+            if next_ex != prev_ex {
+                set_window_ex_style(hwnd, next_ex)?;
+                ex_changed = true;
+            }
+            flush_nonclient_frame(hwnd)?;
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = res {
+        if ex_changed {
+            let _ = set_window_ex_style(hwnd, prev_ex);
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn flush_nonclient_frame(hwnd: HwndId) -> Win32Result<()> {
+    set_window_pos_checked(
+        hwnd,
+        HWND::default(),
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+    )
+}
+
+struct ThreadInputAttachGuard {
+    current_tid: u32,
+    target_tid: u32,
+    attached: bool,
+}
+
+impl ThreadInputAttachGuard {
+    fn try_attach_foreground() -> Self {
+        let current_tid = unsafe { GetCurrentThreadId() };
+        let fg_hwnd = unsafe { GetForegroundWindow() };
+        if fg_hwnd.0.is_null() {
+            return Self {
+                current_tid,
+                target_tid: 0,
+                attached: false,
+            };
+        }
+
+        let target_tid = unsafe { GetWindowThreadProcessId(fg_hwnd, None) };
+        if target_tid == 0 || target_tid == current_tid {
+            return Self {
+                current_tid,
+                target_tid,
+                attached: false,
+            };
+        }
+
+        let attached = unsafe { AttachThreadInput(current_tid, target_tid, true).as_bool() };
+        Self {
+            current_tid,
+            target_tid,
+            attached,
+        }
+    }
+}
+
+impl Drop for ThreadInputAttachGuard {
+    fn drop(&mut self) {
+        if self.attached {
+            unsafe {
+                let _ = AttachThreadInput(self.current_tid, self.target_tid, false);
+            }
+        }
+    }
+}
+
+fn set_window_topmost_zorder(hwnd: HwndId, topmost: bool) -> Win32Result<()> {
+    let insert_after = if topmost {
+        HWND_TOPMOST
+    } else {
+        HWND_NOTOPMOST
+    };
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+
+    set_window_pos_checked(hwnd, insert_after, 0, 0, 0, 0, flags)?;
+
+    let has_topmost = (get_window_ex_style(hwnd) & WS_EX_TOPMOST.0) != 0;
+    if has_topmost != topmost {
+        let _attach_guard = ThreadInputAttachGuard::try_attach_foreground();
+        set_window_pos_checked(hwnd, insert_after, 0, 0, 0, 0, flags)?;
+    }
+
+    Ok(())
+}
+
+fn set_window_pos_checked(
+    hwnd: HwndId,
+    insert_after: HWND,
+    x: i32,
+    y: i32,
+    cx: i32,
+    cy: i32,
+    flags: SET_WINDOW_POS_FLAGS,
+) -> Win32Result<()> {
+    unsafe { SetWindowPos(hwnd_from_id(hwnd), insert_after, x, y, cx, cy, flags) }
+        .map_err(|source| map_win32_mutation_error("SetWindowPos", source))
+}
+
+fn set_layered_alpha(hwnd: HwndId, alpha: u8) -> Win32Result<()> {
+    unsafe { SetLayeredWindowAttributes(hwnd_from_id(hwnd), COLORREF(0), alpha, LWA_ALPHA) }
+        .map_err(|source| map_win32_mutation_error("SetLayeredWindowAttributes", source))
+}
+
+fn get_window_ex_style(hwnd: HwndId) -> u32 {
+    (unsafe { GetWindowLongPtrW(hwnd_from_id(hwnd), GWL_EXSTYLE) }) as u32
+}
+
+fn set_window_ex_style(hwnd: HwndId, new_ex_style: u32) -> Win32Result<()> {
+    let raw = hwnd_from_id(hwnd);
+    unsafe {
+        SetLastError(WIN32_ERROR(0));
+        let prev = SetWindowLongPtrW(raw, GWL_EXSTYLE, new_ex_style as isize);
+        if prev == 0 {
+            let last_err = GetLastError();
+            if last_err != WIN32_ERROR(0) {
+                return Err(map_win32_mutation_error(
+                    "SetWindowLongPtrW",
+                    WinError::from_hresult(last_err.to_hresult()),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn query_layered_window_alpha(hwnd: HwndId) -> Option<u8> {
+    let mut cr_key = COLORREF(0);
+    let mut alpha: u8 = FULL_OPAQUE_ALPHA;
+    let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+    let res = unsafe {
+        GetLayeredWindowAttributes(
+            hwnd_from_id(hwnd),
+            Some(&mut cr_key),
+            Some(&mut alpha),
+            Some(&mut flags),
+        )
+    };
+    if res.is_ok() && (flags.0 & LWA_ALPHA.0) != 0 {
+        Some(alpha)
+    } else {
+        None
+    }
+}
+
+fn map_win32_mutation_error(action: &'static str, source: WinError) -> Win32Error {
+    if source.code() == ERROR_ACCESS_DENIED.to_hresult() {
+        Win32Error::AccessDenied {
+            action,
+            detail: UIPI_ACCESS_DENIED_HINT.to_string(),
+        }
+    } else {
+        Win32Error::WinApi {
+            context: action,
+            source,
+        }
+    }
+}
