@@ -8,8 +8,10 @@ pub mod border;
 pub mod crop;
 pub mod d2d;
 pub mod d3d_pipeline;
+pub mod filter_overlay;
 pub mod interact;
 pub mod layered_hwnd;
+pub mod manager;
 pub mod pip;
 pub mod toolbar;
 
@@ -39,6 +41,10 @@ pub use d3d_pipeline::{
     GpuTextureSurface, WgcWindowCaptureSession, DEFAULT_ADAPTER_FALLBACK_NAME,
     FILTER_OVERLAY_CLASS_NAME,
 };
+pub use filter_overlay::{
+    compute_average_luminance_bgra, D3dShaderProgram, FilterOverlayManager,
+    NATIVE_DARK_LUMA_EXEMPT_THRESHOLD, NATIVE_DARK_PROBE_INTERVAL_MS,
+};
 pub use interact::{
     classify_smart_drag_target, compute_magnifier_screen_rect, inverse_map_pip_to_source,
     is_edit_like_class, is_ibeam_cursor_active_for_window, is_text_editable_or_selectable_class,
@@ -52,6 +58,7 @@ pub use layered_hwnd::{
     LayeredInputEvent, LayeredSurfaceWindow, LayeredWindowOptions, OverlayMouseButton,
     MAX_INPUT_QUEUE_CAPACITY,
 };
+pub use manager::{AutoMoveCallback, OverlayManager};
 pub use pip::{
     compute_aspect_locked_corner_resize, compute_crop_pixel_rect, compute_hover_zoom_rect,
     hit_test_pip_corner, DwmThumbnailGuard, PipCommand, PipCorner, PipHostInputEvent,

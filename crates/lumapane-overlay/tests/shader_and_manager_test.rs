@@ -1,0 +1,1053 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, Once};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use lumapane_core::{
+    AppConfig, BatchMacroAction, FiltersConfig, HwndId, RecoveryLedgerStore, RectI32, WindowAction,
+};
+use lumapane_overlay::d2d::PixelSize;
+use lumapane_overlay::d3d_pipeline::{D3d11Context, GpuTextureSurface, FILTER_OVERLAY_CLASS_NAME};
+use lumapane_overlay::filter_overlay::{
+    compute_average_luminance_bgra, D3dShaderProgram, FilterOverlayManager,
+    NATIVE_DARK_LUMA_EXEMPT_THRESHOLD,
+};
+use lumapane_overlay::manager::OverlayManager;
+use lumapane_overlay::pip::PIP_HOST_CLASS_NAME;
+use lumapane_win32::{
+    get_extended_frame_bounds, get_window_class_name, get_window_rect_raw, hwnd_from_id,
+    id_from_hwnd, is_valid_window, is_window_visible, percent_to_alpha, FilterKind, KernelHandle,
+    KernelSpawnOptions, OverlayController, ToggleOrSet, WindowStateRegistry,
+};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{BOOL, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect, UpdateWindow,
+    HGDIOBJ, PAINTSTRUCT,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClientRect,
+    GetLayeredWindowAttributes, GetMessageW, GetWindowDisplayAffinity, GetWindowLongPtrW,
+    GetWindowThreadProcessId, IsWindow, PeekMessageW, PostMessageW, PostQuitMessage,
+    RegisterClassW, ShowWindow, TranslateMessage, UnregisterClassW, CS_HREDRAW, CS_VREDRAW,
+    GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
+    WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_APP, WM_ERASEBKGND, WM_NCDESTROY, WM_PAINT,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP,
+};
+
+static DPI_INIT: Once = Once::new();
+static TEST_CLASS_SEQ: AtomicU64 = AtomicU64::new(1);
+static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+static SHADER_MANAGER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+const WM_TEST_DESTROY: u32 = WM_APP + 210;
+
+fn ensure_dpi_aware() {
+    DPI_INIT.call_once(|| unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    });
+}
+
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn pump_thread_messages() {
+    unsafe {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+fn pixel_bgra(buf: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+    let idx = ((y * width + x) * 4) as usize;
+    [buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3]]
+}
+
+fn srgb_luminance(bgra: [u8; 4]) -> f32 {
+    let b = f32::from(bgra[0]) / 255.0;
+    let g = f32::from(bgra[1]) / 255.0;
+    let r = f32::from(bgra[2]) / 255.0;
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// Builds a `128x64` synthetic BGRA test surface containing four distinct regions:
+/// - Top-left (`0..64, 0..32`): `#FFFFFF` pure white flat UI background;
+/// - Top-right (`64..128, 0..32`): `#FFFFFF` UI background with `#111111` sharp black text bars
+///   (including a 3px stroke at `x = 80..83`, a 1px stroke at `x = 96`, and a legacy GDI `A = 0`
+///   stroke row at `y = 24`);
+/// - Bottom-left (`0..64, 32..64`): `#E11D48` high-saturation crimson red image block;
+/// - Bottom-right (`64..128, 32..64`): `#10B981` high-saturation emerald green image block.
+fn build_four_quadrant_synthetic_bgra() -> (PixelSize, Vec<u8>) {
+    let size = PixelSize {
+        width: 128,
+        height: 64,
+    };
+    let mut data = vec![0u8; (size.width * size.height * 4) as usize];
+
+    for y in 0..size.height {
+        for x in 0..size.width {
+            let (r, g, b, a) = if y < 32 && x < 64 {
+                (0xFF, 0xFF, 0xFF, 0xFF)
+            } else if y < 32 {
+                let in_vertical_3px = (80..83).contains(&x) && (6..26).contains(&y);
+                let in_vertical_1px = x == 96 && (6..26).contains(&y);
+                let in_horizontal_bar = (74..112).contains(&x) && (14..16).contains(&y);
+                let in_gdi_zero_alpha_bar = (74..112).contains(&x) && y == 24;
+                if in_gdi_zero_alpha_bar {
+                    (0x11, 0x11, 0x11, 0x00)
+                } else if in_vertical_3px || in_vertical_1px || in_horizontal_bar {
+                    (0x11, 0x11, 0x11, 0xFF)
+                } else {
+                    (0xFF, 0xFF, 0xFF, 0xFF)
+                }
+            } else if x < 64 {
+                // #E11D48 -> R=225, G=29, B=72
+                (0xE1, 0x1D, 0x48, 0xFF)
+            } else {
+                // #10B981 -> R=16, G=185, B=129
+                (0x10, 0xB9, 0x81, 0xFF)
+            };
+
+            let offset = ((y * size.width + x) * 4) as usize;
+            data[offset] = b;
+            data[offset + 1] = g;
+            data[offset + 2] = r;
+            data[offset + 3] = a;
+        }
+    }
+
+    (size, data)
+}
+
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(label: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "lumapane_overlay_shader_mgr_{label}_{}_{}_{}",
+            std::process::id(),
+            nanos,
+            seq
+        ));
+        fs::create_dir_all(&path).expect("create temp test directory");
+        Self { path }
+    }
+
+    fn ledger_store(&self) -> RecoveryLedgerStore {
+        RecoveryLedgerStore::new(self.path.join("recovery_ledger.json"))
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+unsafe extern "system" fn multi_region_target_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            if !hdc.is_invalid() && !hdc.0.is_null() {
+                let mut rc = RECT::default();
+                let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+
+                // Pure white background (#FFFFFF -> 0x00FFFFFF)
+                let white_brush = unsafe { CreateSolidBrush(COLORREF(0x00FF_FFFF)) };
+                if !white_brush.is_invalid() && !white_brush.0.is_null() {
+                    let _ = unsafe { FillRect(hdc, &rc, white_brush) };
+                    let _ = unsafe { DeleteObject(HGDIOBJ(white_brush.0)) };
+                }
+
+                // Sharp dark text bar (#111111 -> 0x00111111)
+                let text_rc = RECT {
+                    left: 24,
+                    top: 24,
+                    right: (rc.right / 2).max(40),
+                    bottom: 42,
+                };
+                let dark_brush = unsafe { CreateSolidBrush(COLORREF(0x0011_1111)) };
+                if !dark_brush.is_invalid() && !dark_brush.0.is_null() {
+                    let _ = unsafe { FillRect(hdc, &text_rc, dark_brush) };
+                    let _ = unsafe { DeleteObject(HGDIOBJ(dark_brush.0)) };
+                }
+
+                // High-saturation crimson block (#E11D48 -> BGR 0x00481DE1)
+                let img_rc = RECT {
+                    left: (rc.right / 2).max(48),
+                    top: (rc.bottom / 2).max(48),
+                    right: (rc.right - 16).max(64),
+                    bottom: (rc.bottom - 16).max(64),
+                };
+                let red_brush = unsafe { CreateSolidBrush(COLORREF(0x0048_1DE1)) };
+                if !red_brush.is_invalid() && !red_brush.0.is_null() {
+                    let _ = unsafe { FillRect(hdc, &img_rc, red_brush) };
+                    let _ = unsafe { DeleteObject(HGDIOBJ(red_brush.0)) };
+                }
+            }
+            let _ = unsafe { EndPaint(hwnd, &ps) };
+            LRESULT(0)
+        }
+        WM_TEST_DESTROY => {
+            let _ = unsafe { DestroyWindow(hwnd) };
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            unsafe {
+                PostQuitMessage(0);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+unsafe extern "system" fn native_dark_target_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            if !hdc.is_invalid() && !hdc.0.is_null() {
+                let mut rc = RECT::default();
+                let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+                // #18181B -> BGR 0x001B1818
+                let dark_brush = unsafe { CreateSolidBrush(COLORREF(0x001B_1818)) };
+                if !dark_brush.is_invalid() && !dark_brush.0.is_null() {
+                    let _ = unsafe { FillRect(hdc, &rc, dark_brush) };
+                    let _ = unsafe { DeleteObject(HGDIOBJ(dark_brush.0)) };
+                }
+            }
+            let _ = unsafe { EndPaint(hwnd, &ps) };
+            LRESULT(0)
+        }
+        WM_TEST_DESTROY => {
+            let _ = unsafe { DestroyWindow(hwnd) };
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            unsafe {
+                PostQuitMessage(0);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// Real Win32 `WS_OVERLAPPEDWINDOW` running on its own dedicated GUI message-pump thread so
+/// cross-thread Win32 kernel + `OverlayManager` operations behave identically to external desktop apps.
+struct ThreadedTargetWindow {
+    hwnd_id: HwndId,
+    thread_handle: Option<thread::JoinHandle<()>>,
+}
+
+impl ThreadedTargetWindow {
+    fn spawn(title: &str, bounds: RectI32) -> Self {
+        Self::spawn_with_proc(
+            title,
+            bounds,
+            WS_OVERLAPPEDWINDOW,
+            multi_region_target_wnd_proc,
+        )
+    }
+
+    fn spawn_native_dark_popup(title: &str, bounds: RectI32) -> Self {
+        Self::spawn_with_proc(title, bounds, WS_POPUP, native_dark_target_wnd_proc)
+    }
+
+    fn spawn_with_proc(
+        title: &str,
+        bounds: RectI32,
+        style: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE,
+        wnd_proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+    ) -> Self {
+        ensure_dpi_aware();
+        let title_owned = title.to_string();
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<HwndId>(1);
+
+        let thread_handle = thread::Builder::new()
+            .name("lumapane-shader-test-target".to_string())
+            .spawn(move || {
+                let seq = TEST_CLASS_SEQ.fetch_add(1, Ordering::Relaxed);
+                let class_name = format!("ShaderMgrTarget_{}_{}", std::process::id(), seq);
+                let class_wide = to_wide_null(&class_name);
+                let title_wide = to_wide_null(&title_owned);
+
+                let hinstance = unsafe {
+                    let module = GetModuleHandleW(PCWSTR::null()).expect("GetModuleHandleW");
+                    HINSTANCE(module.0)
+                };
+
+                let wc = WNDCLASSW {
+                    style: CS_HREDRAW | CS_VREDRAW,
+                    lpfnWndProc: Some(wnd_proc),
+                    hInstance: hinstance,
+                    lpszClassName: PCWSTR(class_wide.as_ptr()),
+                    ..Default::default()
+                };
+                let atom = unsafe { RegisterClassW(&wc) };
+                assert_ne!(atom, 0, "RegisterClassW failed for {class_name}");
+
+                let hwnd = unsafe {
+                    CreateWindowExW(
+                        WINDOW_EX_STYLE(0),
+                        PCWSTR(class_wide.as_ptr()),
+                        PCWSTR(title_wide.as_ptr()),
+                        style,
+                        bounds.left,
+                        bounds.top,
+                        bounds.width(),
+                        bounds.height(),
+                        HWND::default(),
+                        None,
+                        hinstance,
+                        None,
+                    )
+                    .expect("CreateWindowExW failed")
+                };
+
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    let _ = InvalidateRect(hwnd, None, true);
+                    let _ = UpdateWindow(hwnd);
+                }
+
+                let _ = ready_tx.send(id_from_hwnd(hwnd));
+
+                let mut msg = MSG::default();
+                while unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0) }.0 > 0 {
+                    unsafe {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+
+                unsafe {
+                    let _ = UnregisterClassW(PCWSTR(class_wide.as_ptr()), hinstance);
+                }
+            })
+            .expect("spawn target window GUI thread");
+
+        let hwnd_id = ready_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("receive target window handle");
+
+        Self {
+            hwnd_id,
+            thread_handle: Some(thread_handle),
+        }
+    }
+
+    fn id(&self) -> HwndId {
+        self.hwnd_id
+    }
+
+    fn raw(&self) -> HWND {
+        hwnd_from_id(self.hwnd_id)
+    }
+}
+
+impl Drop for ThreadedTargetWindow {
+    fn drop(&mut self) {
+        let raw = self.raw();
+        if unsafe { IsWindow(raw) }.as_bool() {
+            let _ = unsafe { PostMessageW(raw, WM_TEST_DESTROY, WPARAM(0), LPARAM(0)) };
+        }
+        if let Some(join) = self.thread_handle.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+fn find_current_process_visible_overlays_by_class(expected_class: &str) -> Vec<HwndId> {
+    struct EnumCtx {
+        pid: u32,
+        expected_class: String,
+        matches: Vec<HwndId>,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if lparam.0 == 0 {
+            return BOOL(0);
+        }
+        let ctx = unsafe { &mut *(lparam.0 as *mut EnumCtx) };
+        let mut pid = 0_u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        }
+        let id = id_from_hwnd(hwnd);
+        if pid == ctx.pid
+            && is_window_visible(id)
+            && get_window_class_name(id) == ctx.expected_class
+        {
+            ctx.matches.push(id);
+        }
+        BOOL(1)
+    }
+
+    let mut ctx = EnumCtx {
+        pid: std::process::id(),
+        expected_class: expected_class.to_string(),
+        matches: Vec::new(),
+    };
+    let ptr = (&mut ctx as *mut EnumCtx) as isize;
+    let _ = unsafe { EnumWindows(Some(enum_proc), LPARAM(ptr)) };
+    ctx.matches
+}
+
+#[test]
+fn smart_dark_hlsl_gpu_pixel_sampling_preserves_images_inverts_ui_and_exempts_native_dark() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let hw_ctx = D3d11Context::new().expect("hardware D3d11Context");
+    let warp_ctx = D3d11Context::new_warp_for_test().expect("WARP D3d11Context");
+    let (size, src_bytes) = build_four_quadrant_synthetic_bgra();
+
+    // Verify compiler error diagnostic decoding on malformed HLSL source.
+    let bad_compile = D3dShaderProgram::compile(
+        &warp_ctx,
+        "broken_test.hlsl",
+        "float4 ps_main() : SV_Target { return undeclared_symbol_xyz; }",
+    );
+    let err_msg = bad_compile
+        .expect_err("malformed HLSL must fail compilation")
+        .to_string();
+    assert!(
+        err_msg.contains("undeclared") || err_msg.contains("broken_test.hlsl"),
+        "expected readable HLSL compiler diagnostic, got: {err_msg}"
+    );
+
+    for (label, ctx) in [("hardware", &hw_ctx), ("warp", &warp_ctx)] {
+        let filter_mgr = FilterOverlayManager::new(ctx).expect("FilterOverlayManager::new");
+        let src = ctx
+            .create_texture_from_bgra_bytes(size, &src_bytes)
+            .expect("upload 4-quadrant source texture");
+        let dst = GpuTextureSurface::new(ctx, size).expect("allocate dark dst texture");
+
+        filter_mgr
+            .render_dark_offscreen(ctx, &src, &dst, true, false)
+            .expect("render_dark_offscreen");
+
+        let out = ctx
+            .readback_texture_bgra(dst.texture())
+            .expect("readback dark output texture");
+
+        // Quadrant 1: #FFFFFF flat UI background -> deep slate dark (< 0.20 luminance, opaque alpha).
+        let white_bg_px = pixel_bgra(&out, size.width, 24, 16);
+        let white_bg_luma = srgb_luminance(white_bg_px);
+        assert!(
+            white_bg_luma < 0.20,
+            "[{label}] expected #FFFFFF UI background output luminance < 0.20, got {white_bg_luma:.4} ({white_bg_px:?})"
+        );
+        assert_eq!(
+            white_bg_px[3], 255,
+            "[{label}] smart_dark output alpha must be opaque 255"
+        );
+
+        // Quadrant 2: #111111 sharp black text stroke center -> crisp bright off-white (> 0.80 luminance).
+        let black_text_3px = pixel_bgra(&out, size.width, 81, 10);
+        let black_text_3px_luma = srgb_luminance(black_text_3px);
+        assert!(
+            black_text_3px_luma > 0.80,
+            "[{label}] expected #111111 3px stroke output luminance > 0.80, got {black_text_3px_luma:.4} ({black_text_3px:?})"
+        );
+
+        let black_text_1px = pixel_bgra(&out, size.width, 96, 10);
+        let black_text_1px_luma = srgb_luminance(black_text_1px);
+        assert!(
+            black_text_1px_luma > 0.80,
+            "[{label}] expected #111111 1px stroke output luminance > 0.80, got {black_text_1px_luma:.4} ({black_text_1px:?})"
+        );
+
+        // Legacy Win32 GDI pixel with A = 0 and RGB = #111111 must also invert cleanly with A = 255!
+        let gdi_zero_alpha_px = pixel_bgra(&out, size.width, 90, 24);
+        let gdi_zero_alpha_luma = srgb_luminance(gdi_zero_alpha_px);
+        assert!(
+            gdi_zero_alpha_luma > 0.80 && gdi_zero_alpha_px[3] == 255,
+            "[{label}] expected GDI A=0 #111111 pixel to render opaque bright off-white, got luma={gdi_zero_alpha_luma:.4} ({gdi_zero_alpha_px:?})"
+        );
+
+        // Quadrant 3: #E11D48 crimson red image block stays red (NOT inverted to cyan).
+        let red_px = pixel_bgra(&out, size.width, 32, 48);
+        let (red_b, red_g, red_r, red_a) = (
+            i32::from(red_px[0]),
+            i32::from(red_px[1]),
+            i32::from(red_px[2]),
+            red_px[3],
+        );
+        assert!(
+            red_r > red_g + 80 && red_r > red_b + 60 && red_a == 255,
+            "[{label}] expected #E11D48 crimson block to stay red (R > G+80, R > B+60), got BGRA={red_px:?}"
+        );
+
+        // Quadrant 4: #10B981 emerald green image block stays green (NOT inverted to magenta).
+        let green_px = pixel_bgra(&out, size.width, 96, 48);
+        let (green_b, green_g, green_r, green_a) = (
+            i32::from(green_px[0]),
+            i32::from(green_px[1]),
+            i32::from(green_px[2]),
+            green_px[3],
+        );
+        assert!(
+            green_g > green_r + 80 && green_g > green_b + 40 && green_a == 255,
+            "[{label}] expected #10B981 emerald block to stay green (G > R+80, G > B+40), got BGRA={green_px:?}"
+        );
+
+        // Native-dark auto-exemption check on an all-dark #18181B surface.
+        let mut dark_surface_bgra = Vec::with_capacity((size.width * size.height * 4) as usize);
+        for _ in 0..(size.width * size.height) {
+            dark_surface_bgra.extend_from_slice(&[0x1B, 0x18, 0x18, 0xFF]);
+        }
+        let avg_dark_luma = compute_average_luminance_bgra(&dark_surface_bgra);
+        assert!(
+            avg_dark_luma < NATIVE_DARK_LUMA_EXEMPT_THRESHOLD,
+            "[{label}] expected #18181B average luminance < {NATIVE_DARK_LUMA_EXEMPT_THRESHOLD}, got {avg_dark_luma:.4}"
+        );
+
+        let dark_src = ctx
+            .create_texture_from_bgra_bytes(size, &dark_surface_bgra)
+            .expect("upload native-dark texture");
+        filter_mgr
+            .render_dark_offscreen(ctx, &dark_src, &dst, true, true)
+            .expect("render_dark_offscreen with native_dark_exempt = true");
+        let exempt_out = ctx
+            .readback_texture_bgra(dst.texture())
+            .expect("readback native-dark exempt texture");
+        let exempt_px = pixel_bgra(&exempt_out, size.width, 32, 32);
+        let exempt_luma = srgb_luminance(exempt_px);
+        assert!(
+            exempt_luma < 0.25,
+            "[{label}] native_dark_exempt=true must keep dark surface uninverted (< 0.25), got {exempt_luma:.4} ({exempt_px:?})"
+        );
+    }
+}
+
+#[test]
+fn semantic_glass_hlsl_three_layer_segmentation_and_premultiplied_alpha_assertions() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let hw_ctx = D3d11Context::new().expect("hardware D3d11Context");
+    let warp_ctx = D3d11Context::new_warp_for_test().expect("WARP D3d11Context");
+    let (size, src_bytes) = build_four_quadrant_synthetic_bgra();
+
+    let filters_cfg = FiltersConfig {
+        dark_auto_exempt_native_dark: true,
+        dark_smart_preserve_images: true,
+        glass_blur_radius: 18.0,
+        glass_bg_opacity: 0.45,
+        glass_text_opacity: 1.0,
+        glass_image_opacity: 0.95,
+    };
+
+    for (label, ctx) in [("hardware", &hw_ctx), ("warp", &warp_ctx)] {
+        let filter_mgr = FilterOverlayManager::new(ctx).expect("FilterOverlayManager::new");
+        let src = ctx
+            .create_texture_from_bgra_bytes(size, &src_bytes)
+            .expect("upload 4-quadrant source texture");
+        let dst = GpuTextureSurface::new(ctx, size).expect("allocate glass dst texture");
+
+        filter_mgr
+            .render_glass_offscreen(ctx, &src, &dst, &filters_cfg, None)
+            .expect("render_glass_offscreen");
+
+        let out = ctx
+            .readback_texture_bgra(dst.texture())
+            .expect("readback glass output texture");
+
+        // Layer 3: Flat #FFFFFF background center pixel -> alpha ~0.45 (105..=125) and premultiplied RGB!
+        let flat_bg_px = pixel_bgra(&out, size.width, 24, 16);
+        assert!(
+            (105..=125).contains(&flat_bg_px[3]),
+            "[{label}] expected flat #FFFFFF background alpha in 105..=125 (~0.45), got BGRA={flat_bg_px:?}"
+        );
+        for &ch in &flat_bg_px[..3] {
+            assert!(
+                (105..=125).contains(&ch),
+                "[{label}] expected premultiplied #FFFFFF channel in 105..=125 (~0.45 * 255), got BGRA={flat_bg_px:?}"
+            );
+        }
+
+        // Layer 2: Sharp #111111 text stroke/edge pixels -> razor-sharp opaque alpha ~1.0 (>= 245)!
+        let text_edge_px = pixel_bgra(&out, size.width, 80, 10);
+        assert!(
+            text_edge_px[3] >= 245,
+            "[{label}] expected sharp #111111 text edge alpha >= 245 (~1.0), got BGRA={text_edge_px:?}"
+        );
+        assert!(
+            text_edge_px[0] <= 32 && text_edge_px[1] <= 32 && text_edge_px[2] <= 32,
+            "[{label}] expected sharp #111111 text edge RGB to stay dark crisp ink, got BGRA={text_edge_px:?}"
+        );
+
+        let thin_1px_text = pixel_bgra(&out, size.width, 96, 10);
+        assert!(
+            thin_1px_text[3] >= 245,
+            "[{label}] expected 1px #111111 text stroke alpha >= 245 (~1.0), got BGRA={thin_1px_text:?}"
+        );
+
+        // Flat white pixel 2px away from dark text must not suffer dark halo bleed from Gaussian blur.
+        let near_text_bg_px = pixel_bgra(&out, size.width, 77, 10);
+        assert!(
+            near_text_bg_px[2] >= 100,
+            "[{label}] flat white pixel near text should avoid dark blur halo bleed, got BGRA={near_text_bg_px:?}"
+        );
+
+        // Layer 1: #E11D48 colorful image block center pixel -> alpha ~0.95 (232..=250)!
+        let red_img_px = pixel_bgra(&out, size.width, 32, 48);
+        assert!(
+            (232..=250).contains(&red_img_px[3]),
+            "[{label}] expected #E11D48 image block alpha in 232..=250 (~0.95), got BGRA={red_img_px:?}"
+        );
+        let (img_b, img_g, img_r) = (
+            i32::from(red_img_px[0]),
+            i32::from(red_img_px[1]),
+            i32::from(red_img_px[2]),
+        );
+        assert!(
+            img_r > img_g + 75 && img_r > img_b + 55,
+            "[{label}] expected premultiplied #E11D48 image block to preserve crimson hue, got BGRA={red_img_px:?}"
+        );
+    }
+}
+
+#[test]
+fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    // Part A: Direct FilterOverlayManager lifecycle & WindowStateRegistry baseline restoration.
+    {
+        let temp_dir = TempDirGuard::new("direct_filter_mgr");
+        let mut registry =
+            WindowStateRegistry::new(temp_dir.ledger_store()).expect("WindowStateRegistry::new");
+        let config = AppConfig::default();
+        let d3d_ctx = D3d11Context::new().expect("D3d11Context::new");
+        let mut filter_mgr =
+            FilterOverlayManager::new(&d3d_ctx).expect("FilterOverlayManager::new");
+
+        let target =
+            ThreadedTargetWindow::spawn("Direct Filter Target", RectI32::new(140, 140, 520, 400));
+        let baseline_ex_style = unsafe { GetWindowLongPtrW(target.raw(), GWL_EXSTYLE) } as u32;
+
+        // Enable Dark Mode
+        let active = filter_mgr
+            .set_filter(
+                &d3d_ctx,
+                target.id(),
+                FilterKind::Dark,
+                ToggleOrSet::Toggle,
+                &config,
+                &mut registry,
+            )
+            .expect("enable Dark filter");
+        assert_eq!(active, Some(FilterKind::Dark));
+        assert_eq!(
+            filter_mgr.active_filter_for(target.id()),
+            Some(FilterKind::Dark)
+        );
+        assert_eq!(filter_mgr.active_filter_count(), 1);
+        assert_eq!(filter_mgr.is_native_dark_exempt(target.id()), Some(false));
+        assert!(registry.is_dark_mode(target.id()));
+        assert!(!registry.is_glass_mode(target.id()));
+
+        // Verify live 16x16 GPU downsample native-dark auto-exemption on a real dark #18181B window.
+        let native_dark_target = ThreadedTargetWindow::spawn_native_dark_popup(
+            "Native Dark Target",
+            RectI32::new(560, 140, 820, 340),
+        );
+        filter_mgr
+            .set_filter(
+                &d3d_ctx,
+                native_dark_target.id(),
+                FilterKind::Dark,
+                ToggleOrSet::Set(true),
+                &config,
+                &mut registry,
+            )
+            .expect("enable Dark on native dark window");
+        assert_eq!(
+            filter_mgr.is_native_dark_exempt(native_dark_target.id()),
+            Some(true),
+            "16x16 GPU downsample probe must auto-exempt native dark #18181B window"
+        );
+        filter_mgr.remove_window(native_dark_target.id(), &mut registry);
+        assert_eq!(filter_mgr.active_filter_count(), 1);
+
+        let overlay_hwnd = filter_mgr
+            .filter_overlay_hwnd_for(target.id())
+            .expect("filter overlay hwnd");
+        assert!(is_window_visible(overlay_hwnd));
+        assert_eq!(
+            get_window_class_name(overlay_hwnd),
+            FILTER_OVERLAY_CLASS_NAME
+        );
+
+        let mut affinity = 0_u32;
+        unsafe {
+            GetWindowDisplayAffinity(hwnd_from_id(overlay_hwnd), &mut affinity)
+                .expect("GetWindowDisplayAffinity");
+        }
+        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+
+        let target_ext = get_extended_frame_bounds(target.id()).expect("target extended bounds");
+        let overlay_raw = get_window_rect_raw(overlay_hwnd).expect("overlay raw rect");
+        assert_eq!(overlay_raw, target_ext);
+
+        // Switch directly to Glass Mode
+        filter_mgr.set_glass_blur_override(Some(24.0));
+        assert_eq!(filter_mgr.glass_blur_override(), Some(24.0));
+
+        let switched = filter_mgr
+            .set_filter(
+                &d3d_ctx,
+                target.id(),
+                FilterKind::Glass,
+                ToggleOrSet::Toggle,
+                &config,
+                &mut registry,
+            )
+            .expect("switch Dark -> Glass");
+        assert_eq!(switched, Some(FilterKind::Glass));
+        assert_eq!(
+            filter_mgr.active_filter_for(target.id()),
+            Some(FilterKind::Glass)
+        );
+        assert_eq!(filter_mgr.active_filter_count(), 1);
+        assert!(!registry.is_dark_mode(target.id()));
+        assert!(registry.is_glass_mode(target.id()));
+
+        filter_mgr
+            .tick(&d3d_ctx, 1_200, &config, &mut registry)
+            .expect("filter_mgr.tick");
+
+        // Toggle Glass Mode off -> must restore target window 100% to baseline!
+        let cleared = filter_mgr
+            .set_filter(
+                &d3d_ctx,
+                target.id(),
+                FilterKind::Glass,
+                ToggleOrSet::Toggle,
+                &config,
+                &mut registry,
+            )
+            .expect("toggle Glass off");
+        assert_eq!(cleared, None);
+        assert_eq!(filter_mgr.active_filter_count(), 0);
+        assert!(!is_valid_window(overlay_hwnd));
+        assert!(registry.is_empty());
+
+        let restored_ex_style = unsafe { GetWindowLongPtrW(target.raw(), GWL_EXSTYLE) } as u32;
+        assert_eq!(restored_ex_style, baseline_ex_style);
+    }
+
+    // Part B: Full-stack KernelHandle::spawn hosting unified OverlayManager.
+    {
+        let temp_dir = TempDirGuard::new("full_kernel_overlay_mgr");
+        let target = ThreadedTargetWindow::spawn(
+            "Unified OverlayManager Target",
+            RectI32::new(180, 160, 620, 460),
+        );
+        let baseline_ex_style = unsafe { GetWindowLongPtrW(target.raw(), GWL_EXSTYLE) } as u32;
+        let baseline_rect = get_window_rect_raw(target.id()).expect("baseline target rect");
+
+        let init_cfg = Arc::new(AppConfig::default());
+        let spawn_opts = KernelSpawnOptions {
+            initial_config: Arc::clone(&init_cfg),
+            ledger_store: temp_dir.ledger_store(),
+            excluded_pid: None,
+            reconcile_crash_ledger: false,
+        };
+
+        let kernel = KernelHandle::spawn(spawn_opts, |cfg| OverlayManager::new(None, cfg))
+            .expect("KernelHandle::spawn with unified OverlayManager");
+
+        let gpu = kernel
+            .gpu_adapter()
+            .expect("OverlayManager should report D3D11 GpuAdapterInfo");
+        assert!(gpu.d3d11_supported);
+        assert!(!gpu.name.is_empty());
+
+        // 1. Toggle Topmost -> topmost_window_count == 1 and BorderOverlay is live
+        kernel
+            .act_on_window(target.id(), WindowAction::ToggleTopmost)
+            .expect("send ToggleTopmost");
+        let stats_top = kernel
+            .query_stats()
+            .expect("query_stats after ToggleTopmost");
+        assert_eq!(stats_top.topmost_window_count, 1);
+        let topmost_ex = unsafe { GetWindowLongPtrW(target.raw(), GWL_EXSTYLE) } as u32;
+        assert_ne!(topmost_ex & WS_EX_TOPMOST.0, 0);
+        let border_overlays =
+            find_current_process_visible_overlays_by_class("LumaPane.TopmostBorder");
+        assert!(
+            !border_overlays.is_empty(),
+            "expected visible LumaPane.TopmostBorder overlay after ToggleTopmost"
+        );
+
+        // 2. Toggle Dark Mode -> filter_overlay_count == 1
+        kernel
+            .act_on_window(target.id(), WindowAction::ToggleDark)
+            .expect("send ToggleDark");
+        let stats_dark = kernel.query_stats().expect("query_stats after ToggleDark");
+        assert_eq!(stats_dark.filter_overlay_count, 1);
+        let filter_overlays =
+            find_current_process_visible_overlays_by_class(FILTER_OVERLAY_CLASS_NAME);
+        assert_eq!(filter_overlays.len(), 1);
+
+        // 3. Switch to Glass Mode -> filter_overlay_count == 1
+        kernel
+            .act_on_window(target.id(), WindowAction::ToggleGlass)
+            .expect("send ToggleGlass");
+        let stats_glass = kernel.query_stats().expect("query_stats after ToggleGlass");
+        assert_eq!(stats_glass.filter_overlay_count, 1);
+
+        // 4. Toggle PiP -> pip_window_count == 1
+        kernel
+            .act_on_window(target.id(), WindowAction::TogglePip)
+            .expect("send TogglePip");
+        let stats_pip = kernel.query_stats().expect("query_stats after TogglePip");
+        assert_eq!(stats_pip.pip_window_count, 1);
+        let pip_overlays = find_current_process_visible_overlays_by_class(PIP_HOST_CLASS_NAME);
+        assert_eq!(pip_overlays.len(), 1);
+
+        // Allow periodic 50ms kernel ticks to exercise OverlayManager::on_periodic_ui_tick cleanly.
+        let deadline = Instant::now() + Duration::from_millis(140);
+        while Instant::now() < deadline {
+            pump_thread_messages();
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        // 5. Run BatchMacroAction::ExitAllPip -> PiP session tears down cleanly
+        kernel
+            .run_batch_macro(BatchMacroAction::ExitAllPip)
+            .expect("run ExitAllPip");
+        let stats_after_exit_pip = kernel.query_stats().expect("query_stats after ExitAllPip");
+        assert_eq!(stats_after_exit_pip.pip_window_count, 0);
+        assert!(find_current_process_visible_overlays_by_class(PIP_HOST_CLASS_NAME).is_empty());
+
+        // 6. Shutdown KernelHandle -> all overlays tear down and target window returns 100% to baseline!
+        kernel.shutdown().expect("KernelHandle::shutdown");
+        pump_thread_messages();
+
+        assert!(
+            find_current_process_visible_overlays_by_class("LumaPane.TopmostBorder").is_empty()
+        );
+        assert!(
+            find_current_process_visible_overlays_by_class(FILTER_OVERLAY_CLASS_NAME).is_empty()
+        );
+        assert!(find_current_process_visible_overlays_by_class(PIP_HOST_CLASS_NAME).is_empty());
+
+        let final_ex_style = unsafe { GetWindowLongPtrW(target.raw(), GWL_EXSTYLE) } as u32;
+        assert_eq!(
+            final_ex_style, baseline_ex_style,
+            "target window GWL_EXSTYLE must return 100% to baseline after KernelHandle::shutdown"
+        );
+        if (baseline_ex_style & WS_EX_LAYERED.0) == 0 {
+            let mut alpha = 0_u8;
+            let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+            let layered_query = unsafe {
+                GetLayeredWindowAttributes(target.raw(), None, Some(&mut alpha), Some(&mut flags))
+            };
+            assert!(
+                layered_query.is_err() || (flags & LWA_ALPHA) == LAYERED_WINDOW_ATTRIBUTES_FLAGS(0),
+                "non-layered baseline window must not retain layered attributes"
+            );
+        }
+        let final_rect = get_window_rect_raw(target.id()).expect("final target rect");
+        assert_eq!(
+            final_rect, baseline_rect,
+            "target window bounds must return 100% to baseline after PiP + shutdown"
+        );
+    }
+}
+
+#[test]
+fn idle_cpu_periodic_tick_gating_and_user_custom_opacity_preservation_across_filter_switches() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    // 1. Idle 0.00% CPU periodic timer gating with auto_move_callback and suspended auto-anchors.
+    {
+        let temp_dir = TempDirGuard::new("idle_tick_gating");
+        let mut registry =
+            WindowStateRegistry::new(temp_dir.ledger_store()).expect("WindowStateRegistry::new");
+
+        let mut cfg = AppConfig::default();
+        cfg.hover_toolbar.enabled = false;
+        cfg.pip.auto_move_avoid_content = true;
+        cfg.anchors.auto_move_avoid_content = true;
+        cfg.anchors.auto_enabled = false;
+
+        let mut mgr = OverlayManager::new(None, &cfg).expect("OverlayManager::new");
+        let callback_invocations = Arc::new(AtomicU64::new(0));
+        let callback_counter = Arc::clone(&callback_invocations);
+        mgr.set_auto_move_callback(move |_now_ms, _cfg, _pip, _anchors| {
+            callback_counter.fetch_add(1, Ordering::Relaxed);
+        });
+
+        assert!(
+            !mgr.needs_periodic_ui_tick(&cfg, &registry),
+            "idle OverlayManager with registered auto_move_callback and zero active overlays must not request 50ms periodic timer"
+        );
+
+        let _ = mgr.on_periodic_ui_tick(250, &cfg, &mut registry);
+        assert_eq!(
+            callback_invocations.load(Ordering::Relaxed),
+            0,
+            "auto_move_callback must not fire when zero PiP and zero anchor overlays are active"
+        );
+
+        // Enable auto anchors -> periodic tick becomes needed; suspending via ToggleAnchors must stop periodic timer!
+        cfg.anchors.auto_enabled = true;
+        assert!(
+            mgr.needs_periodic_ui_tick(&cfg, &registry),
+            "auto_enabled anchors should request periodic UI tick while not suspended"
+        );
+
+        mgr.handle_batch_macro(BatchMacroAction::ToggleAnchors, &cfg, &mut registry)
+            .expect("suspend global anchors via ToggleAnchors");
+        assert!(mgr.anchors().is_globally_suspended());
+        assert!(
+            !mgr.needs_periodic_ui_tick(&cfg, &registry),
+            "globally suspended anchors must immediately release the 50ms periodic UI timer when idle"
+        );
+
+        mgr.handle_batch_macro(BatchMacroAction::ToggleAnchors, &cfg, &mut registry)
+            .expect("resume global anchors via ToggleAnchors");
+        assert!(!mgr.anchors().is_globally_suspended());
+        assert!(mgr.needs_periodic_ui_tick(&cfg, &registry));
+
+        mgr.shutdown_all(&mut registry);
+    }
+
+    // 2. Pre-existing user custom opacity (70%) preserved intact across Glass -> Dark -> Off.
+    {
+        let temp_dir = TempDirGuard::new("preserve_custom_opacity");
+        let mut registry =
+            WindowStateRegistry::new(temp_dir.ledger_store()).expect("WindowStateRegistry::new");
+        let config = AppConfig::default();
+        let d3d_ctx = D3d11Context::new().expect("D3d11Context::new");
+        let mut filter_mgr =
+            FilterOverlayManager::new(&d3d_ctx).expect("FilterOverlayManager::new");
+
+        let target = ThreadedTargetWindow::spawn(
+            "Custom Opacity Preservation Target",
+            RectI32::new(200, 180, 560, 420),
+        );
+        let alpha_70 = percent_to_alpha(70);
+        registry
+            .set_opacity_alpha(target.id(), alpha_70)
+            .expect("set custom 70% opacity");
+
+        // Enable Glass -> must NOT clobber user's 70% opacity with Glass host alpha (26).
+        let glass_on = filter_mgr
+            .set_filter(
+                &d3d_ctx,
+                target.id(),
+                FilterKind::Glass,
+                ToggleOrSet::Set(true),
+                &config,
+                &mut registry,
+            )
+            .expect("enable Glass over 70% custom opacity");
+        assert_eq!(glass_on, Some(FilterKind::Glass));
+        let entry_during_glass = registry
+            .entry(target.id())
+            .expect("managed entry during Glass");
+        assert!(entry_during_glass.opacity_enabled);
+        assert_eq!(entry_during_glass.target_alpha, alpha_70);
+
+        // Switch Glass -> Dark -> 70% custom opacity must remain intact.
+        let dark_on = filter_mgr
+            .set_filter(
+                &d3d_ctx,
+                target.id(),
+                FilterKind::Dark,
+                ToggleOrSet::Set(true),
+                &config,
+                &mut registry,
+            )
+            .expect("switch Glass -> Dark");
+        assert_eq!(dark_on, Some(FilterKind::Dark));
+        let entry_during_dark = registry
+            .entry(target.id())
+            .expect("managed entry during Dark");
+        assert!(entry_during_dark.dark_mode);
+        assert!(!entry_during_dark.glass_mode);
+        assert!(entry_during_dark.opacity_enabled);
+        assert_eq!(entry_during_dark.target_alpha, alpha_70);
+
+        // Disable Dark -> Off -> 70% custom opacity must still remain intact on both registry and Win32 HWND!
+        let off = filter_mgr
+            .set_filter(
+                &d3d_ctx,
+                target.id(),
+                FilterKind::Dark,
+                ToggleOrSet::Set(false),
+                &config,
+                &mut registry,
+            )
+            .expect("disable Dark");
+        assert_eq!(off, None);
+        let entry_after_off = registry
+            .entry(target.id())
+            .expect("managed entry retained for 70% custom opacity");
+        assert!(!entry_after_off.dark_mode);
+        assert!(!entry_after_off.glass_mode);
+        assert!(entry_after_off.opacity_enabled);
+        assert_eq!(entry_after_off.target_alpha, alpha_70);
+
+        let mut live_alpha = 0_u8;
+        let mut live_flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+        unsafe {
+            GetLayeredWindowAttributes(
+                target.raw(),
+                None,
+                Some(&mut live_alpha),
+                Some(&mut live_flags),
+            )
+            .expect("GetLayeredWindowAttributes on 70% window");
+        }
+        assert_ne!(live_flags & LWA_ALPHA, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+        assert_eq!(live_alpha, alpha_70);
+
+        registry
+            .restore_window(target.id())
+            .expect("restore window at end of test");
+    }
+}
