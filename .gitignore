@@ -31,6 +31,8 @@ dist/
 dist-ssr/
 build/
 bin/
+!**/src/bin/
+!**/src/bin/**
 design-demos/*/node_modules/
 design-demos/*/dist/
 

@@ -77,7 +77,7 @@
 - [x] **Task 20** (Stage 6): 构建 React 19 + `shadcn/ui` 基础原语层、领域业务组件库与 50ms 防抖 Zustand Store
 - [x] **Task 21** (Stage 6): 完整实现设置中心左侧云母导航壳与全部八大功能设置页面
 - [x] **Task 22** (Stage 7): 编写并实跑 `/tests/browser/` 设置中心八大页面真实浏览器与 Live IPC 连点测试套件
-- [ ] **Task 23** (Stage 7): 构建并实跑 `crates/lumapane-e2e` 原生桌面靶机 + `notepad.exe` 系统应用真实点击 E2E 套件
+- [x] **Task 23** (Stage 7): 构建并实跑 `crates/lumapane-e2e` 原生桌面靶机 + `notepad.exe` 系统应用真实点击 E2E 套件
 - [ ] **Task 24** (Stage 7): Release 优化构建、全量门禁总验收、规范文档同步与交付报告归档
 
 ---
