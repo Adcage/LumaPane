@@ -35,19 +35,36 @@ export function RunningAppPicker({
     [existingExeNames],
   );
 
+  const deduplicatedApps = React.useMemo(() => {
+    const byExe = new Map<string, RunningAppInfo>();
+    const order: string[] = [];
+    for (const app of apps) {
+      const key = app.exeName.trim().toLowerCase();
+      if (!key) continue;
+      const existing = byExe.get(key);
+      if (!existing) {
+        order.push(key);
+        byExe.set(key, app);
+      } else if (!existing.iconDataUrl && app.iconDataUrl) {
+        byExe.set(key, app);
+      }
+    }
+    return order.map((key) => byExe.get(key)!);
+  }, [apps]);
+
   const filteredApps = React.useMemo(() => {
     const trimmed = query.trim().toLowerCase();
     if (trimmed.length === 0) {
-      return apps;
+      return deduplicatedApps;
     }
-    return apps.filter(
+    return deduplicatedApps.filter(
       (app) =>
         app.title.toLowerCase().includes(trimmed) ||
         app.exeName.toLowerCase().includes(trimmed) ||
         app.className.toLowerCase().includes(trimmed) ||
         String(app.pid).includes(trimmed),
     );
-  }, [apps, query]);
+  }, [deduplicatedApps, query]);
 
   const listLabel = filterMode === 'whitelist' ? '白名单' : '黑名单';
 
@@ -92,10 +109,11 @@ export function RunningAppPicker({
       ) : (
         <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
           {filteredApps.map((app) => {
-            const alreadyAdded = existingSet.has(app.exeName.trim().toLowerCase());
+            const normalizedExe = app.exeName.trim().toLowerCase();
+            const alreadyAdded = existingSet.has(normalizedExe);
             return (
               <div
-                key={`${app.hwnd}-${app.pid}-${app.exeName}`}
+                key={normalizedExe}
                 className="flex items-center justify-between gap-3 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2 transition-colors hover:bg-[var(--surface-card-hover)]"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -138,7 +156,7 @@ export function RunningAppPicker({
                     size="sm"
                     variant={alreadyAdded ? 'secondary' : 'outline'}
                     disabled={alreadyAdded}
-                    data-testid={`pick-app-${app.exeName}`}
+                    data-testid={`pick-app-${normalizedExe}`}
                     onClick={() => onPick(app)}
                   >
                     {alreadyAdded ? (

@@ -254,7 +254,7 @@ describe('RunningAppPicker & AdminStatusBadge', () => {
     const existingBtn = screen.getByTestId('pick-app-cs2.exe') as HTMLButtonElement;
     expect(existingBtn.disabled).toBe(true);
 
-    const newBtn = screen.getByTestId('pick-app-Code.exe') as HTMLButtonElement;
+    const newBtn = screen.getByTestId('pick-app-code.exe') as HTMLButtonElement;
     expect(newBtn.disabled).toBe(false);
     fireEvent.click(newBtn);
     expect(onPick).toHaveBeenCalledWith(apps[0]);

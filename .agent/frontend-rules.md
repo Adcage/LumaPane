@@ -50,6 +50,7 @@
 | 业务层 | `RunningAppPicker` | `src/components/business/RunningAppPicker.tsx` | 运行中桌面应用搜索、真实 32×32 图标展示、列表刷新与一键加入黑白名单选择器 | 禁止业务页手动拼接 `RunningAppInfo` 列表与重复去重判断 |
 | 业务层 | `AdminStatusBadge` | `src/components/business/AdminStatusBadge.tsx` | 实时 UIPI 提权状态徽标（管理员/标准用户双态）与可选「立即以管理员重启」操作按钮 | 禁止各页散落手写权限状态文案与提权按钮 |
 | 业务层 | `ConfirmDialog` | `src/components/business/ConfirmDialog.tsx` | 基于 `ui/dialog` + `ui/button` 的高风险/破坏性操作统一二次确认弹窗 | 禁止使用 `window.confirm` 或各页重复拼装确认弹窗 DOM |
+| 业务层 | `SettingsSidebar` | `src/components/business/SettingsSidebar.tsx` | Win11 Fluent 云母左侧八大导航壳（实时同步状态、热键冲突角标、受管窗口/PiP/置顶指标摘要、UIPI 权限与便携模式徽标） | 禁止在 `App.tsx` 或页面内手写重复侧边栏导航 DOM |
 
 ---
 
