@@ -18,7 +18,7 @@ LumaPane 是基于 **Rust Win32 常驻内核 + Direct2D/D3D11 原生浮层 + Tau
 | 你正在做的任务 | 必须先读的规范 |
 | --- | --- |
 | 定位目录、Crate 职责、唯一入口与写边界 | [代码与唯一入口地图](<.agent/code-map.md>) |
-| 改环境配置、IPC 契约、日志底座、核心包边界或静态门禁 | [工程规范与静态门禁](<.agent/engineering.md>) |
+| 改环境配置、IPC 契约、日志底座、外部窗口安全/异常恢复（P0/P1/P2）或静态门禁 | [工程规范与静态门禁](<.agent/engineering.md>) |
 | 写设置中心 React 页面、组件、样式、IPC 调用或交互原型 | [前端组件与交互防呆规范](<.agent/frontend-rules.md>)、[原型沙箱规范](<design-demos/README.md>) |
 | 编写或运行设置中心真实浏览器/WebView2 连点与桌面 E2E 测试 | [真实浏览器连点测试框架](<tests/browser/README.md>) |
 | 核对项目整体定位、十大核心功能域交互目标或四阶段里程碑 | [项目目标与全量功能规划](<docs/product-spec.md>)、[总体架构规划](<docs/architecture.md>) |
@@ -42,9 +42,9 @@ LumaPane 是基于 **Rust Win32 常驻内核 + Direct2D/D3D11 原生浮层 + Tau
    * 全仓仅允许根目录唯一 `.env`（模板 `configs/.env.example`），热重载与 Lint 必须显式排除 `.git`、`.worktrees`、`target`、`logs`、`.tmp`、`design-demos`；
    * 前端严格遵循 `@radix-ui/* → src/components/ui/ → src/components/business/ → src/pages/` 单向依赖，所有 Tauri `invoke/listen` 与网络调用统一收口于 `src/lib/ipc/`，报错须展示可读中文原因；
    * 所有界面视觉与 HTML 交互原型必须置于 `design-demos/<topic>/`，严禁混入 `docs/` 或正式 `src/`；所有真实浏览器/WebView2 页面连点回归统一收口在 `/tests/browser/`（唯一入口 `pnpm test:browser`，截图隔离于 `.tmp/browser/<run-id>/`，`BROWSER001~002` 守护）。
-5. **LumaPane 核心包解耦与 Windows 系统安全三铁律（`ARCH001~002` 门禁守护）**：
+5. **LumaPane 核心包解耦与 Windows 系统安全三铁律（`ARCH001~002` / `SAFETY001~003` 门禁守护）**：
    * **核心 Crate 单向物理隔离**：`crates/lumapane-core` 严禁引入 `tauri`、`windows`、`wry`、`tao`（保持纯内存可测）；`crates/lumapane-win32` 与 `crates/lumapane-overlay` 严禁反向依赖 `tauri`；
-   * **外部窗口修改必经注册表与恢复账本**：对外部 `HWND` 修改置顶、透明度、点击穿透或显隐前，必须经 `lumapane-win32` 唯一 `WindowStateRegistry` 备份原始样式并同步 `recovery_ledger.json`，严禁业务侧裸调 `SetWindowLongPtrW` / `SetLayeredWindowAttributes` 操作外部窗口；
+   * **外部窗口修改 P0 安全红线（WAL + 失败留账 + 双路径等价）**：对外部 `HWND` 修改置顶、透明度、点击穿透、PiP 隐藏或任务栏槽位前，必须经 `lumapane-win32` 唯一 `WindowStateRegistry` 先落盘 `recovery_ledger.json`（含完整原始样式含 `had_toolwindow`/`had_appwindow`）再修改，活窗口恢复失败/权限不足严禁清账，严禁在白名单外裸调 `SetWindowLongPtrW` / `SetLayeredWindowAttributes` / `ITaskbarList`（严重度分级与六条硬不变量见 [.agent/engineering.md](<.agent/engineering.md>)）；
    * **零全局低级输入钩子、零焦点抢占、后台零 WebView2 常驻**：全仓严禁挂载 `WH_MOUSE_LL` / `WH_KEYBOARD_LL`；原生浮层必须挂载 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` 并返回 `MA_NOACTIVATE`；默认启动严禁创建任何 `WebviewWindow`，关闭设置窗必须 `destroy()` 彻底销毁进程（严禁 `hide()` 驻留）。
 6. **防绕过静态门禁**：严禁为让检查变绿而删除测试、擅自放宽 `scripts/rules.config.mjs`、盲目扩白名单或使用 `--no-verify` 跳过 Git Hook。
 

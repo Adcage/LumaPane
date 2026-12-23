@@ -9,7 +9,7 @@
 * **核心使命**：使用 **纯 Rust 原生内核（Win32 / DWM / Direct2D / D3D11）+ Tauri v2 / React 19 按需设置中心**，打造一款零 .NET 依赖、无界面常驻内存 **8~15 MB**、后台空载 CPU **0.00%**、多屏异构 DPI 零偏移且视觉交互现代丝滑的 Windows 10/11 窗口效率增强工具。
 * **四大工程底线**：
   1. **冷热彻底分离**：开机与日常后台运行绝不驻留 `msedgewebview2.exe` 进程；设置窗口点击托盘按需创建、关闭即 `destroy()` 彻底释放内存。
-  2. **外部窗口 100% 安全可逆**：对外部应用窗口的任何样式修改（置顶、半透明、点击穿透、PiP 保活隐藏）统一由 `WindowStateRegistry` 托管并落盘崩溃恢复账本 `recovery_ledger.json`，杜绝异常退出锁死用户窗口。
+  2. **外部窗口可逆与崩溃账本兜底（P0 严重度红线）**：对外部应用窗口的任何样式、位置或任务栏槽位修改统一由 `WindowStateRegistry` 遵守 **WAL（先落盘再修改）** 写入 `recovery_ledger.json`（完整记录含 `had_toolwindow`/`had_appwindow` 基线），活窗口恢复失败或受 UIPI 权限限制时保留账本项待重试；**已知边界**：无独立 watchdog 进程且 Release 开启 `panic = "abort"`，若进程被强杀或崩溃且未重启 LumaPane，被改窗口在重新启动 LumaPane（同等或更高权限）或重启目标应用前仍保持修改态。
   3. **零焦点抢占与零输入卡顿**：所有原生高频浮层强制 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` 并拦截鼠标激活；全仓严禁挂载 `WH_MOUSE_LL` / `WH_KEYBOARD_LL` 全局低级输入钩子。
   4. **单向依赖与纯核心可测**：通过 Cargo Workspace 与静态门禁（`ARCH001/002`）物理隔离业务核心、Win32 原生层与 Tauri UI 宿主壳。
 
@@ -81,4 +81,4 @@ crates/lumapane-core  ◄──  crates/lumapane-win32  ◄──  crates/lumapa
 | **后台静止 CPU** | **0.00%** | 事件驱动 `SetWinEventHook`；悬停透明度检测定时器仅在存在半透明窗口时按需创建，归零即销毁 |
 | **窗口拖拽跟随延迟** | **0 帧跨线程延迟 / 移动 0 像素重绘** | Hook 与浮层 `HWND` 同处单一 Win32 线程；`UpdateLayeredWindow` 在宽高不变时仅调 `SetWindowPos` |
 | **跨屏 DPI 精度** | **0 像素漂移** | 内嵌 `PerMonitorV2` Manifest + `DWMWA_EXTENDED_FRAME_BOUNDS` + `GetDpiForWindow` 动态换算 |
-| **异常崩溃安全性** | **0 窗口永久锁死** | 变更前先落盘 `recovery_ledger.json`，下次启动校验 `(hwnd, pid, exe_name)` 自动恢复残留穿透/透明 |
+| **异常崩溃安全性** | **重启可对账恢复 · 失败留账不丢记录** | 严格 WAL 先落盘 `recovery_ledger.json`（含 `had_toolwindow`/`had_appwindow` 完整基线）再改外部窗口；下次启动校验 `(hwnd, pid, exe_name)` 自动恢复，活窗口恢复失败/权限不足保留账本项重试（**边界**：未重启 LumaPane 前修改态仍驻留目标窗口，详见 `.agent/engineering.md` P0/P1/P2 规范） |
