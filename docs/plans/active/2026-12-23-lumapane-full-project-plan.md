@@ -73,7 +73,7 @@
 - [x] **Task 16** (Stage 5): 搭建 WGC 单窗零拷贝 → Direct3D 11 + DirectComposition 穿透滤镜覆盖层管线
 - [x] **Task 17** (Stage 5): 编写 HLSL 着色器实现智能暗黑模式（图片原色保护）与三层语义分割毛玻璃模式
 - [x] **Task 18** (Stage 5): 实现基于 `WDA_EXCLUDEFROMCAPTURE` 底层采样的 PiP 与悬浮锚点自动避让（Auto-Move）
-- [ ] **Task 19** (Stage 6): 完成 `src-tauri` 宿主组装 —— 零 WebView2 启动、托盘、热键/批量宏、按需建毁 Mica 设置窗与全量 IPC
+- [x] **Task 19** (Stage 6): 完成 `src-tauri` 宿主组装 —— 零 WebView2 启动、托盘、热键/批量宏、按需建毁 Mica 设置窗与全量 IPC
 - [ ] **Task 20** (Stage 6): 构建 React 19 + `shadcn/ui` 基础原语层、领域业务组件库与 50ms 防抖 Zustand Store
 - [ ] **Task 21** (Stage 6): 完整实现设置中心左侧云母导航壳与全部八大功能设置页面
 - [ ] **Task 22** (Stage 7): 编写并实跑 `/tests/browser/` 设置中心八大页面真实浏览器与 Live IPC 连点测试套件

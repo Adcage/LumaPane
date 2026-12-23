@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Default capability for LumaPane on-demand settings window",
   "windows": ["settings"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:event:default"]
 }

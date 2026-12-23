@@ -117,8 +117,7 @@ fn is_ident_byte(b: u8) -> bool {
 }
 
 fn is_unquoted_value_delimiter(b: u8) -> bool {
-    b.is_ascii_whitespace()
-        || matches!(b, b',' | b';' | b'&' | b'}' | b']' | b')' | b'"' | b'\'')
+    b.is_ascii_whitespace() || matches!(b, b',' | b';' | b'&' | b'}' | b']' | b')' | b'"' | b'\'')
 }
 
 fn skip_horizontal_spaces(bytes: &[u8], mut idx: usize) -> usize {
@@ -311,10 +310,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        std::env::temp_dir().join(format!(
-            "lumapane-{label}-{}-{nanos}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("lumapane-{label}-{}-{nanos}", std::process::id()))
     }
 
     #[test]
@@ -367,8 +363,14 @@ mod tests {
 
         let sanitized = sanitize_json_value(&payload, 10);
 
-        assert_eq!(sanitized["ascii"], json!("aaaaaaaaaa...[truncated 15 chars]"));
-        assert_eq!(sanitized["unicode"], json!("中中中中中中中中中中...[truncated 2 chars]"));
+        assert_eq!(
+            sanitized["ascii"],
+            json!("aaaaaaaaaa...[truncated 15 chars]")
+        );
+        assert_eq!(
+            sanitized["unicode"],
+            json!("中中中中中中中中中中...[truncated 2 chars]")
+        );
         assert_eq!(sanitized["short"], json!("exact10chr"));
     }
 
@@ -377,11 +379,20 @@ mod tests {
         let line = "request failed authorization: Bearer secret-jwt-123 password=hunter2 token=\"tok_999\" action=patch_config";
         let redacted = redact_sensitive_text(line);
 
-        assert!(!redacted.contains("secret-jwt-123"), "bearer token leaked: {redacted}");
+        assert!(
+            !redacted.contains("secret-jwt-123"),
+            "bearer token leaked: {redacted}"
+        );
         assert!(!redacted.contains("hunter2"), "password leaked: {redacted}");
         assert!(!redacted.contains("tok_999"), "token leaked: {redacted}");
-        assert!(redacted.contains("[REDACTED]"), "redacted marker missing: {redacted}");
-        assert!(redacted.contains("action=patch_config"), "safe text altered: {redacted}");
+        assert!(
+            redacted.contains("[REDACTED]"),
+            "redacted marker missing: {redacted}"
+        );
+        assert!(
+            redacted.contains("action=patch_config"),
+            "safe text altered: {redacted}"
+        );
     }
 
     #[test]
@@ -390,10 +401,7 @@ mod tests {
             redact_sensitive_text("password=&action=ok"),
             "password=&action=ok"
         );
-        assert_eq!(
-            redact_sensitive_text("token=, next=1"),
-            "token=, next=1"
-        );
+        assert_eq!(redact_sensitive_text("token=, next=1"), "token=, next=1");
         assert_eq!(redact_sensitive_text("secret="), "secret=");
     }
 
@@ -405,7 +413,10 @@ mod tests {
         fs::write(&file_path, b"occupied").expect("blocking file should be created");
 
         let result = init_logging(&file_path, "info");
-        assert!(result.is_err(), "init_logging should return Err when target is a file");
+        assert!(
+            result.is_err(),
+            "init_logging should return Err when target is a file"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -419,7 +430,11 @@ mod tests {
         let first = init_logging(&dir1, "info").expect("first init_logging must succeed");
         assert!(dir1.is_dir(), "first log directory should be created");
 
-        tracing::info!(module = "logging_test", action = "init_check", "smoke log event");
+        tracing::info!(
+            module = "logging_test",
+            action = "init_check",
+            "smoke log event"
+        );
 
         let second = init_logging(&dir2, "debug").expect("second init_logging must not fail");
         assert!(dir2.is_dir(), "second log directory should also be created");

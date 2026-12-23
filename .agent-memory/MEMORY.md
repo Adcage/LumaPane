@@ -30,3 +30,6 @@
 - **D3D11 / DXGI 组合交换链 `ResizeBuffers` 延迟销毁引用与 WGC 静态窗缓存**：
   - **现象**：前序帧若在 `ClearRenderTargetView` / Draw 后因错误提前返回未执行 `Present()`，仅清空 `ID3D11RenderTargetView` 并调 `OMSetRenderTargets(None, None)` 后立即调 `ResizeBuffers` 仍可能报 `DXGI_ERROR_INVALID_CALL`；且静态窗口静止期间 WGC `TryGetNextFrame` 不再产出新帧。
   - **已验证解法**：`ResizeBuffers`（及析构）前在释放 RTV 后必须显式调用 `ID3D11DeviceContext::Flush()` 清空即时上下文延迟销毁引用；WGC 新帧到达时在显存内通过 `CopySubresourceRegion` 零 CPU 拷贝同步至常驻 `GpuTextureSurface`，确保静态窗口拖动模糊/透明度滑块时仍可 60fps 实时重绘。
+- **Tauri v2 `global-hotkey` 线程归属与 `single-instance` `WM_COPYDATA` 退出重入陷阱**：
+  - **现象**：在 Tokio 异步命令线程直接调用 `GlobalHotKeyManager::register` 会将热键绑定到无 Win32 消息循环的工作线程导致按键无响应；在 `tauri-plugin-single-instance` `WM_COPYDATA` 回调栈内同步调用 `tauri_plugin_single_instance::destroy(app)` 会销毁隐藏窗并立即释放正被回调持有的 `UserData` 触发 UAF。
+  - **已验证解法**：`GlobalHotKeyManager` 固定驻留 Tauri 主事件循环线程（异步命令经 `app.run_on_main_thread` + 有界 `sync_channel` 调度）；退出流程严禁手动在 `WM_COPYDATA` 或后台线程调 `single_instance::destroy`，统一由 `app.exit(0)` 异步投递退出事件并在主线程 `cleanup_before_exit()` 中安全释放单实例锁。
