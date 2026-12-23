@@ -350,9 +350,12 @@ pub fn get_window_title(hwnd: HwndId) -> String {
     String::from_utf16_lossy(&buf[..clamped])
 }
 
-/// Resolves the PID, full executable path, and normalized executable filename for `hwnd`.
+/// Returns the owning process ID for `hwnd` without opening the target process handle.
+///
+/// Useful when distinguishing a recycled HWND (PID changed) from a live higher-integrity
+/// window whose `OpenProcess` query fails due to Windows UIPI.
 #[must_use]
-pub fn get_window_process_info(hwnd: HwndId) -> Option<WindowProcessInfo> {
+pub fn get_window_pid(hwnd: HwndId) -> Option<u32> {
     if !is_valid_window(hwnd) {
         return None;
     }
@@ -361,9 +364,13 @@ pub fn get_window_process_info(hwnd: HwndId) -> Option<WindowProcessInfo> {
     unsafe {
         GetWindowThreadProcessId(hwnd_from_id(hwnd), Some(&mut pid));
     }
-    if pid == 0 {
-        return None;
-    }
+    (pid != 0).then_some(pid)
+}
+
+/// Resolves the PID, full executable path, and normalized executable filename for `hwnd`.
+#[must_use]
+pub fn get_window_process_info(hwnd: HwndId) -> Option<WindowProcessInfo> {
+    let pid = get_window_pid(hwnd)?;
 
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
         .ok()

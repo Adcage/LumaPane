@@ -33,7 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::dpi::{get_virtual_screen_bounds, hwnd_from_id};
 use crate::error::{Win32Error, Win32Result};
 use crate::window::{
-    get_window_process_info, get_window_rect_raw, is_valid_window, is_window_maximized,
+    get_window_pid, get_window_process_info, get_window_rect_raw, is_valid_window,
+    is_window_maximized, WindowProcessInfo,
 };
 
 const MODULE_NAME: &str = "win32::registry";
@@ -811,6 +812,24 @@ impl WindowStateRegistry {
             .entries
             .get(&hwnd)
             .is_some_and(|entry| entry.taskbar_removed);
+        let prev_ledger_pip = self
+            .ledger
+            .get_hwnd(hwnd.as_i64())
+            .map(|snap| (snap.saved_rect, snap.taskbar_removed));
+
+        // Write-Ahead Ledger (WAL): persist intended PiP placement and taskbar removal
+        // BEFORE mutating external taskbar state, GWL_EXSTYLE, or window coordinates.
+        self.ledger
+            .record_pip_placement_if_unset(hwnd.as_i64(), raw_rect, true);
+        if let Err(err) = self.persist_ledger() {
+            if let Some((prev_rect, prev_taskbar)) = prev_ledger_pip {
+                self.ledger
+                    .set_pip_placement(hwnd.as_i64(), prev_rect, prev_taskbar);
+            }
+            let _ = self.prune_if_at_baseline(hwnd);
+            return Err(err);
+        }
+
         let removed_now = if already_removed {
             false
         } else {
@@ -818,16 +837,11 @@ impl WindowStateRegistry {
         };
         let taskbar_removed = already_removed || removed_now;
 
-        self.ledger
-            .record_pip_placement_if_unset(hwnd.as_i64(), raw_rect, taskbar_removed);
-
         let current_ex = get_window_ex_style(hwnd);
         let hidden_ex = (current_ex | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0;
         let mut ex_style_mutated = false;
 
         let apply_res = (|| -> Win32Result<(i32, i32)> {
-            self.persist_ledger()?;
-
             if hidden_ex != current_ex {
                 set_window_ex_style(hwnd, hidden_ex)?;
                 ex_style_mutated = true;
@@ -857,8 +871,9 @@ impl WindowStateRegistry {
                 if !already_removed && removed_now {
                     let _ = set_taskbar_tab_visible(hwnd, true);
                 }
-                if existing_saved.is_none() {
-                    self.ledger.clear_pip_placement(hwnd.as_i64());
+                if let Some((prev_rect, prev_taskbar)) = prev_ledger_pip {
+                    self.ledger
+                        .set_pip_placement(hwnd.as_i64(), prev_rect, prev_taskbar);
                 }
                 if let Ok(false) = self.prune_if_at_baseline(hwnd) {
                     let _ = self.persist_ledger();
@@ -866,6 +881,14 @@ impl WindowStateRegistry {
                 return Err(err);
             }
         };
+
+        if !taskbar_removed
+            && self
+                .ledger
+                .set_pip_placement(hwnd.as_i64(), Some(raw_rect), false)
+        {
+            let _ = self.persist_ledger();
+        }
 
         if let Some(entry) = self.entries.get_mut(&hwnd) {
             entry.pip_hidden_active = true;
@@ -1110,42 +1133,90 @@ impl WindowStateRegistry {
         Ok(true)
     }
 
-    /// Restores all managed live external windows back to baseline and clears `recovery_ledger.json`.
+    /// Restores all managed live external windows back to baseline, also attempting recovery of
+    /// any previously retained crash-ledger entries. Entries that fail to restore while still live
+    /// are preserved in `recovery_ledger.json` rather than cleared.
     pub fn restore_all_windows(&mut self) -> usize {
-        let entries: Vec<ManagedWindowEntry> = self.entries.values().cloned().collect();
+        let active_hwnds: Vec<HwndId> = self.entries.keys().copied().collect();
         let mut restored_count = 0_usize;
+        let mut failed_active_count = 0_usize;
 
-        for entry in &entries {
-            if !is_valid_window(entry.hwnd) {
+        for hwnd in active_hwnds {
+            let Some(entry) = self.entries.get(&hwnd).cloned() else {
+                continue;
+            };
+
+            if !is_valid_window(hwnd) {
+                self.entries.remove(&hwnd);
+                self.ledger.remove_hwnd(hwnd.as_i64());
                 continue;
             }
 
-            match restore_live_window_from_entry(entry) {
+            match restore_live_window_from_entry(&entry) {
                 Ok(()) => {
                     restored_count += 1;
+                    self.entries.remove(&hwnd);
+                    self.ledger.remove_hwnd(hwnd.as_i64());
                 }
                 Err(err) => {
-                    warn!(
-                        module = MODULE_NAME,
-                        action = "restore_all_windows",
-                        hwnd = entry.hwnd.as_i64(),
-                        exe_name = %entry.exe_name,
-                        error = %err,
-                        "Failed to fully restore external window during bulk shutdown/reset"
-                    );
+                    if !is_valid_window(hwnd) {
+                        self.entries.remove(&hwnd);
+                        self.ledger.remove_hwnd(hwnd.as_i64());
+                    } else {
+                        failed_active_count += 1;
+                        warn!(
+                            module = MODULE_NAME,
+                            action = "restore_all_windows",
+                            hwnd = entry.hwnd.as_i64(),
+                            exe_name = %entry.exe_name,
+                            error = %err,
+                            "Retaining live external window in registry and recovery ledger after restore failure"
+                        );
+                    }
                 }
             }
         }
 
-        self.entries.clear();
-        self.ledger.clear();
+        let orphan_snapshots: Vec<OriginalWindowSnapshot> = self
+            .ledger
+            .entries
+            .iter()
+            .filter(|snap| !self.entries.contains_key(&HwndId::from_i64(snap.hwnd)))
+            .cloned()
+            .collect();
+
+        for snap in orphan_snapshots {
+            match reconcile_snapshot_with(
+                &snap,
+                is_valid_window,
+                get_window_process_info,
+                get_window_pid,
+                restore_live_window_from_snapshot,
+            ) {
+                ReconcileOutcome::Recovered => {
+                    restored_count += 1;
+                    self.ledger.remove_hwnd(snap.hwnd);
+                }
+                ReconcileOutcome::DiscardedStale => {
+                    self.ledger.remove_hwnd(snap.hwnd);
+                }
+                ReconcileOutcome::RetainForRetry => {}
+            }
+        }
+
         if let Some(store) = &self.ledger_store {
-            if let Err(err) = store.clear_on_disk() {
+            let sync_res = if self.ledger.is_empty() {
+                store.clear_on_disk()
+            } else {
+                store.save(&self.ledger)
+            };
+            if let Err(err) = sync_res {
                 warn!(
                     module = MODULE_NAME,
-                    action = "clear_ledger_on_restore_all",
+                    action = "sync_ledger_on_restore_all",
+                    retained_ledger_count = self.ledger.len(),
                     error = %err,
-                    "Failed to clear recovery_ledger.json on disk"
+                    "Failed to synchronize recovery_ledger.json on disk after restore_all_windows"
                 );
             }
         }
@@ -1154,6 +1225,8 @@ impl WindowStateRegistry {
             module = MODULE_NAME,
             action = "restore_all_windows",
             restored_count,
+            failed_active_count,
+            retained_ledger_count = self.ledger.len(),
             "Completed bulk restoration of managed external windows"
         );
         restored_count
@@ -1178,26 +1251,72 @@ impl WindowStateRegistry {
             });
         };
 
-        let original = OriginalWindowStyle::capture(hwnd);
-        let snapshot = OriginalWindowSnapshot {
-            hwnd: hwnd.as_i64(),
-            pid: proc_info.pid,
-            exe_name: proc_info.exe_name.clone(),
-            had_topmost: original.had_topmost,
-            had_layered: original.had_layered,
-            had_transparent: original.had_transparent,
-            initial_alpha: original.initial_alpha,
-            saved_rect: None,
-            taskbar_removed: false,
-        };
-
-        let inserted = self.ledger.record_first_touch(snapshot);
-        if inserted {
-            if let Err(err) = self.persist_ledger() {
-                self.ledger.remove_hwnd(hwnd.as_i64());
-                return Err(err);
-            }
-        }
+        let live_original = OriginalWindowStyle::capture(hwnd);
+        let (original, inherited_saved_rect, inherited_taskbar_removed) =
+            if let Some(existing_snap) = self.ledger.get_hwnd(hwnd.as_i64()).cloned() {
+                if existing_snap.pid == proc_info.pid
+                    && existing_snap.exe_name.eq_ignore_ascii_case(&proc_info.exe_name)
+                {
+                    let inherited_original = OriginalWindowStyle {
+                        had_topmost: existing_snap.had_topmost,
+                        had_layered: existing_snap.had_layered,
+                        had_transparent: existing_snap.had_transparent,
+                        had_toolwindow: existing_snap
+                            .had_toolwindow
+                            .unwrap_or(live_original.had_toolwindow),
+                        had_appwindow: existing_snap
+                            .had_appwindow
+                            .unwrap_or(live_original.had_appwindow),
+                        initial_alpha: existing_snap.initial_alpha,
+                    };
+                    (
+                        inherited_original,
+                        existing_snap.saved_rect,
+                        existing_snap.taskbar_removed,
+                    )
+                } else {
+                    let replacement = OriginalWindowSnapshot {
+                        hwnd: hwnd.as_i64(),
+                        pid: proc_info.pid,
+                        exe_name: proc_info.exe_name.clone(),
+                        had_topmost: live_original.had_topmost,
+                        had_layered: live_original.had_layered,
+                        had_transparent: live_original.had_transparent,
+                        had_toolwindow: Some(live_original.had_toolwindow),
+                        had_appwindow: Some(live_original.had_appwindow),
+                        initial_alpha: live_original.initial_alpha,
+                        saved_rect: None,
+                        taskbar_removed: false,
+                    };
+                    self.ledger.replace_hwnd(replacement);
+                    if let Err(err) = self.persist_ledger() {
+                        self.ledger.replace_hwnd(existing_snap);
+                        return Err(err);
+                    }
+                    (live_original, None, false)
+                }
+            } else {
+                let snapshot = OriginalWindowSnapshot {
+                    hwnd: hwnd.as_i64(),
+                    pid: proc_info.pid,
+                    exe_name: proc_info.exe_name.clone(),
+                    had_topmost: live_original.had_topmost,
+                    had_layered: live_original.had_layered,
+                    had_transparent: live_original.had_transparent,
+                    had_toolwindow: Some(live_original.had_toolwindow),
+                    had_appwindow: Some(live_original.had_appwindow),
+                    initial_alpha: live_original.initial_alpha,
+                    saved_rect: None,
+                    taskbar_removed: false,
+                };
+                if self.ledger.record_first_touch(snapshot) {
+                    if let Err(err) = self.persist_ledger() {
+                        self.ledger.remove_hwnd(hwnd.as_i64());
+                        return Err(err);
+                    }
+                }
+                (live_original, None, false)
+            };
 
         let entry = ManagedWindowEntry {
             hwnd,
@@ -1212,8 +1331,8 @@ impl WindowStateRegistry {
             hover_restored: false,
             click_through: false,
             pip_hidden_active: false,
-            saved_rect: None,
-            taskbar_removed: false,
+            saved_rect: inherited_saved_rect,
+            taskbar_removed: inherited_taskbar_removed,
             dark_mode: false,
             glass_mode: false,
             manual_anchor: false,
@@ -1228,6 +1347,8 @@ impl WindowStateRegistry {
             had_topmost = original.had_topmost,
             had_layered = original.had_layered,
             had_transparent = original.had_transparent,
+            had_toolwindow = original.had_toolwindow,
+            had_appwindow = original.had_appwindow,
             initial_alpha = original.initial_alpha,
             "Captured immutable first-touch baseline for external window"
         );
@@ -1267,78 +1388,188 @@ impl WindowStateRegistry {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReconcileOutcome {
+    Recovered,
+    DiscardedStale,
+    RetainForRetry,
+}
+
+fn reconcile_snapshot_with<FValid, FProc, FPid, FRestore>(
+    snap: &OriginalWindowSnapshot,
+    mut is_valid_fn: FValid,
+    mut proc_info_fn: FProc,
+    mut pid_fn: FPid,
+    mut restore_fn: FRestore,
+) -> ReconcileOutcome
+where
+    FValid: FnMut(HwndId) -> bool,
+    FProc: FnMut(HwndId) -> Option<WindowProcessInfo>,
+    FPid: FnMut(HwndId) -> Option<u32>,
+    FRestore: FnMut(HwndId, &OriginalWindowSnapshot) -> Win32Result<()>,
+{
+    let hwnd = HwndId::from_i64(snap.hwnd);
+    if !is_valid_fn(hwnd) {
+        debug!(
+            module = MODULE_NAME,
+            action = "reconcile_skip_dead_hwnd",
+            hwnd = snap.hwnd,
+            "Skipped stale HWND from crash ledger (window no longer exists)"
+        );
+        return ReconcileOutcome::DiscardedStale;
+    }
+
+    let Some(live) = proc_info_fn(hwnd) else {
+        if !is_valid_fn(hwnd) {
+            return ReconcileOutcome::DiscardedStale;
+        }
+        if let Some(live_pid) = pid_fn(hwnd) {
+            if live_pid != snap.pid {
+                info!(
+                    module = MODULE_NAME,
+                    action = "reconcile_skip_recycled_pid",
+                    hwnd = snap.hwnd,
+                    expected_pid = snap.pid,
+                    actual_pid = live_pid,
+                    "Skipped recycled HWND whose owning PID changed while process image was unreadable"
+                );
+                return ReconcileOutcome::DiscardedStale;
+            }
+        }
+        warn!(
+            module = MODULE_NAME,
+            action = "reconcile_retain_unresolvable_proc",
+            hwnd = snap.hwnd,
+            expected_pid = snap.pid,
+            exe_name = %snap.exe_name,
+            "Retaining live HWND in recovery ledger because process metadata could not be resolved"
+        );
+        return ReconcileOutcome::RetainForRetry;
+    };
+
+    if live.pid != snap.pid || !live.exe_name.eq_ignore_ascii_case(&snap.exe_name) {
+        info!(
+            module = MODULE_NAME,
+            action = "reconcile_skip_recycled_hwnd",
+            hwnd = snap.hwnd,
+            expected_pid = snap.pid,
+            actual_pid = live.pid,
+            expected_exe = %snap.exe_name,
+            actual_exe = %live.exe_name,
+            "Skipped recycled HWND whose owning PID or executable changed"
+        );
+        return ReconcileOutcome::DiscardedStale;
+    }
+
+    match restore_fn(hwnd, snap) {
+        Ok(()) => {
+            info!(
+                module = MODULE_NAME,
+                action = "reconcile_recovered_window",
+                hwnd = snap.hwnd,
+                pid = snap.pid,
+                exe_name = %snap.exe_name,
+                "Recovered external window from pre-crash ledger snapshot"
+            );
+            ReconcileOutcome::Recovered
+        }
+        Err(err) => {
+            if !is_valid_window_checked(hwnd, &mut is_valid_fn) {
+                debug!(
+                    module = MODULE_NAME,
+                    action = "reconcile_discard_died_during_restore",
+                    hwnd = snap.hwnd,
+                    error = %err,
+                    "Window closed while attempting crash-ledger recovery; discarding entry"
+                );
+                return ReconcileOutcome::DiscardedStale;
+            }
+            warn!(
+                module = MODULE_NAME,
+                action = "reconcile_retain_restore_failed",
+                hwnd = snap.hwnd,
+                pid = snap.pid,
+                exe_name = %snap.exe_name,
+                error = %err,
+                "Retaining live window in recovery ledger after restore failure"
+            );
+            ReconcileOutcome::RetainForRetry
+        }
+    }
+}
+
+fn is_valid_window_checked<FValid: FnMut(HwndId) -> bool>(
+    hwnd: HwndId,
+    is_valid_fn: &mut FValid,
+) -> bool {
+    is_valid_fn(hwnd)
+}
+
 /// Reconciles `recovery_ledger.json` on startup, restoring only live windows whose
 /// `(hwnd, pid, exe_name)` triple strictly matches the recorded pre-crash snapshot.
+///
+/// Entries for live windows that could not be resolved (e.g. elevated UIPI boundary) or
+/// failed to restore are preserved on disk for retry rather than silently discarded.
 pub fn reconcile_crash_ledger_on_startup(ledger_store: &RecoveryLedgerStore) -> Win32Result<usize> {
+    reconcile_crash_ledger_with(
+        ledger_store,
+        is_valid_window,
+        get_window_process_info,
+        get_window_pid,
+        restore_live_window_from_snapshot,
+    )
+}
+
+fn reconcile_crash_ledger_with<FValid, FProc, FPid, FRestore>(
+    ledger_store: &RecoveryLedgerStore,
+    mut is_valid_fn: FValid,
+    mut proc_info_fn: FProc,
+    mut pid_fn: FPid,
+    mut restore_fn: FRestore,
+) -> Win32Result<usize>
+where
+    FValid: FnMut(HwndId) -> bool,
+    FProc: FnMut(HwndId) -> Option<WindowProcessInfo>,
+    FPid: FnMut(HwndId) -> Option<u32>,
+    FRestore: FnMut(HwndId, &OriginalWindowSnapshot) -> Win32Result<()>,
+{
     let ledger = ledger_store.load_or_empty()?;
     if ledger.is_empty() {
         return Ok(0);
     }
 
     let mut recovered_count = 0_usize;
+    let mut retained_entries = Vec::new();
     for snap in &ledger.entries {
-        let hwnd = HwndId::from_i64(snap.hwnd);
-        if !is_valid_window(hwnd) {
-            debug!(
-                module = MODULE_NAME,
-                action = "reconcile_skip_dead_hwnd",
-                hwnd = snap.hwnd,
-                "Skipped stale HWND from crash ledger (window no longer exists)"
-            );
-            continue;
-        }
-
-        let Some(live) = get_window_process_info(hwnd) else {
-            debug!(
-                module = MODULE_NAME,
-                action = "reconcile_skip_unresolvable_proc",
-                hwnd = snap.hwnd,
-                "Skipped HWND from crash ledger (process metadata unavailable)"
-            );
-            continue;
-        };
-
-        if live.pid != snap.pid || !live.exe_name.eq_ignore_ascii_case(&snap.exe_name) {
-            info!(
-                module = MODULE_NAME,
-                action = "reconcile_skip_recycled_hwnd",
-                hwnd = snap.hwnd,
-                expected_pid = snap.pid,
-                actual_pid = live.pid,
-                expected_exe = %snap.exe_name,
-                actual_exe = %live.exe_name,
-                "Skipped recycled HWND whose owning PID or executable changed"
-            );
-            continue;
-        }
-
-        match restore_live_window_from_snapshot(hwnd, snap) {
-            Ok(()) => {
-                recovered_count += 1;
-                info!(
-                    module = MODULE_NAME,
-                    action = "reconcile_recovered_window",
-                    hwnd = snap.hwnd,
-                    pid = snap.pid,
-                    exe_name = %snap.exe_name,
-                    "Recovered external window from pre-crash ledger snapshot"
-                );
-            }
-            Err(err) => {
-                warn!(
-                    module = MODULE_NAME,
-                    action = "reconcile_restore_failed",
-                    hwnd = snap.hwnd,
-                    pid = snap.pid,
-                    exe_name = %snap.exe_name,
-                    error = %err,
-                    "Failed to restore matching window from crash ledger"
-                );
-            }
+        match reconcile_snapshot_with(
+            snap,
+            &mut is_valid_fn,
+            &mut proc_info_fn,
+            &mut pid_fn,
+            &mut restore_fn,
+        ) {
+            ReconcileOutcome::Recovered => recovered_count += 1,
+            ReconcileOutcome::DiscardedStale => {}
+            ReconcileOutcome::RetainForRetry => retained_entries.push(snap.clone()),
         }
     }
 
-    ledger_store.clear_on_disk()?;
+    if retained_entries.is_empty() {
+        ledger_store.clear_on_disk()?;
+    } else {
+        let retained_count = retained_entries.len();
+        let mut next_ledger = RecoveryLedger::default();
+        next_ledger.replace_entries(retained_entries);
+        ledger_store.save(&next_ledger)?;
+        warn!(
+            module = MODULE_NAME,
+            action = "reconcile_retained_unresolved_entries",
+            recovered_count,
+            retained_count,
+            "Preserved unresolved live window snapshots in recovery_ledger.json for future retry"
+        );
+    }
+
     Ok(recovered_count)
 }
 
@@ -1405,8 +1636,22 @@ fn restore_live_window_from_snapshot(
         next_ex &= !WS_EX_TRANSPARENT.0;
     }
 
-    if snap.saved_rect.is_some() || snap.taskbar_removed {
-        next_ex &= !WS_EX_TOOLWINDOW.0;
+    match snap.had_toolwindow {
+        Some(true) => next_ex |= WS_EX_TOOLWINDOW.0,
+        Some(false) => next_ex &= !WS_EX_TOOLWINDOW.0,
+        None => {
+            if snap.saved_rect.is_some() || snap.taskbar_removed {
+                next_ex &= !WS_EX_TOOLWINDOW.0;
+            }
+        }
+    }
+
+    if let Some(had_appwindow) = snap.had_appwindow {
+        if had_appwindow {
+            next_ex |= WS_EX_APPWINDOW.0;
+        } else {
+            next_ex &= !WS_EX_APPWINDOW.0;
+        }
     }
 
     if snap.had_layered {
@@ -1731,7 +1976,11 @@ fn map_win32_mutation_error(action: &'static str, source: WinError) -> Win32Erro
 mod tests {
     use std::collections::HashSet;
 
-    use super::compute_thread_attach_pairs;
+    use lumapane_core::{OriginalWindowSnapshot, RecoveryLedger, RecoveryLedgerStore};
+
+    use super::{compute_thread_attach_pairs, reconcile_crash_ledger_with};
+    use crate::error::Win32Error;
+    use crate::window::WindowProcessInfo;
 
     #[test]
     fn thread_attach_pairs_never_self_attach_zero_attach_or_duplicate_unordered_pairs() {
@@ -1811,5 +2060,109 @@ mod tests {
             true
         });
         assert_eq!(calls_three_distinct_ok, vec![(10, 20), (30, 20)]);
+    }
+
+    #[test]
+    fn reconcile_crash_ledger_retains_unresolved_live_entries_and_discards_stale_or_recovered() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumapane_reconcile_retain_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let store = RecoveryLedgerStore::new(dir.join("recovery_ledger.json"));
+
+        let make_snap = |hwnd: i64, pid: u32, exe: &str| OriginalWindowSnapshot {
+            hwnd,
+            pid,
+            exe_name: exe.to_string(),
+            had_topmost: false,
+            had_layered: false,
+            had_transparent: false,
+            had_toolwindow: Some(false),
+            had_appwindow: Some(true),
+            initial_alpha: 255,
+            saved_rect: None,
+            taskbar_removed: false,
+        };
+
+        let mut ledger = RecoveryLedger::default();
+        // 1: dead window -> discard
+        ledger.record_first_touch(make_snap(101, 1001, "dead.exe"));
+        // 2: live window, unresolvable proc info, PID changed -> recycled -> discard
+        ledger.record_first_touch(make_snap(102, 1002, "old.exe"));
+        // 3: live window, unresolvable proc info, SAME PID (e.g. elevated UIPI) -> RETAIN
+        ledger.record_first_touch(make_snap(103, 1003, "elevated.exe"));
+        // 4: live window, matching identity, restore succeeds -> recovered & discard
+        ledger.record_first_touch(make_snap(104, 1004, "ok.exe"));
+        // 5: live window, matching identity, restore fails while still live -> RETAIN
+        ledger.record_first_touch(make_snap(105, 1005, "blocked.exe"));
+        // 6: live window, matching identity, restore fails because window died mid-restore -> discard
+        ledger.record_first_touch(make_snap(106, 1006, "dying.exe"));
+        // 7: live window, exe mismatch -> recycled -> discard
+        ledger.record_first_touch(make_snap(107, 1007, "stale.exe"));
+        store.save(&ledger).expect("save initial crash ledger");
+
+        let mut dying_valid_checks = 0_usize;
+        let recovered = reconcile_crash_ledger_with(
+            &store,
+            |hwnd| match hwnd.as_i64() {
+                101 => false,
+                106 => {
+                    dying_valid_checks += 1;
+                    dying_valid_checks == 1
+                }
+                _ => true,
+            },
+            |hwnd| match hwnd.as_i64() {
+                102 | 103 => None,
+                104 => Some(WindowProcessInfo {
+                    pid: 1004,
+                    exe_name: "ok.exe".to_string(),
+                    exe_path: "C:\\ok.exe".to_string(),
+                }),
+                105 => Some(WindowProcessInfo {
+                    pid: 1005,
+                    exe_name: "blocked.exe".to_string(),
+                    exe_path: "C:\\blocked.exe".to_string(),
+                }),
+                106 => Some(WindowProcessInfo {
+                    pid: 1006,
+                    exe_name: "dying.exe".to_string(),
+                    exe_path: "C:\\dying.exe".to_string(),
+                }),
+                107 => Some(WindowProcessInfo {
+                    pid: 1007,
+                    exe_name: "reused.exe".to_string(),
+                    exe_path: "C:\\reused.exe".to_string(),
+                }),
+                _ => None,
+            },
+            |hwnd| match hwnd.as_i64() {
+                102 => Some(9999),
+                103 => Some(1003),
+                _ => None,
+            },
+            |hwnd, _| match hwnd.as_i64() {
+                104 => Ok(()),
+                105 | 106 => Err(Win32Error::AccessDenied {
+                    action: "SetWindowLongPtrW",
+                    detail: "simulated UIPI access denied".to_string(),
+                }),
+                _ => Ok(()),
+            },
+        )
+        .expect("reconcile_crash_ledger_with must succeed");
+
+        assert_eq!(recovered, 1);
+
+        let remaining = store.load_or_empty().expect("reload retained ledger");
+        let remaining_hwnds: Vec<i64> = remaining.entries.iter().map(|s| s.hwnd).collect();
+        assert_eq!(
+            remaining_hwnds,
+            vec![103, 105],
+            "only unresolved live entries (unresolvable same-PID & failed live restore) must be retained"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -14,6 +14,9 @@ use lumapane_win32::window::{get_window_process_info, get_window_rect_raw, is_wi
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS,
+};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -23,8 +26,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW, CS_HREDRAW, CS_VREDRAW,
     GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, PM_REMOVE, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_OVERLAPPEDWINDOW,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
 };
 
 static DPI_INIT: Once = Once::new();
@@ -591,6 +594,8 @@ fn crash_recovery_reconciles_matching_identity_and_skips_recycled_hwnd() {
         had_topmost: false,
         had_layered: false,
         had_transparent: false,
+        had_toolwindow: Some(false),
+        had_appwindow: Some(false),
         initial_alpha: 255,
         saved_rect: None,
         taskbar_removed: false,
@@ -632,6 +637,8 @@ fn crash_recovery_reconciles_matching_identity_and_skips_recycled_hwnd() {
         had_topmost: false,
         had_layered: false,
         had_transparent: false,
+        had_toolwindow: Some(false),
+        had_appwindow: Some(false),
         initial_alpha: 255,
         saved_rect: None,
         taskbar_removed: false,
@@ -883,4 +890,188 @@ fn rollback_on_ledger_io_failure_keeps_entries_and_ledger_consistent() {
     // Clean up cleanly after removing directory obstruction
     fs::remove_dir_all(store.ledger_path()).expect("remove blocking directory");
     assert_eq!(registry.restore_all_windows(), 1);
+}
+
+#[test]
+fn pip_crash_recovery_faithfully_restores_original_toolwindow_and_appwindow_flags() {
+    let temp = TempDirGuard::new("pip_tool_app_fidelity");
+    let store = temp.ledger_store();
+    let mut registry = WindowStateRegistry::new(store.clone()).expect("initialize registry");
+
+    // Case 1: Window originally had WS_EX_APPWINDOW -> PiP strips it -> crash recovery MUST restore WS_EX_APPWINDOW
+    let app_rect = RectI32::new(140, 150, 540, 430);
+    let app_win = TestWindow::create_overlapped(
+        "LumaPane AppWindow PiP Victim",
+        WS_EX_APPWINDOW,
+        app_rect,
+    );
+    let app_id = app_win.id();
+    assert!(app_win.has_ex_flag(WS_EX_APPWINDOW));
+    assert!(!app_win.has_ex_flag(WS_EX_TOOLWINDOW));
+
+    // Case 2: Window originally had WS_EX_TOOLWINDOW -> PiP keeps TOOLWINDOW -> crash recovery MUST preserve WS_EX_TOOLWINDOW
+    let tool_rect = RectI32::new(190, 200, 560, 460);
+    let tool_win = TestWindow::create_overlapped(
+        "LumaPane ToolWindow PiP Victim",
+        WS_EX_TOOLWINDOW,
+        tool_rect,
+    );
+    let tool_id = tool_win.id();
+    assert!(tool_win.has_ex_flag(WS_EX_TOOLWINDOW));
+    assert!(!tool_win.has_ex_flag(WS_EX_APPWINDOW));
+
+    registry.enter_pip_keepalive_hide(app_id).unwrap();
+    registry.enter_pip_keepalive_hide(tool_id).unwrap();
+    assert!(app_win.has_ex_flag(WS_EX_TOOLWINDOW));
+    assert!(!app_win.has_ex_flag(WS_EX_APPWINDOW));
+
+    // Verify persisted snapshot carries explicit had_toolwindow / had_appwindow baseline bits
+    let disk_ledger = store.load_or_empty().expect("load persisted ledger");
+    let app_snap = disk_ledger
+        .get_hwnd(app_id.as_i64())
+        .expect("app snapshot persisted");
+    assert_eq!(app_snap.had_toolwindow, Some(false));
+    assert_eq!(app_snap.had_appwindow, Some(true));
+    let tool_snap = disk_ledger
+        .get_hwnd(tool_id.as_i64())
+        .expect("tool snapshot persisted");
+    assert_eq!(tool_snap.had_toolwindow, Some(true));
+    assert_eq!(tool_snap.had_appwindow, Some(false));
+
+    // Simulate crash by dropping registry without calling restore_all_windows
+    drop(registry);
+
+    let recovered =
+        reconcile_crash_ledger_on_startup(&store).expect("reconcile crashed PiP ledger");
+    pump_messages();
+    assert_eq!(recovered, 2);
+    assert!(
+        app_win.has_ex_flag(WS_EX_APPWINDOW) && !app_win.has_ex_flag(WS_EX_TOOLWINDOW),
+        "crash recovery must restore original WS_EX_APPWINDOW and clear temporary WS_EX_TOOLWINDOW"
+    );
+    assert!(
+        tool_win.has_ex_flag(WS_EX_TOOLWINDOW) && !tool_win.has_ex_flag(WS_EX_APPWINDOW),
+        "crash recovery must preserve original WS_EX_TOOLWINDOW instead of blindly stripping it"
+    );
+    assert!(store.load_or_empty().unwrap().entries.is_empty());
+}
+
+#[test]
+fn restore_all_windows_also_recovers_orphan_retained_ledger_entries() {
+    let temp = TempDirGuard::new("orphan_ledger_restore_all");
+    let store = temp.ledger_store();
+
+    let win = TestWindow::create_overlapped(
+        "LumaPane Orphan Ledger Victim",
+        WINDOW_EX_STYLE(0),
+        RectI32::new(160, 170, 560, 440),
+    );
+    let id = win.id();
+    let proc_info = get_window_process_info(id).expect("resolve process info");
+
+    unsafe {
+        let cur = GetWindowLongPtrW(win.hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(
+            win.hwnd,
+            GWL_EXSTYLE,
+            cur | ((WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize),
+        );
+        SetLayeredWindowAttributes(win.hwnd, COLORREF(0), 140, LWA_ALPHA).expect("dirty alpha");
+    }
+    assert!(win.has_ex_flag(WS_EX_TRANSPARENT));
+
+    // Seed an orphan snapshot on disk (as if retained from an earlier crash before this registry opened)
+    let mut seeded = RecoveryLedger::default();
+    seeded.record_first_touch(OriginalWindowSnapshot {
+        hwnd: id.as_i64(),
+        pid: proc_info.pid,
+        exe_name: proc_info.exe_name,
+        had_topmost: false,
+        had_layered: false,
+        had_transparent: false,
+        had_toolwindow: Some(false),
+        had_appwindow: Some(false),
+        initial_alpha: 255,
+        saved_rect: None,
+        taskbar_removed: false,
+    });
+    store.save(&seeded).expect("seed orphan ledger");
+
+    let mut registry = WindowStateRegistry::new(store.clone()).expect("open registry");
+    assert!(registry.is_empty(), "orphan entry is only in ledger, not live entries");
+    assert_eq!(registry.ledger().len(), 1);
+
+    let restored = registry.restore_all_windows();
+    pump_messages();
+    assert_eq!(restored, 1);
+    assert!(!win.has_ex_flag(WS_EX_TRANSPARENT));
+    assert!(!win.has_ex_flag(WS_EX_LAYERED));
+    assert!(registry.ledger().is_empty());
+    assert!(store.load_or_empty().unwrap().entries.is_empty());
+}
+
+#[test]
+fn multi_cycle_window_mutation_soak_has_zero_gdi_user_handle_leak() {
+    let temp = TempDirGuard::new("registry_soak_50");
+    let store = temp.ledger_store();
+    let mut registry = WindowStateRegistry::new(store.clone()).expect("initialize registry");
+
+    let initial_rect = RectI32::new(130, 140, 530, 420);
+    let win = TestWindow::create_overlapped(
+        "LumaPane Registry Soak Window",
+        WINDOW_EX_STYLE(0),
+        initial_rect,
+    );
+    let id = win.id();
+    pump_messages();
+
+    // Warm up COM / shell / registry paths once before measuring handle baseline
+    registry.set_topmost(id, true, true).unwrap();
+    registry.set_opacity_alpha(id, percent_to_alpha(70)).unwrap();
+    registry.set_click_through(id, true).unwrap();
+    registry.enter_pip_keepalive_hide(id).unwrap();
+    assert_eq!(registry.restore_all_windows(), 1);
+    pump_messages();
+
+    let proc_handle = unsafe { GetCurrentProcess() };
+    let gdi_baseline = unsafe { GetGuiResources(proc_handle, GR_GDIOBJECTS) };
+    let user_baseline = unsafe { GetGuiResources(proc_handle, GR_USEROBJECTS) };
+
+    for cycle in 0..50_u32 {
+        assert!(registry.set_topmost(id, true, true).unwrap());
+        registry
+            .set_opacity_alpha(id, percent_to_alpha(60 + ((cycle % 3) as u8) * 10))
+            .unwrap();
+        assert!(registry.set_click_through(id, true).unwrap());
+        registry.enter_pip_keepalive_hide(id).unwrap();
+
+        if cycle % 2 == 0 {
+            registry.exit_pip_restore(id).unwrap();
+            assert!(!registry.set_click_through(id, false).unwrap());
+            registry.set_opacity_alpha(id, 255).unwrap();
+            assert!(!registry.set_topmost(id, false, true).unwrap());
+        } else {
+            assert_eq!(registry.restore_all_windows(), 1);
+        }
+        pump_messages();
+    }
+
+    assert!(registry.is_empty());
+    assert!(registry.ledger().is_empty());
+    assert!(store.load_or_empty().unwrap().entries.is_empty());
+    assert!(!win.has_ex_flag(WS_EX_TOPMOST));
+    assert!(!win.has_ex_flag(WS_EX_LAYERED));
+    assert!(!win.has_ex_flag(WS_EX_TRANSPARENT));
+    assert!(!win.has_ex_flag(WS_EX_TOOLWINDOW));
+
+    let gdi_after = unsafe { GetGuiResources(proc_handle, GR_GDIOBJECTS) };
+    let user_after = unsafe { GetGuiResources(proc_handle, GR_USEROBJECTS) };
+    assert!(
+        gdi_after <= gdi_baseline,
+        "50-cycle registry mutation soak leaked GDI objects: baseline={gdi_baseline}, after={gdi_after}"
+    );
+    assert!(
+        user_after <= user_baseline,
+        "50-cycle registry mutation soak leaked USER objects: baseline={user_baseline}, after={user_after}"
+    );
 }

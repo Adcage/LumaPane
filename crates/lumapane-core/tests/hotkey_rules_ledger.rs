@@ -418,6 +418,8 @@ fn recovery_ledger_record_first_touch_is_strictly_idempotent() {
         had_topmost: false,
         had_layered: true,
         had_transparent: false,
+        had_toolwindow: Some(false),
+        had_appwindow: Some(true),
         initial_alpha: 240,
         saved_rect: None,
         taskbar_removed: false,
@@ -432,6 +434,8 @@ fn recovery_ledger_record_first_touch_is_strictly_idempotent() {
         had_topmost: true,
         had_layered: false,
         had_transparent: true,
+        had_toolwindow: Some(true),
+        had_appwindow: Some(false),
         initial_alpha: 120,
         saved_rect: Some(RectI32::new(0, 0, 100, 100)),
         taskbar_removed: true,
@@ -455,6 +459,8 @@ fn recovery_ledger_pip_placement_and_removal_lifecycle() {
         had_topmost: false,
         had_layered: false,
         had_transparent: false,
+        had_toolwindow: Some(false),
+        had_appwindow: Some(false),
         initial_alpha: 255,
         saved_rect: None,
         taskbar_removed: false,
@@ -463,7 +469,11 @@ fn recovery_ledger_pip_placement_and_removal_lifecycle() {
 
     let rect1 = RectI32::new(100, 100, 500, 400);
     let rect2 = RectI32::new(200, 200, 600, 500);
-    assert!(ledger.record_pip_placement_if_unset(777, rect1, true));
+    assert!(ledger.record_pip_placement_if_unset(777, rect1, false));
+    assert!(
+        ledger.record_pip_placement_if_unset(777, rect2, true),
+        "taskbar_removed must upgrade from false to true even when saved_rect is already set"
+    );
     assert!(
         !ledger.record_pip_placement_if_unset(777, rect2, false),
         "saved_rect must not be overwritten once set"
@@ -473,6 +483,11 @@ fn recovery_ledger_pip_placement_and_removal_lifecycle() {
     let entry = ledger.get_hwnd(777).expect("entry exists");
     assert_eq!(entry.saved_rect, Some(rect1));
     assert!(entry.taskbar_removed);
+
+    assert!(ledger.set_pip_placement(777, Some(rect1), false));
+    let entry_reconciled = ledger.get_hwnd(777).expect("entry exists");
+    assert_eq!(entry_reconciled.saved_rect, Some(rect1));
+    assert!(!entry_reconciled.taskbar_removed);
 
     assert!(ledger.clear_pip_placement(777));
     let entry_after = ledger.get_hwnd(777).expect("entry still exists");
@@ -508,6 +523,8 @@ fn recovery_ledger_store_atomic_roundtrip_and_corrupt_recovery() {
         had_topmost: false,
         had_layered: true,
         had_transparent: false,
+        had_toolwindow: Some(true),
+        had_appwindow: Some(false),
         initial_alpha: 200,
         saved_rect: Some(RectI32::new(0, 0, 1280, 720)),
         taskbar_removed: true,
@@ -546,6 +563,31 @@ fn recovery_ledger_store_atomic_roundtrip_and_corrupt_recovery() {
     store.clear_on_disk().expect("clear on disk");
     let cleared = store.load_or_empty().expect("load cleared ledger");
     assert!(cleared.entries.is_empty());
+
+    // Legacy v1 ledger JSON missing hadToolwindow / hadAppwindow must remain deserializable
+    let legacy_json = r#"{
+        "schemaVersion": 1,
+        "updatedAtEpochMs": 1700000000000,
+        "entries": [{
+            "hwnd": 4242,
+            "pid": 1234,
+            "exeName": "legacy.exe",
+            "hadTopmost": false,
+            "hadLayered": false,
+            "hadTransparent": false,
+            "initialAlpha": 255,
+            "savedRect": { "left": 10, "top": 20, "right": 310, "bottom": 220 },
+            "taskbarRemoved": true
+        }]
+    }"#;
+    fs::write(&ledger_path, legacy_json).expect("write legacy ledger");
+    let legacy_loaded = store
+        .load_or_empty()
+        .expect("legacy ledger must load cleanly");
+    assert_eq!(legacy_loaded.entries.len(), 1);
+    assert_eq!(legacy_loaded.entries[0].had_toolwindow, None);
+    assert_eq!(legacy_loaded.entries[0].had_appwindow, None);
+    assert!(legacy_loaded.entries[0].taskbar_removed);
 }
 
 #[test]

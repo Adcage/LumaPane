@@ -99,6 +99,10 @@ pub struct OriginalWindowSnapshot {
     pub had_topmost: bool,
     pub had_layered: bool,
     pub had_transparent: bool,
+    #[serde(default)]
+    pub had_toolwindow: Option<bool>,
+    #[serde(default)]
+    pub had_appwindow: Option<bool>,
     pub initial_alpha: u8,
     #[serde(default)]
     pub saved_rect: Option<RectI32>,
@@ -139,7 +143,18 @@ impl RecoveryLedger {
         true
     }
 
-    /// Records the pre-PiP screen rectangle and taskbar removal flag if not already recorded.
+    /// Replaces an existing snapshot for `snapshot.hwnd` (for example after HWND recycling)
+    /// or inserts it when absent.
+    pub fn replace_hwnd(&mut self, snapshot: OriginalWindowSnapshot) {
+        if let Some(existing) = self.entries.iter_mut().find(|entry| entry.hwnd == snapshot.hwnd) {
+            *existing = snapshot;
+        } else {
+            self.entries.push(snapshot);
+        }
+        self.touch_timestamp();
+    }
+
+    /// Records the pre-PiP screen rectangle (if unset) and upgrades `taskbar_removed` when requested.
     pub fn record_pip_placement_if_unset(
         &mut self,
         hwnd: i64,
@@ -150,30 +165,52 @@ impl RecoveryLedger {
             return false;
         };
 
-        if entry.saved_rect.is_some() {
+        let mut changed = false;
+        if entry.saved_rect.is_none() {
+            entry.saved_rect = Some(rect);
+            changed = true;
+        }
+        if taskbar_removed && !entry.taskbar_removed {
+            entry.taskbar_removed = true;
+            changed = true;
+        }
+
+        if changed {
+            self.touch_timestamp();
+        }
+        changed
+    }
+
+    /// Sets exact PiP placement and taskbar removal flags for `hwnd` (used for WAL rollback or reconciliation).
+    pub fn set_pip_placement(
+        &mut self,
+        hwnd: i64,
+        saved_rect: Option<RectI32>,
+        taskbar_removed: bool,
+    ) -> bool {
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.hwnd == hwnd) else {
+            return false;
+        };
+
+        if entry.saved_rect == saved_rect && entry.taskbar_removed == taskbar_removed {
             return false;
         }
 
-        entry.saved_rect = Some(rect);
-        entry.taskbar_removed |= taskbar_removed;
+        entry.saved_rect = saved_rect;
+        entry.taskbar_removed = taskbar_removed;
         self.touch_timestamp();
         true
     }
 
     /// Clears saved PiP placement and taskbar removal flags for `hwnd` once restored.
     pub fn clear_pip_placement(&mut self, hwnd: i64) -> bool {
-        let Some(entry) = self.entries.iter_mut().find(|entry| entry.hwnd == hwnd) else {
-            return false;
-        };
+        self.set_pip_placement(hwnd, None, false)
+    }
 
-        if entry.saved_rect.is_none() && !entry.taskbar_removed {
-            return false;
-        }
-
-        entry.saved_rect = None;
-        entry.taskbar_removed = false;
+    /// Replaces the full entry list (for example retaining only unrecovered live entries) and refreshes the timestamp.
+    pub fn replace_entries(&mut self, entries: Vec<OriginalWindowSnapshot>) {
+        self.entries = entries;
         self.touch_timestamp();
-        true
     }
 
     /// Removes and returns the snapshot entry for `hwnd`, if present.
