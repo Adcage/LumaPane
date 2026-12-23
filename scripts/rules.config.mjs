@@ -58,6 +58,9 @@ export default {
     // --- LumaPane 核心包解耦与 Windows 系统安全边界包 ---
     ARCH001: true,     // 唯一 Tauri IPC 出口、零 WH_MOUSE_LL/WH_KEYBOARD_LL、外部窗口修改收口
     ARCH002: true,     // lumapane-core 零宿主/Win32 耦合；lumapane-win32/overlay 严禁反向依赖 tauri
+    SAFETY001: true,   // OriginalWindowStyle 基线字段必须 100% 同步存在于 OriginalWindowSnapshot（防崩溃快照缺字段）
+    SAFETY002: true,   // 禁止在 registry.rs / ledger.rs 之外清空或直接读写 recovery_ledger.json
+    SAFETY003: true,   // RollingFileAppender::builder() 必须显式配置 .max_log_files(...) 防日志无限膨胀
 
     // --- Web SQL 重业务包（桌面系统工具不启用） ---
     DATA001: false,
@@ -117,14 +120,23 @@ export default {
         ],
       },
       {
-        name: '宿主壳层禁止绕过 WindowStateRegistry 裸改外部窗口扩展样式或隐去设置窗',
-        targetDirs: ['src-tauri/src'],
+        name: 'P0 安全红线：严禁绕过 WindowStateRegistry 裸改外部窗口扩展样式或任务栏槽位',
+        targetDirs: ['src-tauri/src', 'crates/lumapane-win32/src', 'crates/lumapane-overlay/src'],
+        excludeFiles: [
+          'crates/lumapane-win32/src/registry.rs',
+          'crates/lumapane-overlay/src/layered_hwnd.rs',
+          'crates/lumapane-overlay/src/pip.rs',
+        ],
         dependencyFiles: [],
         forbiddenPackages: [],
         forbiddenCodePatterns: [
           {
             pattern: '\\b(?:SetWindowLongPtrW|SetWindowLongW|SetLayeredWindowAttributes)\\s*\\(',
-            reason: '严禁在 src-tauri 壳层裸改窗口样式；外部窗口属性修改必须经 lumapane-win32 的 WindowStateRegistry 执行并登记恢复账本。',
+            reason: '[P0 外部窗口状态恢复红线] 严禁在 WindowStateRegistry 之外裸改窗口样式；外部窗口属性修改必须经 lumapane-win32/src/registry.rs 先写恢复账本（WAL）再执行。',
+          },
+          {
+            pattern: '\\bITaskbarList\\b|\\.(?:DeleteTab|AddTab)\\s*\\(',
+            reason: '[P0 外部窗口状态恢复红线] 严禁在 WindowStateRegistry 之外直接操作任务栏槽位；必须经 registry.rs 先持久化恢复意图（WAL）再变更。',
           },
         ],
       },
@@ -144,6 +156,36 @@ export default {
         forbiddenPackages: ['tauri', 'wry', 'tao'],
         forbiddenCodePatterns: [],
       },
+    ],
+  },
+
+  // SAFETY001~003 外部窗口异常恢复与长时资源安全门禁配置
+  safety: {
+    baselineStruct: {
+      file: 'crates/lumapane-win32/src/registry.rs',
+      structName: 'OriginalWindowStyle',
+    },
+    snapshotStruct: {
+      file: 'crates/lumapane-core/src/ledger.rs',
+      structName: 'OriginalWindowSnapshot',
+    },
+    ledgerTrustedFiles: [
+      'crates/lumapane-core/src/ledger.rs',
+      'crates/lumapane-win32/src/registry.rs',
+    ],
+    ledgerPathTrustedFiles: [
+      'crates/lumapane-core/src/store.rs',
+      'crates/lumapane-core/src/ledger.rs',
+      'crates/lumapane-win32/src/registry.rs',
+    ],
+    ledgerScanDirs: [
+      'src-tauri/src',
+      'crates/lumapane-core/src',
+      'crates/lumapane-win32/src',
+      'crates/lumapane-overlay/src',
+    ],
+    rollingLogFiles: [
+      'src-tauri/src/logging.rs',
     ],
   },
 

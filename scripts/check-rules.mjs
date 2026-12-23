@@ -21,6 +21,61 @@ function escapeRegExp(value) {
 }
 
 /**
+ * 提取 Rust struct 定义体内的顶层字段名及其精确行号（基于已去注释源码）。
+ */
+function extractRustStructFields(strippedSource, structName) {
+  const lines = strippedSource.split('\n');
+  const headerRe = new RegExp(
+    `^\\s*(?:pub(?:\\([^)]*\\))?\\s+)?struct\\s+${escapeRegExp(structName)}\\b`,
+    'u',
+  );
+  let headerLineIdx = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (headerRe.test(lines[i])) {
+      headerLineIdx = i;
+      break;
+    }
+  }
+  if (headerLineIdx < 0) {
+    return { found: false, startLine: 1, fields: new Map() };
+  }
+
+  let braceDepth = 0;
+  let enteredBody = false;
+  const fields = new Map();
+
+  for (let i = headerLineIdx; i < lines.length; i += 1) {
+    const lineText = lines[i];
+    const prevDepth = braceDepth;
+
+    for (const ch of lineText) {
+      if (ch === '{') {
+        braceDepth += 1;
+        enteredBody = true;
+      } else if (ch === '}') {
+        braceDepth -= 1;
+      }
+    }
+
+    if (enteredBody && prevDepth === 1 && braceDepth >= 1) {
+      const trimmed = lineText.trim();
+      if (trimmed && !trimmed.startsWith('#[')) {
+        const fieldMatch = /^(?:pub(?:\([^)]*\))?\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*:/u.exec(trimmed);
+        if (fieldMatch) {
+          fields.set(fieldMatch[1], { line: i + 1, text: lineText });
+        }
+      }
+    }
+
+    if (enteredBody && braceDepth <= 0) {
+      break;
+    }
+  }
+
+  return { found: enteredBody, startLine: headerLineIdx + 1, fields };
+}
+
+/**
  * 剥离 JS/TS/Go/Rust 风格注释并保留原始换行（确保报错行号精确），
  * 同时收集所有注释块供 COMMENT001 检查。
  */
@@ -572,8 +627,10 @@ export function runProjectRules({ rootDir, config }) {
         ? new RegExp(`\\b(?:use|extern\\s+crate)\\s+(?:${forbiddenPkgs.map((p) => escapeRegExp(p.replaceAll('-', '_'))).join('|')})(?:\\b|::)`, 'u')
         : null;
 
+      const excludedFiles = new Set((policy.excludeFiles ?? []).map(slash));
       for (const file of files) {
         if (!isUnderAny(file, policy.targetDirs ?? [])) continue;
+        if (excludedFiles.has(slash(file))) continue;
         const ext = path.posix.extname(file).toLowerCase();
         if (!CODE_EXTENSIONS.has(ext)) continue;
         const { stripped } = getParsed(file);
@@ -595,6 +652,131 @@ export function runProjectRules({ rootDir, config }) {
               emit(archRuleId, file, idx + 1, lineText, `[${policy.name}] ${pat.reason}`);
             }
           }
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // SAFETY001 ~ SAFETY003: 外部窗口异常恢复契约与长时资源上限静态门禁
+  // -------------------------------------------------------------------------
+  const safety = config.safety ?? {};
+
+  // SAFETY001: OriginalWindowStyle 与 OriginalWindowSnapshot 字段对称校验
+  if (rules.SAFETY001 && safety.baselineStruct?.file && safety.snapshotStruct?.file) {
+    const baselineFile = slash(safety.baselineStruct.file);
+    const snapshotFile = slash(safety.snapshotStruct.file);
+    const baselineName = safety.baselineStruct.structName;
+    const snapshotName = safety.snapshotStruct.structName;
+
+    if (files.includes(baselineFile) && files.includes(snapshotFile)) {
+      const baselineParsed = extractRustStructFields(getParsed(baselineFile).stripped, baselineName);
+      const snapshotParsed = extractRustStructFields(getParsed(snapshotFile).stripped, snapshotName);
+
+      if (!baselineParsed.found) {
+        emit(
+          'SAFETY001',
+          baselineFile,
+          1,
+          `struct ${baselineName}`,
+          `[P0 快照字段对称红线] 未在 ${baselineFile} 中找到 struct ${baselineName} 定义，请核对基线结构体与 rules.config.mjs 配置。`,
+        );
+      } else if (!snapshotParsed.found) {
+        emit(
+          'SAFETY001',
+          snapshotFile,
+          1,
+          `struct ${snapshotName}`,
+          `[P0 快照字段对称红线] 未在 ${snapshotFile} 中找到 struct ${snapshotName} 定义，崩溃账本契约失效。`,
+        );
+      } else {
+        for (const [fieldName, info] of baselineParsed.fields.entries()) {
+          if (!snapshotParsed.fields.has(fieldName)) {
+            emit(
+              'SAFETY001',
+              baselineFile,
+              info.line,
+              info.text,
+              `[P0 快照字段对称红线] ${baselineName} 字段 "${fieldName}" 未同步存在于 ${snapshotFile} 的 ${snapshotName} 中，异常退出恢复将丢失该基线属性；请补齐字段（带 #[serde(default)] 兼容旧账本）及 restore_live_window_from_snapshot 还原逻辑。`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // SAFETY002: 禁止在 registry.rs / ledger.rs 之外清空或直接读写 recovery_ledger.json
+  if (rules.SAFETY002) {
+    const trustedClearFiles = new Set((safety.ledgerTrustedFiles ?? []).map(slash));
+    const trustedPathFiles = new Set((safety.ledgerPathTrustedFiles ?? []).map(slash));
+    const scanDirs = safety.ledgerScanDirs ?? [];
+
+    for (const file of files) {
+      if (!isUnderAny(file, scanDirs)) continue;
+      if (!file.endsWith('.rs')) continue;
+
+      const { stripped } = getParsed(file);
+      const lines = stripped.split('\n');
+      const allowClear = trustedClearFiles.has(slash(file));
+      const allowPathLiteral = trustedPathFiles.has(slash(file));
+
+      for (let idx = 0; idx < lines.length; idx += 1) {
+        const lineText = lines[idx];
+        if (/^\s*#\[\s*cfg\s*\(\s*test\s*\)\s*\]/u.test(lineText)) {
+          break;
+        }
+        if (!allowClear && /\.clear_on_disk\s*\(/u.test(lineText)) {
+          emit(
+            'SAFETY002',
+            file,
+            idx + 1,
+            lineText,
+            '[P0 恢复账本保护红线] 严禁在 registry.rs / ledger.rs 之外调用 clear_on_disk() 清空恢复账本；活窗口恢复失败严禁清账，必须经 WindowStateRegistry 统一对账。',
+          );
+        }
+        if (!allowPathLiteral && /["']recovery_ledger\.json["']/u.test(lineText)) {
+          emit(
+            'SAFETY002',
+            file,
+            idx + 1,
+            lineText,
+            '[P0 恢复账本保护红线] 严禁在 store.rs / ledger.rs / registry.rs 之外硬编码操作 recovery_ledger.json；请统一使用 DataPaths 与 WindowStateRegistry。',
+          );
+        }
+      }
+    }
+  }
+
+  // SAFETY003: RollingFileAppender::builder() 必须显式配置 .max_log_files(...)
+  if (rules.SAFETY003) {
+    for (const rawTarget of safety.rollingLogFiles ?? []) {
+      const file = slash(rawTarget);
+      if (!files.includes(file)) continue;
+      const { stripped } = getParsed(file);
+      const lines = stripped.split('\n');
+
+      for (let idx = 0; idx < lines.length; idx += 1) {
+        const lineText = lines[idx];
+        if (/^\s*#\[\s*cfg\s*\(\s*test\s*\)\s*\]/u.test(lineText)) {
+          break;
+        }
+        if (!/\bRollingFileAppender::builder\s*\(/u.test(lineText)) continue;
+
+        let statement = lineText;
+        let endIdx = idx;
+        while (!statement.includes(';') && endIdx + 1 < lines.length) {
+          endIdx += 1;
+          statement += `\n${lines[endIdx]}`;
+        }
+
+        if (!/\.max_log_files\s*\(/u.test(statement)) {
+          emit(
+            'SAFETY003',
+            file,
+            idx + 1,
+            lineText,
+            '[P1 长时资源红线] RollingFileAppender::builder() 必须显式配置 .max_log_files(...) 上限，防止长期运行导致 logs/ 磁盘无限累积。',
+          );
         }
       }
     }
