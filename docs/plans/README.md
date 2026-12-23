@@ -44,10 +44,10 @@ docs/
 
 ### 进行中计划（`docs/plans/active/`）
 
-- [2026-12-23 · LumaPane 全量功能与真实 E2E 交付完整实施计划](<active/2026-12-23-lumapane-full-project-plan.md>) — 划分为 7 大执行阶段、24 个 TDD 可验证原子任务，覆盖全量 10 大功能域、React 19 + `shadcn/ui` 八大设置页、真实浏览器/WebView2 连点测试与原生桌面靶机/`notepad.exe` 点击 E2E 验收。
+- *(当前无进行中计划：本期全量实施计划已全部达成并归档至下方 `completed/` 与 `reports/`。)*
 
 ### 已归档计划与报告（`docs/plans/completed/` & `docs/plans/reports/`）
 
 | 日期 | 计划文档 | 验收报告 | 主题摘要 |
 | --- | --- | --- | --- |
-| — | — | — | *(暂无归档记录)* |
+| 2026-12-23 | [LumaPane 全量功能与真实 E2E 交付完整实施计划](<completed/2026-12-23-lumapane-full-project-plan.md>) | [LumaPane 全量项目交付与真实 E2E 验收报告](<reports/2026-12-23-lumapane-full-project-report.md>) | 7 大阶段 24 项原子任务全部落地（十大核心功能域、八大 Fluent Mica 设置模块、7.8 MB Release 优化构建与 15.82 MB 冷启动私有工作集、208 项自动化测试含真实浏览器/WebView2 CDP 与 10 大真机桌面/`notepad.exe` 点击 E2E 全绿） |

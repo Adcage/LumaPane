@@ -4,4 +4,4 @@
 
 ---
 
-*(当前无暂缓功能条目：项目 [docs/product-spec.md](<../product-spec.md>) 中的 Phase 1 ~ Phase 4 全量十大核心功能域、八大设置模块及全套真实端到端/应用点击测试均已纳入本期正式技术设计 `docs/design/` 与进行中主计划 [2026-12-23-lumapane-full-project-plan.md](<../plans/active/2026-12-23-lumapane-full-project-plan.md>)。)*
+*(当前无暂缓功能条目：项目 [docs/product-spec.md](<../product-spec.md>) 中的 Phase 1 ~ Phase 4 全量十大核心功能域、八大设置模块及全套真实端到端/应用点击测试均已完整交付并归档于 [2026-12-23-lumapane-full-project-plan.md](<../plans/completed/2026-12-23-lumapane-full-project-plan.md>) 与 [2026-12-23-lumapane-full-project-report.md](<../plans/reports/2026-12-23-lumapane-full-project-report.md>)。)*

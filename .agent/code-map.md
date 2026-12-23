@@ -2,9 +2,8 @@
 
 用于快速定位各端目录、唯一真相入口与唯一写边界。**新增模块、Crate 或公共能力前必须先查本表，严禁另建平行目录或平行实现；目录与核心入口随代码落地或变更时，必须在同次交付内实时同步更新本文件。**
 
-> **当前状态说明（基础脚手架与规范基线已就绪）**：
-> - **已落地**：AI 协作工程规范体系（`AGENTS.md`、`.agent/`、`scripts/`、`.githooks/`）、原型沙箱（`design-demos/`）、总体与阶段技术设计文档（`docs/`）、5-Crate Rust Cargo Workspace 骨架（`Cargo.toml`、`crates/*`、`src-tauri/`）以及 React 19 + TypeScript + Vite + Tailwind CSS v4 设置中心前端骨架（`src/`）。
-> - **后续按计划填充业务实现**：各 Crate 与设置中心页面的核心业务逻辑将按实施计划逐阶段落地，下方列出已锁定的目录与唯一职责边界。
+> **当前状态说明（全量功能与双轨 E2E 验收已落地）**：
+> - **已落地**：AI 协作工程规范体系（`AGENTS.md`、`.agent/`、`scripts/`、`.githooks/`）、原型沙箱（`design-demos/`）、总体与阶段技术设计文档（`docs/`）、完整 5-Crate Rust Cargo Workspace（`lumapane-core`、`lumapane-win32`、`lumapane-overlay`、`lumapane-e2e`、`src-tauri`）、React 19 + TypeScript + Vite + Tailwind CSS v4 + `shadcn/ui` 八大设置中心模块前端（`src/`），以及 `/tests/browser/` 真实浏览器/WebView2 连点套件与 `crates/lumapane-e2e` 原生桌面/`notepad.exe` 真实点击 E2E 套件。
 
 ---
 
@@ -12,9 +11,9 @@
 
 | 路径 | 职责 | 边界约束 |
 | --- | --- | --- |
-| `crates/lumapane-core/` *(骨架已建)* | 纯业务核心模型：JSON 配置 Schema、原子读写、命令/事件枚举、热键解析与应用规则匹配 | **零宿主/零平台耦合（`ARCH002`）**：严禁依赖 `tauri`、`windows`、`wry`、`tao`，支持纯内存秒级单测 |
-| `crates/lumapane-win32/` *(骨架已建)* | Win32 系统内核：独立消息泵、`SetWinEventHook`、DWM 窗口探测、`WindowStateRegistry`、恢复账本与 UAC/自启管理 | **严禁反向依赖 `tauri`（`ARCH002`）**；全仓操作外部 `HWND` 样式的唯一权威模块 |
-| `crates/lumapane-overlay/` *(骨架已建)* | 原生高频浮层：Direct2D + `UpdateLayeredWindow`（置顶边框、工具栏、锚点）及 D3D11 + DirectComposition 滤镜层 | **严禁反向依赖 `tauri`（`ARCH002`）**；所有浮层强制 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW` |
+| `crates/lumapane-core/` *(已落地)* | 纯业务核心模型：JSON 配置 Schema、原子读写、命令/事件枚举、热键解析与应用规则匹配 | **零宿主/零平台耦合（`ARCH002`）**：严禁依赖 `tauri`、`windows`、`wry`、`tao`，支持纯内存秒级单测 |
+| `crates/lumapane-win32/` *(已落地)* | Win32 系统内核：独立消息泵、`SetWinEventHook`、DWM 窗口探测、`WindowStateRegistry`、恢复账本、`Auto-Move` 内容密度避让与 UAC/自启管理 | **严禁反向依赖 `tauri`（`ARCH002`）**；全仓操作外部 `HWND` 样式的唯一权威模块 |
+| `crates/lumapane-overlay/` *(已落地)* | 原生高频浮层：Direct2D + `UpdateLayeredWindow`（置顶边框、悬浮工具栏、桌面锚点、磁吸裁剪、放大镜）、DWM Thumbnail PiP 及按需懒加载 D3D11 + DirectComposition 着色器滤镜层 | **严禁反向依赖 `tauri`（`ARCH002`）**；所有浮层强制 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW`；D3D11/HLSL 仅在首次启用暗黑/毛玻璃滤镜时按需初始化（`probe_primary_gpu_adapter_info` 轻量查询 DXGI 适配器信息）以保障冷启动极低常驻内存 |
 | `crates/lumapane-e2e/` *(已落地)* | 真实 Windows 桌面与系统应用点击 E2E 测试套件（独立 Win32 GUI 靶机 `lumapane_test_target.exe`、`CursorRestoreGuard`/`TargetProcessGuard`/`DaemonProcessGuard`/`SafeNotepadGuard` 宿主安全守卫、真实 `SendInput` 点击与 DWM 屏幕像素采样/PNG 落盘及 10 大真机桌面场景回归） | 隔离使用临时数据目录 `.tmp/e2e/`（`LUMAPANE_DATA_DIR` / `WEBVIEW2_USER_DATA_FOLDER`），测试收尾必须 100% 恢复光标并清理靶机/测试记事本窗口与进程 |
 | `src-tauri/` *(已落地)* | Tauri v2 宿主壳：单实例锁与 CLI 握手（`--open-settings` / `--quit` / `--elevated-relaunch --wait-pid`）、系统托盘、主线程 `global-hotkey` 14 键桥接、按需创建与 `destroy()` Mica 设置窗、300ms 防抖原子配置持久化与 12 个强类型 IPC 命令路由 | 默认启动 `windows: []` 零 WebView2 常驻；关闭设置窗拦截进程退出并彻底销毁 WebView2；严禁在壳层裸调窗口样式修改 API（`ARCH001`） |
 | `src/` *(设置中心全量落地)* | React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` + Zustand 设置中心前端（IPC 底座、Fluent Mica Token、10 个 `ui/` 原语、9 个 `business/` 业务组件、0ms 乐观/50ms 防抖配置 Store、云母导航壳与全部 8 大设置页已就绪） | 严格执行 `ui -> business -> pages` 单向依赖与 `src/lib/ipc/` 唯一通信出口 |

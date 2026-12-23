@@ -34,19 +34,23 @@
 
 | 用途 | 命令 | 说明 |
 | --- | --- | --- |
-| 运行全套静态与编译检查 | `pnpm check` | 串联项目规范静态门禁；Phase 1 脚手架落盘后自动串联 `cargo check/clippy` 与前端 `tsc --noEmit` |
+| 运行全套静态与编译检查 | `pnpm check` | 串联项目规范静态门禁（`check-rules.mjs` + `check-browser-rules.mjs`）、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与前端 `tsc --noEmit` |
 | 仅运行项目规范静态门禁 | `pnpm check:rules` | 秒级扫描 `ENV001`、`DOC001/002`、`COMMENT001`、`LOG001`、`FE001~003`、`ARCH001/002` 等物理红线 |
 | 安装 Git Pre-commit 钩子 | `pnpm hooks:install` | 将 `core.hooksPath` 指向仓库内 `.githooks` |
+| 运行前端单测与生产打包 | `pnpm vitest run && pnpm build:web` | 验证 Zustand 0ms/50ms 防抖配置同步、全部业务组件、八大设置页交互并生成 `dist/` |
+| 构建 Release 优化单可执行文件 | `pnpm build:web && cargo build --release -p lumapane` | 启用 `lto = "thin"`、`codegen-units = 1`、`strip = "symbols"`、`panic = "abort"`，产出 `target/release/lumapane.exe` |
 | 运行纯核心层单元测试 | `cargo test -p lumapane-core` | 零 Win32/WebView2 依赖秒级测试 JSON 配置、原子读写、热键冲突与应用规则引擎 |
-| 运行 Win32 窗口集成测试 | `cargo test -p lumapane-win32` | 创建真实测试窗口自动验证置顶、最大化退让、透明度还原与崩溃恢复账本 |
-| 运行真实桌面与系统应用点击 E2E 测试 | `cargo test -p lumapane-e2e -- --test-threads=1` | 拉起真实靶机窗口与 `lumapane.exe`，执行悬浮条/穿透点击/锚点/PiP/着色器/崩溃恢复真机验收 |
-| 枚举/运行设置中心真实浏览器连点测试 | `pnpm test:browser -- --list` / `pnpm test:browser -- --all --screenshots checkpoints --headless` | 复用本机 Edge / WebView2 执行八大设置页真实点击拖拽与配置联动回归，截图输出至 `.tmp/browser/<run-id>/` |
+| 运行 Win32 内核集成测试 | `cargo test -p lumapane-win32` | 创建真实测试窗口自动验证置顶、最大化退让、透明度渐显、Auto-Move 与崩溃恢复账本 |
+| 运行原生浮层与着色器测试 | `cargo test -p lumapane-overlay` | 验证 Direct2D 外框/工具栏/锚点、DWM PiP/磁吸裁剪/穿透交互及 D3D11 智能暗黑/语义毛玻璃 HLSL 着色器 |
+| 运行 Tauri 宿主单测 | `cargo test -p lumapane --lib` | 验证双路脱敏滚动日志、单实例 CLI 路由、主线程热键桥接与 300ms 合并防抖持久化 |
+| 运行真实桌面与系统应用点击 E2E 测试 | `cargo test -p lumapane-e2e -- --test-threads=1` | 拉起真实靶机窗口、系统 `notepad.exe` 与 `lumapane.exe`，执行 10 大真机点击/像素/自动避让/强杀崩溃恢复验收 |
+| 枚举/运行设置中心真实浏览器连点测试 | `pnpm test:browser -- --list` / `pnpm test:browser -- --all --screenshots checkpoints --headless` | 复用本机 Edge / WebView2 执行八大设置页真实点击拖拽与 Live `lumapane.exe` 磁盘落盘/关窗回收回归，截图输出至 `.tmp/browser/<run-id>/` |
 
 ---
 
 ## 四、 本地默认端点与运行目录
 
-- **Vite 设置前端开发地址** *(Phase 1 接入后)*：`http://127.0.0.1:5173`（仅绑定本地回环 `127.0.0.1`，端口由根 `.env` 的 `WEB_PORT` 控制）
+- **Vite 设置前端开发地址**：`http://127.0.0.1:5173`（仅绑定本地回环 `127.0.0.1`，端口由根 `.env` 的 `WEB_PORT` 控制）
 - **视觉与交互原型直览地址**：`http://127.0.0.1:5173/demo`（由 `scripts/vite-design-demos-plugin.mjs` 驱动，读取 `design-demos/<topic>/`，仅开发态 `serve` 生效）
 - **配置文件与崩溃恢复账本位置**：
   - 标准模式：`%APPDATA%\LumaPane\config.json` 与 `%APPDATA%\LumaPane\recovery_ledger.json`

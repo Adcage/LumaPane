@@ -55,9 +55,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8X8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIAdapter, IDXGIDevice, IDXGIFactory2, IDXGIOutput, IDXGISwapChain1, DXGI_PRESENT,
-    DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    CreateDXGIFactory1, IDXGIAdapter, IDXGIDevice, IDXGIFactory1, IDXGIFactory2, IDXGIOutput,
+    IDXGISwapChain1, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Direct3D11::{
@@ -134,6 +134,23 @@ pub struct D3d11Context {
     feature_level: D3D_FEATURE_LEVEL,
     is_warp_fallback: bool,
     adapter_info: GpuAdapterInfo,
+}
+
+/// Queries primary DXGI adapter metadata and WGC capability without creating an `ID3D11Device`
+/// or loading the GPU user-mode D3D11 driver / HLSL compiler into the resident process working set.
+#[must_use]
+pub fn probe_primary_gpu_adapter_info() -> Option<GpuAdapterInfo> {
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+    let adapter = unsafe { factory.EnumAdapters1(0) }.ok()?;
+    let desc = unsafe { adapter.GetDesc1() }.ok()?;
+    Some(GpuAdapterInfo {
+        name: decode_adapter_description(&desc.Description),
+        vendor_id: desc.VendorId,
+        device_id: desc.DeviceId,
+        dedicated_video_memory_mb: (desc.DedicatedVideoMemory as u64) / (1024 * 1024),
+        wgc_supported: query_wgc_is_supported(),
+        d3d11_supported: true,
+    })
 }
 
 impl D3d11Context {

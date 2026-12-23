@@ -4,7 +4,7 @@
 - **阶段范围**：全项目完整交付扩展设计（悬浮工具栏 + 桌面锚点 + 应用规则 + PiP/裁剪/穿透交互/智能拖拽 + D3D11 暗黑/三层毛玻璃着色器 + 屏幕内容自动避让 + 全套真实应用点击与浏览器 E2E 测试）
 - **关联总纲**：[docs/product-spec.md](<../product-spec.md>) · [docs/architecture.md](<../architecture.md>)
 - **前置底座设计**：[Phase 1 核心架构与基础窗口控制技术设计方案](<2026-12-23-phase1-core-architecture-design.md>)
-- **关联主实施计划**：[全项目完整实施计划](<../plans/active/2026-12-23-lumapane-full-project-plan.md>)
+- **关联主实施计划**：[全项目完整实施计划（已归档）](<../plans/completed/2026-12-23-lumapane-full-project-plan.md>) · [交付验收报告](<../plans/reports/2026-12-23-lumapane-full-project-report.md>)
 
 ---
 

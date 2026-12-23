@@ -37,9 +37,9 @@ pub use d2d::{
     MAX_DIB_DIMENSION_PX,
 };
 pub use d3d_pipeline::{
-    decode_adapter_description, query_wgc_is_supported, D3d11Context, FilterOverlaySurface,
-    GpuTextureSurface, WgcWindowCaptureSession, DEFAULT_ADAPTER_FALLBACK_NAME,
-    FILTER_OVERLAY_CLASS_NAME,
+    decode_adapter_description, probe_primary_gpu_adapter_info, query_wgc_is_supported,
+    D3d11Context, FilterOverlaySurface, GpuTextureSurface, WgcWindowCaptureSession,
+    DEFAULT_ADAPTER_FALLBACK_NAME, FILTER_OVERLAY_CLASS_NAME,
 };
 pub use filter_overlay::{
     compute_average_luminance_bgra, D3dShaderProgram, FilterOverlayManager,

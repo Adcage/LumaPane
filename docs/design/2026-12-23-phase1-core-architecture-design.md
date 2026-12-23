@@ -3,7 +3,7 @@
 - **日期**：2026-12-23
 - **阶段范围**：Phase 1（冷热分离底座 + 窗口置顶与圆角高亮框 + 无级透明度与点击穿透 + 全局热键 + 按需销毁设置中心）
 - **关联总纲**：[docs/product-spec.md](<../product-spec.md>)（项目全量功能目标） · [docs/architecture.md](<../architecture.md>)（总体技术架构）
-- **关联实施计划**：*(下一步生成于 `docs/plans/active/`)*
+- **关联实施计划**：[全项目完整实施计划（已归档）](<../plans/completed/2026-12-23-lumapane-full-project-plan.md>) · [交付验收报告](<../plans/reports/2026-12-23-lumapane-full-project-report.md>)
 
 ---
 

@@ -33,3 +33,6 @@
 - **Tauri v2 `global-hotkey` 线程归属与 `single-instance` `WM_COPYDATA` 退出重入陷阱**：
   - **现象**：在 Tokio 异步命令线程直接调用 `GlobalHotKeyManager::register` 会将热键绑定到无 Win32 消息循环的工作线程导致按键无响应；在 `tauri-plugin-single-instance` `WM_COPYDATA` 回调栈内同步调用 `tauri_plugin_single_instance::destroy(app)` 会销毁隐藏窗并立即释放正被回调持有的 `UserData` 触发 UAF。
   - **已验证解法**：`GlobalHotKeyManager` 固定驻留 Tauri 主事件循环线程（异步命令经 `app.run_on_main_thread` + 有界 `sync_channel` 调度）；退出流程严禁手动在 `WM_COPYDATA` 或后台线程调 `single_instance::destroy`，统一由 `app.exit(0)` 异步投递退出事件并在主线程 `cleanup_before_exit()` 中安全释放单实例锁。
+- **冷启动空载私有工作集优化（按需懒加载 D3D11 / HLSL 着色器）**：
+  - **现象**：早期 `OverlayManager::new()` 在启动阶段即调用 `D3d11Context::new()` 与 `FilterOverlayManager::new()`，即便无任何窗口开启暗黑/毛玻璃滤镜，也提前加载了 GPU 用户态 D3D11 驱动与 `d3dcompiler_47.dll`，导致 Release 冷启动 `PrivateWorkingSet` 达 `21.46 MB`。
+  - **已验证解法**：将 `OverlayManager` 中 `D3d11Context` 与 `FilterOverlayManager` 改为首次触发 `FilterKind::Dark / Glass` 时按需懒初始化（`ensure_d3d_filters()`），设置中心读取硬件信息则通过轻量级 `CreateDXGIFactory1` → `EnumAdapters1(0)` → `GetDesc1()`（`probe_primary_gpu_adapter_info`）实现；优化后 Release 冷启动 `PrivateWorkingSet` 降至 **`15.82 MB`**（降低 `5.64 MB` / `-26.3%`，总工作集由 `57.40 MB` 降至 `49.59 MB`）。

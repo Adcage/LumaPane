@@ -8,11 +8,12 @@
 
 **Tech Stack:** Rust 1.91 (`windows` crate Win32/DWM/Direct2D/D3D11/DirectComposition/WGC/COM/UIAutomation/TaskScheduler, `tauri` v2, `window-vibrancy`, `global-hotkey`, `tracing`, `serde_json`, `regex`) · Frontend (`React 19`, `TypeScript`, `Vite`, `Tailwind CSS v4`, `shadcn/ui` / `@radix-ui/*`, `Zustand`, `@dnd-kit/*`, `lucide-react`, `Vitest`) · Real GUI E2E (`@playwright/test` via `tests/browser/cli.mjs` on local `msedge` + WebView2 CDP, and native Win32 GUI Target + `notepad.exe` system app click runner).
 
-**关联设计基线：**
+**关联设计基线与验收报告：**
 - 全量功能目标：[docs/product-spec.md](<../../product-spec.md>)
 - 总体系统架构：[docs/architecture.md](<../../architecture.md>)
 - Phase 1 技术设计：[2026-12-23-phase1-core-architecture-design.md](<../../design/2026-12-23-phase1-core-architecture-design.md>)
 - Phase 2~4 与 E2E 技术设计：[2026-12-23-phase2-4-advanced-features-and-e2e-design.md](<../../design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>)
+- **完成状态与验收报告**：已全部达成并归档（24 / 24 项全部勾选 `[x]`）→ [2026-12-23-lumapane-full-project-report.md](<../reports/2026-12-23-lumapane-full-project-report.md>)
 
 ---
 
@@ -78,7 +79,7 @@
 - [x] **Task 21** (Stage 6): 完整实现设置中心左侧云母导航壳与全部八大功能设置页面
 - [x] **Task 22** (Stage 7): 编写并实跑 `/tests/browser/` 设置中心八大页面真实浏览器与 Live IPC 连点测试套件
 - [x] **Task 23** (Stage 7): 构建并实跑 `crates/lumapane-e2e` 原生桌面靶机 + `notepad.exe` 系统应用真实点击 E2E 套件
-- [ ] **Task 24** (Stage 7): Release 优化构建、全量门禁总验收、规范文档同步与交付报告归档
+- [x] **Task 24** (Stage 7): Release 优化构建、全量门禁总验收、规范文档同步与交付报告归档
 
 ---
 

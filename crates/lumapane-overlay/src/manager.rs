@@ -11,6 +11,8 @@
 //! 7. `Option<(D3d11Context, FilterOverlayManager)>`
 //! 8. [`AutoMoveEngine`]
 
+use std::cell::RefCell;
+
 use lumapane_core::{
     AppConfig, BatchMacroAction, CompiledAppRules, CoreError, GpuAdapterInfo, HwndId, KernelStats,
     WindowAction,
@@ -29,7 +31,7 @@ use crate::anchors::{AnchorCommand, AnchorOverlayManager};
 use crate::border::BorderOverlayManager;
 use crate::crop::CropSelectorOverlay;
 use crate::d2d::D2dContext;
-use crate::d3d_pipeline::D3d11Context;
+use crate::d3d_pipeline::{probe_primary_gpu_adapter_info, D3d11Context};
 use crate::filter_overlay::FilterOverlayManager;
 use crate::interact::PipInteractController;
 use crate::pip::{PipCommand, PipManager};
@@ -57,6 +59,8 @@ pub struct OverlayManager {
     crop: CropSelectorOverlay,
     interact: PipInteractController,
     d3d_filters: Option<(D3d11Context, FilterOverlayManager)>,
+    d3d_init_attempted: bool,
+    cached_gpu_info: RefCell<Option<GpuAdapterInfo>>,
     foreground_hwnd: Option<HwndId>,
     fullscreen_paused: bool,
     last_tick_ms: u64,
@@ -65,43 +69,23 @@ pub struct OverlayManager {
 }
 
 impl OverlayManager {
-    /// Initializes Direct2D/DirectWrite, Direct3D 11/DirectComposition + HLSL filter shaders, and
-    /// all native non-activating overlay managers on the Win32 kernel STA thread.
+    /// Initializes Direct2D/DirectWrite and all native non-activating overlay managers on the
+    /// Win32 kernel STA thread.
+    ///
+    /// Direct3D 11 / DirectComposition and HLSL shader compilation are initialized lazily on first
+    /// filter activation so cold-start idle resident memory stays minimal with zero GPU user-mode
+    /// driver or `d3dcompiler_47.dll` allocations until needed.
     pub fn new(excluded_pid: Option<u32>, initial_config: &AppConfig) -> Win32Result<Self> {
         let compiled_rules = CompiledAppRules::compile(&initial_config.app_rules)
             .or_else(|_| CompiledAppRules::compile(&Default::default()))?;
         let d2d = D2dContext::new()?;
 
-        let d3d_filters = match D3d11Context::new() {
-            Ok(d3d_ctx) => match FilterOverlayManager::new(&d3d_ctx) {
-                Ok(filter_mgr) => Some((d3d_ctx, filter_mgr)),
-                Err(err) => {
-                    warn!(
-                        module = MODULE_NAME,
-                        action = "init_filter_overlay_manager_failed",
-                        error = %err,
-                        "Failed to compile D3D11 filter shaders; continuing without shader filters"
-                    );
-                    None
-                }
-            },
-            Err(err) => {
-                warn!(
-                    module = MODULE_NAME,
-                    action = "init_d3d11_context_failed",
-                    error = %err,
-                    "Failed to initialize D3D11 context; continuing without shader filters"
-                );
-                None
-            }
-        };
-
         debug!(
             module = MODULE_NAME,
             action = "init_overlay_manager",
             excluded_pid = ?excluded_pid,
-            d3d_filters_ready = d3d_filters.is_some(),
-            "Initialized unified STA OverlayManager"
+            d3d_lazy = true,
+            "Initialized unified STA OverlayManager with lazy D3D11 shader pipeline"
         );
 
         Ok(Self {
@@ -114,13 +98,56 @@ impl OverlayManager {
             pip: PipManager::new(),
             crop: CropSelectorOverlay::new(),
             interact: PipInteractController::new(),
-            d3d_filters,
+            d3d_filters: None,
+            d3d_init_attempted: false,
+            cached_gpu_info: RefCell::new(None),
             foreground_hwnd: None,
             fullscreen_paused: false,
             last_tick_ms: 0,
             auto_move: AutoMoveEngine::new(),
             auto_move_callback: None,
         })
+    }
+
+    fn ensure_d3d_filters(&mut self) -> Option<(&D3d11Context, &mut FilterOverlayManager)> {
+        if self.d3d_filters.is_none() && !self.d3d_init_attempted {
+            self.d3d_init_attempted = true;
+            match D3d11Context::new() {
+                Ok(d3d_ctx) => {
+                    *self.cached_gpu_info.borrow_mut() = Some(d3d_ctx.adapter_info().clone());
+                    match FilterOverlayManager::new(&d3d_ctx) {
+                        Ok(filter_mgr) => {
+                            debug!(
+                                module = MODULE_NAME,
+                                action = "lazy_init_d3d_filters_ok",
+                                adapter = %d3d_ctx.adapter_info().name,
+                                "Lazily initialized D3D11 context and HLSL filter shaders"
+                            );
+                            self.d3d_filters = Some((d3d_ctx, filter_mgr));
+                        }
+                        Err(err) => {
+                            warn!(
+                                module = MODULE_NAME,
+                                action = "init_filter_overlay_manager_failed",
+                                error = %err,
+                                "Failed to compile D3D11 filter shaders; continuing without shader filters"
+                            );
+                        }
+                    }
+                }
+                Err(err) => {
+                    warn!(
+                        module = MODULE_NAME,
+                        action = "init_d3d11_context_failed",
+                        error = %err,
+                        "Failed to initialize D3D11 context; continuing without shader filters"
+                    );
+                }
+            }
+        }
+        self.d3d_filters
+            .as_mut()
+            .map(|(ctx, mgr)| (&*ctx, mgr))
     }
 
     /// Registers a periodic hook executed during [`OverlayController::on_periodic_ui_tick`] to
@@ -806,7 +833,10 @@ impl OverlayController for OverlayManager {
         config: &AppConfig,
         registry: &mut WindowStateRegistry,
     ) -> Win32Result<()> {
-        let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters else {
+        if matches!(mode, ToggleOrSet::Set(false)) && self.d3d_filters.is_none() {
+            return Ok(());
+        }
+        let Some((d3d_ctx, filters)) = self.ensure_d3d_filters() else {
             return Err(CoreError::Validation {
                 field: "filters.d3d11",
                 message: "当前系统未能初始化 Direct3D 11 渲染设备，无法启用着色器滤镜".to_string(),
@@ -930,9 +960,17 @@ impl OverlayController for OverlayManager {
     }
 
     fn query_gpu_adapter(&self) -> Option<GpuAdapterInfo> {
-        self.d3d_filters
-            .as_ref()
-            .map(|(ctx, _)| ctx.adapter_info().clone())
+        if let Some((ctx, _)) = self.d3d_filters.as_ref() {
+            return Some(ctx.adapter_info().clone());
+        }
+        if let Some(cached) = self.cached_gpu_info.borrow().clone() {
+            return Some(cached);
+        }
+        let probed = probe_primary_gpu_adapter_info();
+        if let Some(ref info) = probed {
+            *self.cached_gpu_info.borrow_mut() = Some(info.clone());
+        }
+        probed
     }
 
     fn shutdown_all(&mut self, registry: &mut WindowStateRegistry) {
