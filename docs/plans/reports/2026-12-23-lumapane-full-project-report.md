@@ -9,11 +9,13 @@
 
 ## 一、 核心交付清单与 Release 产物
 
-### 1.1 Release 优化构建产物
-- **构建命令**：`pnpm build:web && cargo build --release -p lumapane`
+### 1.1 Release 优化构建产物与 Windows 安装包
+- **构建命令**：`pnpm build:app`（`tauri build --ignore-version-mismatches`，启用 `tauri/custom-protocol` 内嵌 `dist/` 前端静态资源走 `http://tauri.localhost/`，彻底独立运行、绝不访问本地开发端口 `5173`）
 - **优化配置**（根 `Cargo.toml` `[profile.release]`）：`lto = "thin"`、`codegen-units = 1`、`strip = "symbols"`、`panic = "abort"`
-- **产物路径**：`target/release/lumapane.exe`
-- **产物体积**：**`7.8 MB`**（单可执行文件，内嵌生产前端静态资源 `dist/` 与 `PerMonitorV2` 应用清单，零外置运行时依赖）
+- **产物路径与体积**：
+  - **Windows NSIS 安装包（推荐双击安装）**：`target/release/bundle/nsis/LumaPane_0.1.0_x64-setup.exe`（**`2.44 MiB`**）
+  - **Windows MSI 安装包**：`target/release/bundle/msi/LumaPane_0.1.0_x64_en-US.msi`（**`3.55 MiB`**）
+  - **便携/免安装独立主程序**：`target/release/lumapane.exe`（**`7.9 MB`**，已离线实测 WebView2 加载 `http://tauri.localhost/`，内嵌生产前端与 `PerMonitorV2` 应用清单）
 
 ### 1.2 全量模块与十大核心功能域落地清单
 | 模块 / 层次 | 关键路径 | 已交付核心能力 |

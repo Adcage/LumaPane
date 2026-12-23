@@ -38,7 +38,7 @@
 | 仅运行项目规范静态门禁 | `pnpm check:rules` | 秒级扫描 `ENV001`、`DOC001/002`、`COMMENT001`、`LOG001`、`FE001~003`、`ARCH001/002` 等物理红线 |
 | 安装 Git Pre-commit 钩子 | `pnpm hooks:install` | 将 `core.hooksPath` 指向仓库内 `.githooks` |
 | 运行前端单测与生产打包 | `pnpm vitest run && pnpm build:web` | 验证 Zustand 0ms/50ms 防抖配置同步、全部业务组件、八大设置页交互并生成 `dist/` |
-| 构建 Release 优化单可执行文件 | `pnpm build:web && cargo build --release -p lumapane` | 启用 `lto = "thin"`、`codegen-units = 1`、`strip = "symbols"`、`panic = "abort"`，产出 `target/release/lumapane.exe` |
+| 构建正式安装包与内嵌前端 Release 程序 | `pnpm build:app` | 经 `tauri build` 启用 `custom-protocol` 内嵌 `dist/`（走 `http://tauri.localhost/`，不依赖 5173 端口），产出 `target/release/lumapane.exe` 及 Windows NSIS/MSI 安装包（`target/release/bundle/`） |
 | 运行纯核心层单元测试 | `cargo test -p lumapane-core` | 零 Win32/WebView2 依赖秒级测试 JSON 配置、原子读写、热键冲突与应用规则引擎 |
 | 运行 Win32 内核集成测试 | `cargo test -p lumapane-win32` | 创建真实测试窗口自动验证置顶、最大化退让、透明度渐显、Auto-Move 与崩溃恢复账本 |
 | 运行原生浮层与着色器测试 | `cargo test -p lumapane-overlay` | 验证 Direct2D 外框/工具栏/锚点、DWM PiP/磁吸裁剪/穿透交互及 D3D11 智能暗黑/语义毛玻璃 HLSL 着色器 |

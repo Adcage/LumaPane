@@ -12,6 +12,7 @@
     "test:browser": "node tests/browser/cli.mjs",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
+    "build:app": "tauri build --ignore-version-mismatches",
     "test": "vitest run",
     "tauri": "tauri"
   },

@@ -25,3 +25,7 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tracing-appender = { workspace = true }
+
+[features]
+# Enables Tauri's embedded `frontendDist` (`../dist`) asset protocol instead of `devUrl`.
+custom-protocol = ["tauri/custom-protocol"]

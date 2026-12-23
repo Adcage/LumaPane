@@ -36,3 +36,6 @@
 - **冷启动空载私有工作集优化（按需懒加载 D3D11 / HLSL 着色器）**：
   - **现象**：早期 `OverlayManager::new()` 在启动阶段即调用 `D3d11Context::new()` 与 `FilterOverlayManager::new()`，即便无任何窗口开启暗黑/毛玻璃滤镜，也提前加载了 GPU 用户态 D3D11 驱动与 `d3dcompiler_47.dll`，导致 Release 冷启动 `PrivateWorkingSet` 达 `21.46 MB`。
   - **已验证解法**：将 `OverlayManager` 中 `D3d11Context` 与 `FilterOverlayManager` 改为首次触发 `FilterKind::Dark / Glass` 时按需懒初始化（`ensure_d3d_filters()`），设置中心读取硬件信息则通过轻量级 `CreateDXGIFactory1` → `EnumAdapters1(0)` → `GetDesc1()`（`probe_primary_gpu_adapter_info`）实现；优化后 Release 冷启动 `PrivateWorkingSet` 降至 **`15.82 MB`**（降低 `5.64 MB` / `-26.3%`，总工作集由 `57.40 MB` 降至 `49.59 MB`）。
+- **Tauri v2 裸跑 `cargo build --release` 仍指向 `devUrl` (`127.0.0.1:5173`) 陷阱**：
+  - **现象**：仅执行 `cargo build --release -p lumapane` 时未启用 `tauri/custom-protocol`，产出的 `target/release/lumapane.exe` 仍会把 WebView2 指向 `tauri.conf.json` 中的 `devUrl`（`http://127.0.0.1:5173`），导致本地其他占用 5173 端口的项目被误加载；且不会生成 NSIS/MSI 安装包。
+  - **已验证解法**：在 `src-tauri/Cargo.toml` 声明 `custom-protocol = ["tauri/custom-protocol"]`，统一使用 `pnpm build:app`（`tauri build --ignore-version-mismatches`）产出内嵌 `dist/`（走 `http://tauri.localhost/`）的正式独立版 `target/release/lumapane.exe` 与 Windows 安装包（`target/release/bundle/nsis/`、`target/release/bundle/msi/`）。
