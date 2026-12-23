@@ -1528,10 +1528,16 @@ impl AnchorOverlayManager {
     }
 
     fn resolve_cached_icon_bgra32(&mut self, hwnd: HwndId, exe_path: &str) -> Option<Arc<[u8]>> {
+        const MAX_EXE_ICON_CACHE_ENTRIES: usize = 128;
+        const MAX_HWND_ICON_CACHE_ENTRIES: usize = 128;
+
         if !exe_path.is_empty() {
             let key = exe_path.to_lowercase();
             if let Some(cached) = self.exe_icon_cache.get(&key) {
                 return cached.clone();
+            }
+            if self.exe_icon_cache.len() >= MAX_EXE_ICON_CACHE_ENTRIES {
+                self.exe_icon_cache.clear();
             }
             let extracted = extract_window_or_exe_icon_premultiplied_bgra32(hwnd, exe_path)
                 .filter(|bytes| bytes.len() == ICON_PREMUL_BYTE_LEN)
@@ -1542,6 +1548,13 @@ impl AnchorOverlayManager {
 
         if let Some(cached) = self.hwnd_icon_cache.get(&hwnd) {
             return cached.clone();
+        }
+        if self.hwnd_icon_cache.len() >= MAX_HWND_ICON_CACHE_ENTRIES {
+            self.hwnd_icon_cache
+                .retain(|cached_hwnd, _| is_valid_window(*cached_hwnd));
+            if self.hwnd_icon_cache.len() >= MAX_HWND_ICON_CACHE_ENTRIES {
+                self.hwnd_icon_cache.clear();
+            }
         }
         let extracted = extract_window_or_exe_icon_premultiplied_bgra32(hwnd, "")
             .filter(|bytes| bytes.len() == ICON_PREMUL_BYTE_LEN)

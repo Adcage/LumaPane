@@ -13,6 +13,8 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{fmt, EnvFilter};
 
 const REDACTED_PLACEHOLDER: &str = "[REDACTED]";
+/// Maximum number of daily rolling log files retained in `logs/` to prevent unbounded disk growth.
+pub const DEFAULT_MAX_LOG_FILES: usize = 14;
 
 const SENSITIVE_KEY_TOKENS: [&str; 10] = [
     "password",
@@ -41,6 +43,7 @@ pub fn init_logging(log_dir: &Path, default_level: &str) -> io::Result<Option<Lo
     let file_appender = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
         .filename_prefix("lumapane.log")
+        .max_log_files(DEFAULT_MAX_LOG_FILES)
         .build(log_dir)
         .map_err(io::Error::other)?;
     let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
@@ -303,7 +306,9 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{init_logging, redact_sensitive_text, sanitize_json_value};
+    use super::{
+        init_logging, redact_sensitive_text, sanitize_json_value, DEFAULT_MAX_LOG_FILES,
+    };
 
     fn unique_temp_dir(label: &str) -> std::path::PathBuf {
         let nanos = SystemTime::now()
@@ -446,5 +451,13 @@ mod tests {
         drop(first);
         let _ = fs::remove_dir_all(&dir1);
         let _ = fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn rolling_log_retention_cap_is_bounded_and_positive() {
+        const {
+            assert!(DEFAULT_MAX_LOG_FILES >= 7);
+            assert!(DEFAULT_MAX_LOG_FILES <= 30);
+        }
     }
 }

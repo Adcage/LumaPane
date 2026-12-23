@@ -983,6 +983,8 @@ impl OverlayController for OverlayManager {
         if let Some((_, ref mut filters)) = self.d3d_filters {
             filters.shutdown_all(registry);
         }
+        self.d3d_filters = None;
+        self.d3d_init_attempted = false;
         self.borders.shutdown_all();
     }
 }
