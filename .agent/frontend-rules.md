@@ -32,8 +32,24 @@
 
 | 类别 | 组件名 | 导入路径 | 职责说明 | 禁止的替代/旧写法 |
 | --- | --- | --- | --- | --- |
-| 基础层 | *(随 Phase 1 脚手架登记)* | `src/components/ui/...` | `shadcn/ui` 标准按钮、开关、滑块、下拉、页签与弹层 | 禁止页面裸引 `@radix-ui/*` 或手写原生 `<input type="range">` 裸样式 |
-| 业务层 | *(随 Phase 1 页面落地登记)* | `src/components/business/...` | 设置项标准行卡片、快捷键录制器、取色器、权限状态徽标等 | 禁止各设置页各自手写标题+描述+右侧控件的三栏卡片 DOM |
+| 基础层 | `Button` | `src/components/ui/button.tsx` | `cva` 统一按钮变体（`default`/`secondary`/`outline`/`ghost`/`destructive`）与尺寸（`default`/`sm`/`lg`/`icon`） | 禁止在页面或业务组件手写裸 `<button>` 主/次操作按钮样式 |
+| 基础层 | `Switch` | `src/components/ui/switch.tsx` | 基于 `@radix-ui/react-switch` 的无障碍开关控件 | 禁止页面裸引 `@radix-ui/react-switch` 或用 `<input type="checkbox">` 充当开关 |
+| 基础层 | `Slider` | `src/components/ui/slider.tsx` | 基于 `@radix-ui/react-slider` 的无障碍键盘与指针拖动滑块 | 禁止页面裸引 `@radix-ui/react-slider` 或手写原生 `<input type="range">` 裸样式 |
+| 基础层 | `Select` | `src/components/ui/select.tsx` | 基于 `@radix-ui/react-select` 的下拉选择器（含 Trigger/Value/Content/Item）与 Fluent 弹层动效 | 禁止页面裸引 `@radix-ui/react-select` 或手写原生 `<select>` 裸样式 |
+| 基础层 | `Tabs` | `src/components/ui/tabs.tsx` | 基于 `@radix-ui/react-tabs` 的标签页切换容器（Tabs/TabsList/TabsTrigger/TabsContent） | 禁止页面裸引 `@radix-ui/react-tabs` 或各页自造 tab 状态切换条 |
+| 基础层 | `Popover` | `src/components/ui/popover.tsx` | 基于 `@radix-ui/react-popover` 的浮层面板（含统一 `lp-popover-motion` 过渡与降动效适配） | 禁止页面裸引 `@radix-ui/react-popover` 或手写绝对定位浮层 |
+| 基础层 | `Dialog` | `src/components/ui/dialog.tsx` | 基于 `@radix-ui/react-dialog` 的模态对话框（含 Overlay/Content/Header/Footer/Title/Description/Close） | 禁止页面裸引 `@radix-ui/react-dialog` 或使用浏览器原生 `window.confirm` |
+| 基础层 | `Badge` | `src/components/ui/badge.tsx` | `cva` 语义状态徽标（`default`/`secondary`/`outline`/`success`/`warning`/`danger`） | 禁止在业务页硬编码彩色 `<span>` 状态标签 |
+| 基础层 | `Tooltip` | `src/components/ui/tooltip.tsx` | 基于 `@radix-ui/react-tooltip` 的气泡提示（TooltipProvider/Tooltip/TooltipTrigger/TooltipContent） | 禁止页面裸引 `@radix-ui/react-tooltip` |
+| 基础层 | `Input` | `src/components/ui/input.tsx` | 统一文本/十六进制/正则输入框（支持 `invalid` 错误红框与焦点环） | 禁止业务组件直接写裸 `<input>` 无统一边框与焦点样式 |
+| 业务层 | `SettingSection` | `src/components/business/SettingSection.tsx` | 带标题、可选图标/副标题/右侧操作的设置项卡片分组容器 | 禁止各设置页各自手写分组标题与卡片间距结构 |
+| 业务层 | `SettingCard` | `src/components/business/SettingCard.tsx` | Win11 Fluent 标准横向设置行卡片（左图标+标题+徽标+描述、右交互控件、可选底部扩展槽） | 禁止各设置页各自手写标题+描述+右侧控件的三栏卡片 DOM |
+| 业务层 | `HotkeyRecorder` | `src/components/business/HotkeyRecorder.tsx` | 点击即录制全局快捷键（规范化 `Ctrl+Alt+Shift+Win+<Key>`、`Esc` 取消、一键清空）与红框冲突气泡展示 | 禁止使用普通文本输入框手填快捷键或忽略冲突状态提示 |
+| 业务层 | `ColorSwatchPicker` | `src/components/business/ColorSwatchPicker.tsx` | Win11 8 色预设色块、`#RRGGBB` 实时校验输入框、颜色预览点与色板 Popover | 禁止各页手写零散颜色按钮或 `<input type="color">` 裸控件 |
+| 业务层 | `ToolbarPreviewMock` | `src/components/business/ToolbarPreviewMock.tsx` | 顶边悬浮工具栏实时窗口模拟器（双触发模式+三主题预览）与 `@dnd-kit/sortable` 拖拽/上下移/显隐编辑器 | 禁止在页面中复制工具栏排序逻辑或脱离 `@dnd-kit` 手写拖拽 |
+| 业务层 | `RunningAppPicker` | `src/components/business/RunningAppPicker.tsx` | 运行中桌面应用搜索、真实 32×32 图标展示、列表刷新与一键加入黑白名单选择器 | 禁止业务页手动拼接 `RunningAppInfo` 列表与重复去重判断 |
+| 业务层 | `AdminStatusBadge` | `src/components/business/AdminStatusBadge.tsx` | 实时 UIPI 提权状态徽标（管理员/标准用户双态）与可选「立即以管理员重启」操作按钮 | 禁止各页散落手写权限状态文案与提权按钮 |
+| 业务层 | `ConfirmDialog` | `src/components/business/ConfirmDialog.tsx` | 基于 `ui/dialog` + `ui/button` 的高风险/破坏性操作统一二次确认弹窗 | 禁止使用 `window.confirm` 或各页重复拼装确认弹窗 DOM |
 
 ---
 
