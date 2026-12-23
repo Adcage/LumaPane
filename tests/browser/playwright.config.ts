@@ -27,7 +27,7 @@ function resolveBrowserChannel(): string | undefined {
 }
 
 const channel = resolveBrowserChannel();
-const isolatedCmd = process.env.BROWSER_ISOLATED_CMD;
+const webServerCommand = process.env.BROWSER_ISOLATED_CMD || 'pnpm dev:web';
 
 export default defineConfig({
   testDir: './cases',
@@ -71,14 +71,10 @@ export default defineConfig({
       },
     },
   ],
-  ...(mode === 'isolated' && isolatedCmd
-    ? {
-        webServer: {
-          command: isolatedCmd,
-          url: baseURL,
-          reuseExistingServer: false,
-          timeout: 60_000,
-        },
-      }
-    : {}),
+  webServer: {
+    command: webServerCommand,
+    url: baseURL,
+    reuseExistingServer: mode !== 'isolated',
+    timeout: 60_000,
+  },
 });

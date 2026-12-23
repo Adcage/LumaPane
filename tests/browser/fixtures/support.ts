@@ -41,15 +41,18 @@ function sanitizeFileSegment(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]+/gu, '-').replace(/^-+|-+$/gu, '') || 'checkpoint';
 }
 
-export function createEvidenceAndDiagnostics(
-  context: BrowserContext,
-  page: Page,
-  testInfo: TestInfo,
-): {
+export interface ForensicsBundle {
   evidence: EvidenceController;
   diagnostics: DiagnosticsController;
+  bindTargetPage: (targetPage: Page, targetContext?: BrowserContext) => void;
   finalizeForensics: () => Promise<void>;
-} {
+}
+
+export function createEvidenceAndDiagnostics(
+  context: BrowserContext | null,
+  page: Page | null,
+  testInfo: TestInfo,
+): ForensicsBundle {
   const runDir = process.env.BROWSER_RUN_DIR || path.resolve(process.cwd(), '.tmp', 'browser', 'adhoc');
   const evidenceDir = path.join(runDir, 'evidence');
   fs.mkdirSync(evidenceDir, { recursive: true });
@@ -70,7 +73,16 @@ export function createEvidenceAndDiagnostics(
   const allowedConsolePatterns: Array<RegExp | string> = [];
   const expectedHttpRules: Array<{ status: number; urlIncludes?: string }> = [];
 
+  let activePage: Page | null = page;
+  const attachedPages = new WeakSet<Page>();
+  const trackedPages = new Set<Page>();
+  const trackedContexts = new Set<BrowserContext>();
+
   const attachPageListeners = (targetPage: Page) => {
+    if (attachedPages.has(targetPage)) return;
+    attachedPages.add(targetPage);
+    trackedPages.add(targetPage);
+
     targetPage.on('pageerror', (err) => {
       pageErrors.push(err?.stack || err?.message || String(err));
     });
@@ -93,8 +105,26 @@ export function createEvidenceAndDiagnostics(
     });
   };
 
-  attachPageListeners(page);
-  context.on('page', attachPageListeners);
+  const attachContextListeners = (targetContext: BrowserContext) => {
+    if (trackedContexts.has(targetContext)) return;
+    trackedContexts.add(targetContext);
+    targetContext.on('page', attachPageListeners);
+  };
+
+  const bindTargetPage = (targetPage: Page, targetContext?: BrowserContext) => {
+    activePage = targetPage;
+    attachPageListeners(targetPage);
+    if (targetContext) {
+      attachContextListeners(targetContext);
+    }
+  };
+
+  if (page) {
+    attachPageListeners(page);
+  }
+  if (context) {
+    attachContextListeners(context);
+  }
 
   const basePrefix = `${sanitizeFileSegment(testInfo.title)}-${sanitizeFileSegment(testInfo.project.name)}`;
 
@@ -102,13 +132,16 @@ export function createEvidenceAndDiagnostics(
     async screenshot(checkpointName: string, options: ScreenshotCheckpointOptions = {}) {
       if (screenshotMode === 'off') return null;
       if (selectedCheckpoints.size > 0 && !selectedCheckpoints.has(checkpointName)) return null;
+      if (!activePage || activePage.isClosed()) {
+        throw new Error(`[BROWSER_EVIDENCE] 无法在检查点 "${checkpointName}" 截图：当前无活跃页面`);
+      }
 
       seq += 1;
       const seqLabel = String(seq).padStart(2, '0');
       const fileName = `${basePrefix}-${seqLabel}-${sanitizeFileSegment(checkpointName)}.png`;
       const absFile = path.join(evidenceDir, fileName);
 
-      await page.screenshot({
+      await activePage.screenshot({
         path: absFile,
         fullPage: options.fullPage ?? false,
       });
@@ -154,7 +187,12 @@ export function createEvidenceAndDiagnostics(
     },
   };
 
+  let finalized = false;
+
   async function finalizeForensics(): Promise<void> {
+    if (finalized) return;
+    finalized = true;
+
     // 追加写入本次运行的 evidence-summary.json
     const summaryPath = path.join(evidenceDir, 'evidence-summary.json');
     let existing: unknown[] = [];
@@ -178,7 +216,21 @@ export function createEvidenceAndDiagnostics(
     const testFailed = testInfo.status !== testInfo.expectedStatus || hasDiagnosticFailure;
 
     if (testFailed) {
-      const openPages = context.pages().filter((p) => !p.isClosed());
+      const candidatePages = new Set<Page>();
+      for (const ctx of trackedContexts) {
+        try {
+          for (const p of ctx.pages()) {
+            if (!p.isClosed()) candidatePages.add(p);
+          }
+        } catch {
+          // 忽略已断开的 CDP 上下文
+        }
+      }
+      for (const p of trackedPages) {
+        if (!p.isClosed()) candidatePages.add(p);
+      }
+
+      const openPages = [...candidatePages];
       for (let idx = 0; idx < openPages.length; idx += 1) {
         const failPng = path.join(evidenceDir, `${basePrefix}-FAILURE-p${idx + 1}.png`);
         try {
@@ -212,5 +264,5 @@ export function createEvidenceAndDiagnostics(
     }
   }
 
-  return { evidence, diagnostics, finalizeForensics };
+  return { evidence, diagnostics, bindTargetPage, finalizeForensics };
 }
