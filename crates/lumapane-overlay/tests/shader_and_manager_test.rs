@@ -1050,4 +1050,46 @@ fn idle_cpu_periodic_tick_gating_and_user_custom_opacity_preservation_across_fil
             .restore_window(target.id())
             .expect("restore window at end of test");
     }
+
+    // 3. Embedded AutoMoveEngine inside OverlayManager gates idle ticks and cleans up on shutdown.
+    {
+        let temp_dir = TempDirGuard::new("embedded_auto_move_mgr");
+        let mut registry =
+            WindowStateRegistry::new(temp_dir.ledger_store()).expect("WindowStateRegistry::new");
+
+        let mut cfg = AppConfig::default();
+        cfg.hover_toolbar.enabled = false;
+        cfg.pip.auto_move_avoid_content = true;
+        cfg.anchors.auto_move_avoid_content = true;
+        cfg.anchors.auto_enabled = false;
+
+        let mut mgr = OverlayManager::new(None, &cfg).expect("OverlayManager::new");
+        assert!(!mgr.auto_move().has_active_slides());
+        assert!(
+            !mgr.needs_periodic_ui_tick(&cfg, &registry),
+            "embedded AutoMoveEngine must still keep idle CPU at 0.00% when no PiP/Anchor exists"
+        );
+
+        let target = ThreadedTargetWindow::spawn(
+            "Embedded AutoMove Target",
+            RectI32::new(220, 180, 620, 440),
+        );
+        mgr.handle_anchor_toggle(target.id(), &cfg, &mut registry)
+            .expect("enable manual anchor for auto-move test");
+        assert!(mgr.anchors().active_target_hwnds().contains(&target.id()));
+        assert!(
+            mgr.needs_periodic_ui_tick(&cfg, &registry),
+            "active anchor with auto_move_avoid_content=true must request periodic ticks"
+        );
+
+        let _ = mgr.on_periodic_ui_tick(1_000, &cfg, &mut registry);
+        let _ = mgr.on_periodic_ui_tick(1_050, &cfg, &mut registry);
+
+        mgr.on_window_destroyed(target.id(), &cfg, &mut registry);
+        assert!(!mgr.anchors().active_target_hwnds().contains(&target.id()));
+
+        mgr.shutdown_all(&mut registry);
+        assert!(!mgr.auto_move().has_active_slides());
+        assert!(!mgr.needs_periodic_ui_tick(&cfg, &registry));
+    }
 }

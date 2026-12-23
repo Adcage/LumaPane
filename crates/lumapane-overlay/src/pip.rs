@@ -1204,6 +1204,14 @@ impl PipManager {
         self.sessions.keys().copied().collect()
     }
 
+    /// Returns `true` if `target_hwnd`'s PiP window is actively being dragged or corner-resized.
+    #[must_use]
+    pub fn is_user_interacting(&self, target_hwnd: HwndId) -> bool {
+        self.sessions
+            .get(&target_hwnd)
+            .is_some_and(|s| s.drag_session.is_some() || s.resize_session.is_some())
+    }
+
     /// Returns the active runtime `hide_original_window` override, if set via toolbar or settings.
     #[must_use]
     pub fn hide_original_override(&self) -> Option<bool> {

@@ -1,7 +1,7 @@
 //! Unified [`OverlayManager`] implementing [`lumapane_win32::OverlayController`] on the dedicated
 //! STA Win32 kernel message-pump thread.
 //!
-//! Orchestrates all seven native overlay subsystems without cross-thread serialization lag:
+//! Orchestrates all native overlay subsystems without cross-thread serialization lag:
 //! 1. [`D2dContext`] + [`BorderOverlayManager`]
 //! 2. [`HoverToolbarOverlay`]
 //! 3. [`AnchorOverlayManager`]
@@ -9,14 +9,17 @@
 //! 5. [`CropSelectorOverlay`]
 //! 6. [`PipInteractController`]
 //! 7. `Option<(D3d11Context, FilterOverlayManager)>`
+//! 8. [`AutoMoveEngine`]
 
 use lumapane_core::{
     AppConfig, BatchMacroAction, CompiledAppRules, CoreError, GpuAdapterInfo, HwndId, KernelStats,
     WindowAction,
 };
 use lumapane_win32::{
+    get_dpi_for_hwnd, get_monitor_bounds_for_hwnd, get_virtual_screen_bounds,
     get_window_process_info, id_from_hwnd, is_eligible_target_window_with_pid_policy,
-    is_valid_window, is_window_fullscreen, is_window_minimized, is_window_visible, FilterKind,
+    is_valid_window, is_window_fullscreen, is_window_minimized, is_window_visible, scale_dip_to_px,
+    AutoMoveEngine, AutoMoveItemDescriptor, AutoMoveItemKey, FilterKind, HoverOpacityAnimator,
     OverlayController, PipOverlayAction, ToggleOrSet, Win32Result, WindowStateRegistry,
 };
 use tracing::{debug, warn};
@@ -33,6 +36,8 @@ use crate::pip::{PipCommand, PipManager};
 use crate::toolbar::{HoverToolbarOverlay, OverlayFeatureFlags, ToolbarCommand};
 
 const MODULE_NAME: &str = "overlay::manager";
+const PIP_AUTO_MOVE_MARGIN_DIP: f32 = 16.0;
+const ANCHOR_AUTO_MOVE_MARGIN_DIP: f32 = 12.0;
 
 /// Optional periodic callback hook invoked on 50ms UI ticks so automatic content-avoidance sliding
 /// can inspect and reposition active PiP and desktop anchor windows smoothly.
@@ -55,6 +60,7 @@ pub struct OverlayManager {
     foreground_hwnd: Option<HwndId>,
     fullscreen_paused: bool,
     last_tick_ms: u64,
+    auto_move: AutoMoveEngine,
     auto_move_callback: Option<AutoMoveCallback>,
 }
 
@@ -112,6 +118,7 @@ impl OverlayManager {
             foreground_hwnd: None,
             fullscreen_paused: false,
             last_tick_ms: 0,
+            auto_move: AutoMoveEngine::new(),
             auto_move_callback: None,
         })
     }
@@ -128,6 +135,17 @@ impl OverlayManager {
     /// Removes any registered periodic auto-move callback.
     pub fn clear_auto_move_callback(&mut self) {
         self.auto_move_callback = None;
+    }
+
+    /// Borrows the embedded [`AutoMoveEngine`].
+    #[must_use]
+    pub fn auto_move(&self) -> &AutoMoveEngine {
+        &self.auto_move
+    }
+
+    /// Mutably borrows the embedded [`AutoMoveEngine`].
+    pub fn auto_move_mut(&mut self) -> &mut AutoMoveEngine {
+        &mut self.auto_move
     }
 
     /// Borrows the shared [`D2dContext`].
@@ -335,6 +353,13 @@ impl OverlayController for OverlayManager {
             let _ = self.toolbar.hide_all();
         }
 
+        if !config.pip.auto_move_avoid_content {
+            self.auto_move.cancel_all_pip();
+        }
+        if !config.anchors.auto_move_avoid_content {
+            self.auto_move.cancel_all_anchors();
+        }
+
         if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
             filters.set_glass_blur_override(None);
             if filters.active_filter_count() > 0 {
@@ -478,6 +503,8 @@ impl OverlayController for OverlayManager {
         self.interact.on_target_destroyed(hwnd);
         self.pip.on_target_destroyed(hwnd, registry);
         self.anchors.on_window_destroyed(hwnd);
+        self.auto_move.cancel_item(AutoMoveItemKey::Pip(hwnd));
+        self.auto_move.cancel_item(AutoMoveItemKey::Anchor(hwnd));
         if let Some((_, ref mut filters)) = self.d3d_filters {
             filters.remove_window(hwnd, registry);
         }
@@ -488,11 +515,11 @@ impl OverlayController for OverlayManager {
             && (config.anchors.auto_enabled
                 || self.anchors.active_anchor_count() > 0
                 || registry.entries().any(|e| e.manual_anchor));
-        let auto_move_needs_tick = self.auto_move_callback.is_some()
-            && ((config.pip.auto_move_avoid_content && self.pip.active_pip_count() > 0)
-                || (config.anchors.auto_move_avoid_content
-                    && !self.anchors.is_globally_suspended()
-                    && self.anchors.active_anchor_count() > 0));
+        let auto_move_needs_tick = self.auto_move.has_active_slides()
+            || (config.pip.auto_move_avoid_content && self.pip.active_pip_count() > 0)
+            || (config.anchors.auto_move_avoid_content
+                && !self.anchors.is_globally_suspended()
+                && self.anchors.active_anchor_count() > 0);
 
         self.toolbar.needs_periodic_tick(config)
             || self.pip.needs_periodic_tick()
@@ -611,6 +638,85 @@ impl OverlayController for OverlayManager {
             }
         }
 
+        if self.auto_move.has_active_slides()
+            || (config.pip.auto_move_avoid_content && self.pip.active_pip_count() > 0)
+            || (config.anchors.auto_move_avoid_content
+                && !self.anchors.is_globally_suspended()
+                && self.anchors.active_anchor_count() > 0)
+        {
+            let mut auto_move_items: Vec<AutoMoveItemDescriptor> = Vec::new();
+
+            if config.pip.auto_move_avoid_content {
+                for target_hwnd in self.pip.active_target_hwnds() {
+                    if self.pip.is_user_interacting(target_hwnd) {
+                        continue;
+                    }
+                    if let Some(snap) = self.pip.pip_session_snapshot(target_hwnd) {
+                        if snap.minimized_to_anchor || snap.hover_zoomed {
+                            continue;
+                        }
+                        let work_rect = get_monitor_bounds_for_hwnd(snap.pip_hwnd)
+                            .map(|m| m.work_rect)
+                            .unwrap_or_else(|_| get_virtual_screen_bounds());
+                        let dpi = get_dpi_for_hwnd(snap.pip_hwnd);
+                        let margin_px = scale_dip_to_px(PIP_AUTO_MOVE_MARGIN_DIP, dpi).max(8);
+                        auto_move_items.push(AutoMoveItemDescriptor {
+                            key: AutoMoveItemKey::Pip(target_hwnd),
+                            current_rect: snap.base_rect,
+                            work_rect,
+                            margin_px,
+                        });
+                    }
+                }
+            }
+
+            if config.anchors.auto_move_avoid_content && !self.anchors.is_globally_suspended() {
+                for target_hwnd in self.anchors.active_target_hwnds() {
+                    if self.anchors.is_user_interacting(target_hwnd) {
+                        continue;
+                    }
+                    if let (Some(anchor_hwnd), Some(rect)) = (
+                        self.anchors.anchor_hwnd_for(target_hwnd),
+                        self.anchors.anchor_screen_rect(target_hwnd),
+                    ) {
+                        let work_rect = get_monitor_bounds_for_hwnd(anchor_hwnd)
+                            .map(|m| m.work_rect)
+                            .unwrap_or_else(|_| get_virtual_screen_bounds());
+                        let dpi = get_dpi_for_hwnd(anchor_hwnd);
+                        let margin_px = scale_dip_to_px(ANCHOR_AUTO_MOVE_MARGIN_DIP, dpi).max(8);
+                        auto_move_items.push(AutoMoveItemDescriptor {
+                            key: AutoMoveItemKey::Anchor(target_hwnd),
+                            current_rect: rect,
+                            work_rect,
+                            margin_px,
+                        });
+                    }
+                }
+            }
+
+            if auto_move_items.is_empty() {
+                if self.auto_move.has_active_slides() {
+                    self.auto_move.clear();
+                }
+            } else {
+                let cursor_screen =
+                    HoverOpacityAnimator::get_cursor_screen_pos().unwrap_or((i32::MIN, i32::MIN));
+                let moves =
+                    self.auto_move
+                        .evaluate_and_step(now_ms, cursor_screen, &auto_move_items);
+                for (key, x, y) in moves {
+                    match key {
+                        AutoMoveItemKey::Pip(hwnd) => {
+                            let _ = self.pip.set_pip_window_position(hwnd, x, y);
+                        }
+                        AutoMoveItemKey::Anchor(hwnd) => {
+                            let _ = self.anchors.set_anchor_position(hwnd, x, y);
+                        }
+                    }
+                }
+            }
+        }
+
         if self.pip.active_pip_count() > 0
             || (!self.anchors.is_globally_suspended() && self.anchors.active_anchor_count() > 0)
         {
@@ -646,6 +752,7 @@ impl OverlayController for OverlayManager {
                 self.anchors.set_pip_anchor_state(hwnd, now_active, false);
                 if !now_active {
                     self.interact.on_target_destroyed(hwnd);
+                    self.auto_move.cancel_item(AutoMoveItemKey::Pip(hwnd));
                 }
                 self.sync_border_for_managed_window(hwnd, config, registry);
                 if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
@@ -679,6 +786,7 @@ impl OverlayController for OverlayManager {
                 let _ = self.pip.exit_pip(hwnd, registry)?;
                 self.anchors.set_pip_anchor_state(hwnd, false, false);
                 self.interact.on_target_destroyed(hwnd);
+                self.auto_move.cancel_item(AutoMoveItemKey::Pip(hwnd));
                 self.sync_border_for_managed_window(hwnd, config, registry);
                 if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
                     if filters.active_filter_for(hwnd).is_some() {
@@ -764,6 +872,7 @@ impl OverlayController for OverlayManager {
                 }
             }
             BatchMacroAction::MinimizeAllPip => {
+                self.auto_move.cancel_all_pip();
                 self.pip.minimize_all_pip_to_anchors(&mut self.anchors)?;
                 self.anchors.refresh_layout(
                     &mut self.d2d,
@@ -776,6 +885,7 @@ impl OverlayController for OverlayManager {
             BatchMacroAction::ExitAllPip => {
                 let _ = self.crop.cancel_active(registry);
                 self.interact.shutdown_all();
+                self.auto_move.cancel_all_pip();
                 self.pip.exit_all_pip(registry, Some(&mut self.anchors))?;
                 self.sync_all_managed_borders(config, registry);
                 self.sync_all_active_filters(config, registry);
@@ -802,6 +912,8 @@ impl OverlayController for OverlayManager {
                         config,
                         &self.compiled_rules,
                     )?;
+                } else {
+                    self.auto_move.cancel_all_anchors();
                 }
             }
         }
@@ -824,6 +936,7 @@ impl OverlayController for OverlayManager {
     }
 
     fn shutdown_all(&mut self, registry: &mut WindowStateRegistry) {
+        self.auto_move.clear();
         self.toolbar.shutdown_all();
         self.crop.shutdown_all(registry);
         self.interact.shutdown_all();

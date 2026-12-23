@@ -5,6 +5,7 @@
 //! ledger without depending on Tauri or WebView2.
 
 pub mod apps;
+pub mod automove;
 pub mod dpi;
 pub mod error;
 pub mod hook;
@@ -17,6 +18,13 @@ pub mod window;
 pub use apps::{
     enumerate_running_apps, extract_window_or_exe_icon_data_url,
     extract_window_or_exe_icon_premultiplied_bgra32,
+};
+pub use automove::{
+    compute_content_density, cubic_ease_out, generate_eight_candidate_rects,
+    pick_best_whitespace_candidate, AutoMoveEngine, AutoMoveItemDescriptor, AutoMoveItemKey,
+    DesktopDensitySampler, AUTO_MOVE_DENSITY_THRESHOLD, AUTO_MOVE_HOVER_GUARD_PX,
+    AUTO_MOVE_MIN_IMPROVEMENT, AUTO_MOVE_POLL_INTERVAL_MS, AUTO_MOVE_SAMPLE_SIZE,
+    AUTO_MOVE_SLIDE_DURATION_MS,
 };
 pub use dpi::{
     get_dpi_for_hwnd, get_monitor_bounds_for_hwnd, get_virtual_screen_bounds, hwnd_from_id,

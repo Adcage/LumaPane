@@ -1319,6 +1319,20 @@ impl AnchorOverlayManager {
         self.entries.len()
     }
 
+    /// Returns all target window handles currently represented by active floating anchor windows.
+    #[must_use]
+    pub fn active_target_hwnds(&self) -> Vec<HwndId> {
+        self.entries.keys().copied().collect()
+    }
+
+    /// Returns `true` if `target_hwnd`'s active anchor is being dragged or has its inline menu open.
+    #[must_use]
+    pub fn is_user_interacting(&self, target_hwnd: HwndId) -> bool {
+        self.entries
+            .get(&target_hwnd)
+            .is_some_and(|e| e.drag_session.is_some() || e.menu_open)
+    }
+
     /// Returns the owned `LumaPane.FloatingAnchor` overlay `HwndId` for `target_hwnd`, if active.
     #[must_use]
     pub fn anchor_hwnd_for(&self, target_hwnd: HwndId) -> Option<HwndId> {
