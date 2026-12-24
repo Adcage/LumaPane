@@ -151,6 +151,7 @@ test('hotkeys-and-app-rules-mocked', async ({ page, evidence, diagnostics }) => 
   await page.getByTestId('nav-app-rules').click();
   await expect(page.getByTestId('page-app-rules')).toBeVisible();
 
+  await page.getByTestId('tab-saved-profiles').click();
   await page.getByTestId('app-rules-add-profile-btn').click();
   const profileDialog = page.getByTestId('app-profile-dialog');
   await expect(profileDialog).toBeVisible();
@@ -159,14 +160,22 @@ test('hotkeys-and-app-rules-mocked', async ({ page, evidence, diagnostics }) => 
   await page.getByTestId('profile-save-btn').click();
   await expect(profileDialog).toBeVisible();
   await expect(profileDialog.getByRole('alert')).toContainText('至少勾选一项');
-  // 暗黑与毛玻璃互斥切换
-  const darkSwitch = page.getByTestId('profile-dark-switch');
-  const glassSwitch = page.getByTestId('profile-glass-switch');
-  await darkSwitch.click();
-  await expect(darkSwitch).toHaveAttribute('data-state', 'checked');
-  await glassSwitch.click();
-  await expect(glassSwitch).toHaveAttribute('data-state', 'checked');
-  await expect(darkSwitch).toHaveAttribute('data-state', 'unchecked');
+  // 多选 Shader 滤镜与真·亚克力互斥切换，聚光灯正交叠加
+  const smartDarkSwitch = page.getByTestId('profile-shader-smart-dark-switch');
+  const paperTintSwitch = page.getByTestId('profile-shader-paper-tint-switch');
+  const acrylicSwitch = page.getByTestId('profile-acrylic-switch');
+  const spotlightSwitch = page.getByTestId('profile-spotlight-switch');
+  await smartDarkSwitch.click();
+  await paperTintSwitch.click();
+  await expect(smartDarkSwitch).toHaveAttribute('data-state', 'checked');
+  await expect(paperTintSwitch).toHaveAttribute('data-state', 'checked');
+  await spotlightSwitch.click();
+  await expect(spotlightSwitch).toHaveAttribute('data-state', 'checked');
+  await acrylicSwitch.click();
+  await expect(acrylicSwitch).toHaveAttribute('data-state', 'checked');
+  await expect(smartDarkSwitch).toHaveAttribute('data-state', 'unchecked');
+  await expect(paperTintSwitch).toHaveAttribute('data-state', 'unchecked');
+  await expect(spotlightSwitch).toHaveAttribute('data-state', 'checked');
   await page.getByTestId('profile-cancel-btn').click();
   await expect(profileDialog).toBeHidden();
 
@@ -191,6 +200,7 @@ test('hotkeys-and-app-rules-mocked', async ({ page, evidence, diagnostics }) => 
   // 3. 恢复出厂默认二次确认弹窗（ConfirmDialog）与全量配置重置
   await page.getByTestId('nav-general').click();
   await expect(page.getByTestId('page-general')).toBeVisible();
+  await page.getByTestId('tab-general-appearance').click();
 
   await page.getByTestId('general-reset-config-btn').click();
   const confirmDialog = page.getByTestId('confirm-reset-config');

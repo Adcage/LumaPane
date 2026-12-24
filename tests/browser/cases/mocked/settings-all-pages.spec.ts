@@ -54,6 +54,7 @@ async function dragSliderToRatio(
 }
 
 test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
+  test.setTimeout(60_000);
   await page.goto('/');
 
   // 1. 常规与系统（General）
@@ -68,6 +69,48 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   await expect(fullscreenSwitch).toHaveAttribute('data-state', 'checked');
   await fullscreenSwitch.click();
   await expect(fullscreenSwitch).toHaveAttribute('data-state', 'unchecked');
+
+  // 1b. 设置窗主题、强调色与五语种真实点击切换（位于“外观与语言”标签）
+  await page.getByTestId('tab-general-appearance').click();
+  await page.getByTestId('general-settings-theme-select').click();
+  await page.getByRole('option', { name: '深色' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  await page.getByTestId('general-settings-accent-select').click();
+  await page.getByRole('option', { name: '翡翠绿' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-accent', 'emerald');
+
+  await page.getByTestId('general-language-select').click();
+  await page.getByRole('option', { name: 'English' }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
+  await expect(page.getByTestId('nav-app-rules')).toContainText('App Rules & Filters');
+
+  await page.getByTestId('general-language-select').click();
+  await page.getByRole('option', { name: '繁體中文' }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-TW');
+  await expect(page.getByTestId('nav-general')).toContainText('一般與系統');
+
+  await page.getByTestId('general-language-select').click();
+  await page.getByRole('option', { name: '한국어' }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ko-KR');
+  await expect(page.getByTestId('nav-general')).toContainText('일반 및 시스템');
+
+  await page.getByTestId('general-language-select').click();
+  await page.getByRole('option', { name: 'Deutsch' }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de-DE');
+  await expect(page.getByTestId('nav-general')).toContainText('Allgemein & System');
+
+  await page.getByTestId('general-language-select').click();
+  await page.getByRole('option', { name: '简体中文' }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+
+  await page.getByTestId('general-settings-theme-select').click();
+  await page.getByRole('option', { name: '跟随系统' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'system');
+
+  await page.getByTestId('general-settings-accent-select').click();
+  await page.getByRole('option', { name: '云母蓝' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-accent', 'blue');
 
   await page.getByTestId('general-export-json-btn').click();
   const exportDialog = page.getByTestId('json-config-dialog');
@@ -92,9 +135,14 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
     'aria-checked',
     'true',
   );
+  await expect(page.getByTestId('toolbar-theme-system')).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByTestId('toolbar-preview-mock-stage')).toHaveAttribute(
     'data-trigger-mode',
     'topEdgeClick',
+  );
+  await expect(page.getByTestId('toolbar-preview-mock-stage')).toHaveAttribute(
+    'data-theme',
+    'system',
   );
   await expect(page.getByTestId('toolbar-preview-mock-top-edge-trigger')).toBeVisible();
 
@@ -107,6 +155,20 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   );
   await expect(page.getByTestId('toolbar-preview-mock-center-trigger')).toBeVisible();
   await expect(page.getByTestId('toolbar-preview-mock-top-edge-trigger')).toBeHidden();
+
+  const cueOpacityChange = await dragSliderToRatio(page, 'toolbar-cue-bg-opacity-slider', 0.2);
+  expect(cueOpacityChange.after).not.toBe(cueOpacityChange.before);
+
+  const customColorSwitch = page.getByTestId('toolbar-cue-icon-color-custom-switch');
+  await customColorSwitch.click();
+  await expect(customColorSwitch).toHaveAttribute('data-state', 'checked');
+  await page.getByTestId('toolbar-cue-icon-color-popover-trigger').click();
+  await page.getByRole('button', { name: '琥珀金' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('toolbar-preview-mock-stage')).toHaveAttribute(
+    'data-cue-icon-color',
+    '#F59E0B',
+  );
   await evidence.screenshot('02a-hover-toolbar-center-arrow');
 
   const triggerMinimize = page.getByTestId('toolbar-trigger-minimizeButton');
@@ -117,6 +179,7 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
     'minimizeButton',
   );
   await expect(page.getByTestId('toolbar-preview-mock-center-trigger')).toBeHidden();
+  await expect(customColorSwitch).toBeDisabled();
 
   const themeAccent = page.getByTestId('toolbar-theme-accent');
   await themeAccent.click();
@@ -126,6 +189,10 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
     'accent',
   );
 
+  const hoverDelayChange = await dragSliderToRatio(page, 'toolbar-hover-delay-slider', 0.65);
+  expect(hoverDelayChange.after).not.toBe(hoverDelayChange.before);
+
+  await page.getByTestId('tab-toolbar-buttons').click();
   const toolbarRows = page.locator('[data-testid^="toolbar-item-"]');
   const orderBefore = await toolbarRows.evaluateAll((els) =>
     els.map((el) => el.getAttribute('data-testid')),
@@ -158,13 +225,10 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
     )
     .not.toEqual(orderBefore);
 
-  const glassSwitch = page.getByTestId('toolbar-switch-glass');
-  await glassSwitch.click();
-  await expect(glassSwitch).toHaveAttribute('data-state', 'unchecked');
-  await expect(page.getByTestId('toolbar-preview-mock-capsule-glass')).toBeHidden();
-
-  const hoverDelayChange = await dragSliderToRatio(page, 'toolbar-hover-delay-slider', 0.65);
-  expect(hoverDelayChange.after).not.toBe(hoverDelayChange.before);
+  const spotlightSwitch = page.getByTestId('toolbar-switch-spotlight');
+  await spotlightSwitch.click();
+  await expect(spotlightSwitch).toHaveAttribute('data-state', 'unchecked');
+  await expect(page.getByTestId('toolbar-preview-mock-capsule-spotlight')).toBeHidden();
 
   await evidence.screenshot('02-hover-toolbar-page');
 
@@ -192,13 +256,15 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   const borderWidthChange = await dragSliderToRatio(page, 'topmost-border-width-slider', 0.72);
   expect(borderWidthChange.after).not.toBe(borderWidthChange.before);
 
-  const opacityChange = await dragSliderToRatio(page, 'opacity-default-slider', 0.35);
-  expect(opacityChange.after).not.toBe(opacityChange.before);
-
   const pauseMaxSwitch = page.getByTestId('topmost-pause-maximized');
   await expect(pauseMaxSwitch).toHaveAttribute('data-state', 'checked');
   await pauseMaxSwitch.click();
   await expect(pauseMaxSwitch).toHaveAttribute('data-state', 'unchecked');
+
+  await page.getByTestId('tab-topmost-opacity').click();
+  const opacityChange = await dragSliderToRatio(page, 'opacity-default-slider', 0.05);
+  expect(opacityChange.after).not.toBe(opacityChange.before);
+  expect(Number(opacityChange.after)).toBeGreaterThanOrEqual(3);
 
   await evidence.screenshot('03-topmost-opacity-page');
 
@@ -206,6 +272,10 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   await page.getByTestId('nav-pip-crop').click();
   await expect(page.getByTestId('page-pip-crop')).toBeVisible();
 
+  const hoverZoomChange = await dragSliderToRatio(page, 'pip-hover-zoom-slider', 0.78);
+  expect(hoverZoomChange.after).not.toBe(hoverZoomChange.before);
+
+  await page.getByTestId('tab-pip-interact').click();
   const smartDragSwitch = page.getByTestId('pip-smart-drag');
   await expect(smartDragSwitch).toHaveAttribute('data-state', 'checked');
   await smartDragSwitch.click();
@@ -215,9 +285,6 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   await expect(pipAutoMoveSwitch).toHaveAttribute('data-state', 'unchecked');
   await pipAutoMoveSwitch.click();
   await expect(pipAutoMoveSwitch).toHaveAttribute('data-state', 'checked');
-
-  const hoverZoomChange = await dragSliderToRatio(page, 'pip-hover-zoom-slider', 0.78);
-  expect(hoverZoomChange.after).not.toBe(hoverZoomChange.before);
 
   const magnifierSwitch = page.getByTestId('pip-magnifier-enabled');
   await magnifierSwitch.click();
@@ -232,13 +299,20 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   await page.getByTestId('nav-anchors').click();
   await expect(page.getByTestId('page-anchors')).toBeVisible();
 
-  const dockRight = page.getByTestId('anchors-dock-right');
-  await dockRight.click();
-  await expect(dockRight).toHaveAttribute('aria-checked', 'true');
-
   const scaleZOrderSwitch = page.getByTestId('anchors-scale-zorder');
   await scaleZOrderSwitch.click();
   await expect(scaleZOrderSwitch).toHaveAttribute('data-state', 'unchecked');
+
+  const middleClickTrigger = page.getByTestId('anchors-middle-click-select');
+  await middleClickTrigger.scrollIntoViewIfNeeded();
+  await middleClickTrigger.click();
+  await page.getByRole('option', { name: '最小化原窗口' }).click();
+  await expect(middleClickTrigger).toContainText('最小化原窗口');
+
+  await page.getByTestId('tab-anchors-dock').click();
+  const dockRight = page.getByTestId('anchors-dock-right');
+  await dockRight.click();
+  await expect(dockRight).toHaveAttribute('aria-checked', 'true');
 
   const anchorsAutoMoveSwitch = page.getByTestId('anchors-auto-move');
   await anchorsAutoMoveSwitch.click();
@@ -247,51 +321,115 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   const maxCountChange = await dragSliderToRatio(page, 'anchors-max-count-slider', 0.68);
   expect(maxCountChange.after).not.toBe(maxCountChange.before);
 
-  const middleClickTrigger = page.getByTestId('anchors-middle-click-select');
-  await middleClickTrigger.scrollIntoViewIfNeeded();
-  await middleClickTrigger.click();
-  await page.getByRole('option', { name: '最小化原窗口' }).click();
-  await expect(middleClickTrigger).toContainText('最小化原窗口');
-
   await evidence.screenshot('05-anchors-page');
 
-  // 6. 暗黑与毛玻璃（Dark & Glass）
-  await page.getByTestId('nav-dark-glass').click();
-  await expect(page.getByTestId('page-dark-glass')).toBeVisible();
+  // 6. 护眼与专注（Filters & Focus）
+  await page.getByTestId('nav-filters-focus').click();
+  await expect(page.getByTestId('page-filters-focus')).toBeVisible();
+  await page.getByTestId('gpu-diagnostic-trigger').click();
   await expect(page.getByTestId('gpu-diagnostic-card')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  const quickPaperSwitch = page.getByTestId('filters-quick-paper-tint');
+  await quickPaperSwitch.click();
+  await expect(quickPaperSwitch).toHaveAttribute('data-state', 'checked');
 
   const preserveImagesSwitch = page.getByTestId('filters-dark-preserve-images');
   await preserveImagesSwitch.click();
   await expect(preserveImagesSwitch).toHaveAttribute('data-state', 'unchecked');
 
-  const blurChange = await dragSliderToRatio(page, 'filters-glass-blur-slider', 0.7);
-  expect(blurChange.after).not.toBe(blurChange.before);
+  const paperAmberChip = page.getByTestId('filters-paper-preset-amber');
+  await paperAmberChip.scrollIntoViewIfNeeded();
+  await paperAmberChip.click();
+  await expect(paperAmberChip).toHaveAttribute('aria-checked', 'true');
 
-  const bgChange = await dragSliderToRatio(page, 'filters-glass-bg-slider', 0.25);
-  expect(bgChange.after).not.toBe(bgChange.before);
+  const paperWarmthChange = await dragSliderToRatio(page, 'filters-paper-warmth-slider', 0.72);
+  expect(paperWarmthChange.after).not.toBe(paperWarmthChange.before);
 
-  const textChange = await dragSliderToRatio(page, 'filters-glass-text-slider', 0.6);
-  expect(textChange.after).not.toBe(textChange.before);
+  await page.getByTestId('filters-quick-monochrome').click();
+  const einkChange = await dragSliderToRatio(page, 'filters-eink-contrast-slider', 0.6);
+  expect(einkChange.after).not.toBe(einkChange.before);
 
-  const imageChange = await dragSliderToRatio(page, 'filters-glass-image-slider', 0.5);
-  expect(imageChange.after).not.toBe(imageChange.before);
+  await page.getByTestId('filters-quick-dimmer').click();
+  const dimmerChange = await dragSliderToRatio(page, 'filters-dimmer-level-slider', 0.55);
+  expect(dimmerChange.after).not.toBe(dimmerChange.before);
 
-  await evidence.screenshot('06-dark-glass-page');
+  await page.getByTestId('tab-filters-acrylic').click();
+  const acrylicAuroraTone = page.getByTestId('filters-acrylic-tone-auroraBlue');
+  await acrylicAuroraTone.scrollIntoViewIfNeeded();
+  await acrylicAuroraTone.click();
+  await expect(acrylicAuroraTone).toHaveAttribute('aria-checked', 'true');
+
+  const acrylicOpacityChange = await dragSliderToRatio(page, 'filters-acrylic-opacity-slider', 0.45);
+  expect(acrylicOpacityChange.after).not.toBe(acrylicOpacityChange.before);
+
+  await page.getByTestId('tab-filters-spotlight').click();
+  const spotlightScopeDesktop = page.getByTestId('spotlight-scope-desktop');
+  await spotlightScopeDesktop.scrollIntoViewIfNeeded();
+  await spotlightScopeDesktop.click();
+  await expect(spotlightScopeDesktop).toHaveAttribute('aria-checked', 'true');
+
+  const spotlightRadiusChange = await dragSliderToRatio(page, 'spotlight-circle-radius-slider', 0.65);
+  expect(spotlightRadiusChange.after).not.toBe(spotlightRadiusChange.before);
+
+  const spotlightRulerShape = page.getByTestId('spotlight-shape-readingRuler');
+  await spotlightRulerShape.scrollIntoViewIfNeeded();
+  await spotlightRulerShape.click();
+  await expect(spotlightRulerShape).toHaveAttribute('aria-checked', 'true');
+
+  const spotlightDimChange = await dragSliderToRatio(page, 'spotlight-dim-opacity-slider', 0.75);
+  expect(spotlightDimChange.after).not.toBe(spotlightDimChange.before);
+
+  await evidence.screenshot('06-filters-focus-page');
 
   // 7. 快捷键与批量宏（Hotkeys & Macros）
   await page.getByTestId('nav-hotkeys-macros').click();
   await expect(page.getByTestId('page-hotkeys-macros')).toBeVisible();
 
+  // 切换到「置顶与透明」分组，验证滚轮调节项直接挂在对应功能下方，并支持纯修饰键（如 Alt+Shift）松手即录
+  await page.getByTestId('tab-hotkeys-topmost').click();
+  await expect(page.getByTestId('hotkey-wheelOpacityCoarse')).toBeVisible();
+  await expect(page.getByTestId('wheel-step-wheelOpacityCoarse')).toBeVisible();
+  const wheelOpacityCoarseBtn = page.getByTestId('hotkey-wheelOpacityCoarse-button');
+  await wheelOpacityCoarseBtn.click();
+  await page.keyboard.down('Alt');
+  await page.keyboard.down('Shift');
+  await page.keyboard.up('Shift');
+  await page.keyboard.up('Alt');
+  await expect(wheelOpacityCoarseBtn).toContainText('Alt+Shift');
+  await evidence.screenshot('07a-hotkeys-topmost-wheel');
+
+  // 展开右上角「滚轮提示与方式」弹窗，记录截图后关闭并切回全部分组
+  await page.getByTestId('wheel-prefs-trigger').click();
+  await expect(page.getByTestId('wheel-prefs-popover')).toBeVisible();
+  await evidence.screenshot('07b-hotkeys-wheel-prefs-popover');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('wheel-prefs-popover')).toBeHidden();
+  await page.getByTestId('tab-hotkeys-all').click();
+
   const expectedHotkeys = [
     'toggleTopmost',
     'toggleOpacity',
+    'opacityCoarseUp',
+    'opacityCoarseDown',
+    'opacityFineUp',
+    'opacityFineDown',
+    'opacityReset',
     'toggleClickThrough',
     'togglePip',
     'togglePipInteract',
     'startPipCrop',
     'toggleDark',
-    'toggleGlass',
+    'togglePaper',
+    'toggleMonochrome',
+    'toggleDimmer',
+    'toggleAcrylic',
+    'toggleSpotlight',
+    'toggleDesktopSpotlight',
+    'triggerSpotlightPulse',
+    'toggleAutoDimInactive',
     'toggleAnchor',
+    'applyRememberedState',
     'batchShrinkAll',
     'batchMinimizeAllPip',
     'batchExitAllPip',
@@ -324,6 +462,8 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
     .evaluate((el) => el.scrollTop);
   expect(scrollTopAfterNav).toBe(0);
 
+  await expect(page.getByTestId('rules-auto-remember-switch')).toBeVisible();
+  await page.getByTestId('tab-saved-profiles').click();
   await page.getByTestId('app-rules-add-profile-btn').click();
   const profileDialog = page.getByTestId('app-profile-dialog');
   await expect(profileDialog).toBeVisible();
