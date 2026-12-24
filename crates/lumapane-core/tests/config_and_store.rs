@@ -59,7 +59,7 @@ fn empty_json_object_deserializes_to_full_v1_defaults() {
     assert_eq!(cfg.general.language, "zh-CN");
 
     assert!(cfg.hover_toolbar.enabled);
-    assert_eq!(cfg.hover_toolbar.trigger_mode, ToolbarTriggerMode::CenterArrow);
+    assert_eq!(cfg.hover_toolbar.trigger_mode, ToolbarTriggerMode::TopEdgeClick);
     assert_eq!(cfg.hover_toolbar.hover_delay_ms, 180);
     assert_eq!(cfg.hover_toolbar.theme, ToolbarTheme::Dark);
     let expected_buttons = vec![
@@ -141,7 +141,7 @@ fn app_config_serializes_with_camel_case_field_and_enum_names() {
     let val = serde_json::to_value(AppConfig::default()).expect("serialize default config");
 
     assert_eq!(val["schemaVersion"], 1);
-    assert_eq!(val["hoverToolbar"]["triggerMode"], "centerArrow");
+    assert_eq!(val["hoverToolbar"]["triggerMode"], "topEdgeClick");
     assert_eq!(val["hoverToolbar"]["theme"], "dark");
     assert_eq!(val["hoverToolbar"]["buttons"][0]["id"], "pip");
     assert_eq!(val["topmost"]["borderColor"], "#3B82F6");
@@ -199,7 +199,7 @@ fn validate_and_clamp_enforces_numeric_bounds_and_safety_floors() {
     assert_eq!(cfg.pip.magnifier_size_px, 100);
     assert!((cfg.pip.magnifier_zoom - 1.5).abs() < f32::EPSILON);
     assert_eq!(cfg.anchors.max_count, 20);
-    assert!((cfg.filters.glass_blur_radius - 64.0).abs() < f32::EPSILON);
+    assert!((cfg.filters.glass_blur_radius - 48.0).abs() < f32::EPSILON);
     assert!((cfg.filters.glass_bg_opacity - 0.05).abs() < f32::EPSILON);
     assert!((cfg.filters.glass_text_opacity - 0.2).abs() < f32::EPSILON);
     assert!((cfg.filters.glass_image_opacity - 0.1).abs() < f32::EPSILON);

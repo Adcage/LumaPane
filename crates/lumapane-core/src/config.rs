@@ -70,8 +70,14 @@ impl Default for GeneralConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolbarTriggerMode {
+    /// Hover anywhere along a window's top edge (including the top resize border) to reveal a
+    /// clickable pull-down cue block at the pointer's horizontal position; clicking expands the toolbar.
     #[default]
+    TopEdgeClick,
+    /// Hover an adaptive central band (~40% of window width) along the top edge to reveal a
+    /// silky-gliding clickable pull-down cue block; clicking expands the toolbar beneath it.
     CenterArrow,
+    /// Hover the window's Minimize caption button to expand the toolbar capsule beneath caption buttons.
     MinimizeButton,
 }
 
@@ -142,7 +148,7 @@ impl Default for HoverToolbarConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            trigger_mode: ToolbarTriggerMode::CenterArrow,
+            trigger_mode: ToolbarTriggerMode::TopEdgeClick,
             hover_delay_ms: 180,
             theme: ToolbarTheme::Dark,
             buttons: ToolbarButtonId::ALL
@@ -287,6 +293,12 @@ impl Default for AnchorsConfig {
         }
     }
 }
+
+/// Minimum allowed frosted-glass Gaussian blur radius (`2.0` px).
+pub const GLASS_BLUR_MIN_PX: f32 = 2.0;
+
+/// Maximum allowed frosted-glass Gaussian blur radius (`48.0` px).
+pub const GLASS_BLUR_MAX_PX: f32 = 48.0;
 
 /// Dark mode and frosted-glass filter parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -516,8 +528,12 @@ impl AppConfig {
         self.anchors.max_count = self.anchors.max_count.clamp(1, 20);
 
         // Filters bounds
-        self.filters.glass_blur_radius =
-            clamp_finite(self.filters.glass_blur_radius, 18.0, 0.0, 64.0);
+        self.filters.glass_blur_radius = clamp_finite(
+            self.filters.glass_blur_radius,
+            18.0,
+            GLASS_BLUR_MIN_PX,
+            GLASS_BLUR_MAX_PX,
+        );
         self.filters.glass_bg_opacity =
             clamp_finite(self.filters.glass_bg_opacity, 0.45, 0.05, 1.0);
         self.filters.glass_text_opacity =

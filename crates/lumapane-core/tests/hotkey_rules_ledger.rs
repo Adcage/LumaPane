@@ -634,6 +634,7 @@ fn protocol_ipc_error_conversion_and_cross_layer_types() {
     let patch_res = PatchConfigResult {
         config: cfg.clone(),
         hotkey_statuses: hotkey_statuses.clone(),
+        warnings: Vec::new(),
     };
     let patch_val = serde_json::to_value(&patch_res).expect("serialize PatchConfigResult");
     assert!(patch_val["hotkeyStatuses"]["toggleTopmost"]["status"] == "bound");
@@ -668,6 +669,7 @@ fn protocol_ipc_error_conversion_and_cross_layer_types() {
         class_name: "Notepad".to_string(),
         title: "Untitled - Notepad".to_string(),
         icon_data_url: Some("data:image/png;base64,AAAA".to_string()),
+        active_profile_snapshot: None,
     };
     let app_val = serde_json::to_value(&app_info).expect("serialize RunningAppInfo");
     assert_eq!(app_val["hwnd"], 42);

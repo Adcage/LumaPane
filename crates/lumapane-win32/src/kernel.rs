@@ -11,19 +11,20 @@ use std::time::{Duration, Instant};
 
 use lumapane_core::{
     AppConfig, BatchMacroAction, CompiledAppRules, CoreError, ForegroundAction, GpuAdapterInfo,
-    HwndId, KernelCommand, KernelStats, NormalizedCropRect, RecoveryLedgerStore, SavedAppProfile,
-    WindowAction, WindowMatchTarget,
+    HwndId, KernelCommand, KernelStats, ManagedWindowProfileSnapshot, NormalizedCropRect,
+    OverlayConfigMutation, RecoveryLedgerStore, SavedAppProfile, WindowAction, WindowMatchTarget,
+    GLASS_BLUR_MAX_PX, GLASS_BLUR_MIN_PX,
 };
 use tracing::{debug, info, trace, warn};
 use windows::core::{w, Error as WinError, PCWSTR};
 use windows::Win32::Foundation::{
     GetLastError, ERROR_BROKEN_PIPE, ERROR_CLASS_ALREADY_EXISTS, ERROR_TIMEOUT, HINSTANCE, HWND,
-    LPARAM, LRESULT, S_FALSE, S_OK, WIN32_ERROR, WPARAM,
+    LPARAM, LRESULT, POINT, S_FALSE, S_OK, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetAncestor,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetAncestor, GetCursorPos,
     GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, KillTimer, PostMessageW,
     PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, EVENT_OBJECT_CREATE,
     EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
@@ -36,10 +37,11 @@ use crate::error::{Win32Error, Win32Result};
 use crate::hook::{WinEventHookGuard, WinEventNotification};
 use crate::hover_timer::{HoverOpacityAnimator, HOVER_ANIM_INTERVAL_MS, HOVER_POLL_INTERVAL_MS};
 use crate::registry::{
-    percent_to_alpha, reconcile_crash_ledger_on_startup, ManagedWindowEntry, WindowStateRegistry,
+    alpha_to_percent, percent_to_alpha, reconcile_crash_ledger_on_startup, ManagedWindowEntry,
+    WindowStateRegistry,
 };
 use crate::window::{
-    get_window_class_name, get_window_process_info, get_window_title,
+    get_extended_frame_bounds, get_window_class_name, get_window_process_info, get_window_title,
     is_eligible_target_window_with_pid_policy, is_shell_or_system_blacklisted_class,
     is_valid_window, is_window_cloaked, is_window_fullscreen, is_window_minimized,
     is_window_visible,
@@ -55,6 +57,10 @@ pub const WM_APP_WAKE: u32 = WM_APP + 1;
 
 /// Interval (`50ms` / 20 Hz) used for on-demand periodic overlay ticks and delayed rule application.
 pub const UI_PERIODIC_INTERVAL_MS: u32 = 50;
+
+/// High-frequency interval (`16ms` / ~60 FPS) used while an interactive overlay needs smooth
+/// real-time pointer tracking (e.g. top-edge pull-down cue gliding along a window's top rim).
+pub const UI_HIGH_FREQ_INTERVAL_MS: u32 = 16;
 
 /// Stabilization delay (`120ms`) after `EVENT_OBJECT_SHOW` before applying a matched [`SavedAppProfile`].
 pub const SAVED_PROFILE_APPLY_DELAY_MS: u64 = 120;
@@ -162,6 +168,11 @@ pub trait OverlayController: 'static {
         false
     }
 
+    /// Returns `true` when an interactive overlay needs smooth ~60 FPS (`16ms`) pointer tracking.
+    fn needs_high_freq_ui_tick(&self) -> bool {
+        false
+    }
+
     /// Advances periodic overlay state (e.g. hover toolbar dwell, auto-move) and returns queued window actions.
     fn on_periodic_ui_tick(
         &mut self,
@@ -170,6 +181,37 @@ pub trait OverlayController: 'static {
         _registry: &mut WindowStateRegistry,
     ) -> Vec<(HwndId, WindowAction)> {
         Vec::new()
+    }
+
+    /// Drains any user-initiated configuration mutations emitted by native overlay controls
+    /// during the latest periodic tick (e.g. Hover Toolbar sub-panel toggles or blur sliders).
+    fn drain_config_mutations(&mut self) -> Vec<OverlayConfigMutation> {
+        Vec::new()
+    }
+
+    /// Resolves an optional target window override for a foreground hotkey action before
+    /// falling back to `GetForegroundWindow()` (for example, targeting an active PiP session
+    /// under the cursor or the most recent PiP when toggling Interact mode).
+    fn resolve_hotkey_target_override(
+        &self,
+        _action: ForegroundAction,
+        _cursor: (i32, i32),
+    ) -> Option<HwndId> {
+        None
+    }
+
+    /// Returns a window handle for which hover-to-opaque restoration should be temporarily
+    /// suppressed (for example while the Hover Toolbar opacity slider sub-panel is open for it).
+    fn opacity_hover_suppressed_hwnd(&self) -> Option<HwndId> {
+        None
+    }
+
+    /// Populates overlay-owned per-window state (active Dark/Glass filters, PiP normalized crop)
+    /// into `snapshots` so Settings Center can capture the live window configuration in one click.
+    fn fill_managed_profile_snapshots(
+        &self,
+        _snapshots: &mut HashMap<HwndId, ManagedWindowProfileSnapshot>,
+    ) {
     }
 
     /// Handles a PiP action for `_hwnd`.
@@ -233,8 +275,11 @@ pub struct NoopOverlayController;
 
 impl OverlayController for NoopOverlayController {}
 
+/// Callback invoked when a native overlay control mutates a persisted preference.
+pub type OverlayConfigMutationCallback = Arc<dyn Fn(OverlayConfigMutation) + Send + Sync>;
+
 /// Startup configuration passed to [`KernelHandle::spawn`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct KernelSpawnOptions {
     /// Initial immutable application configuration snapshot.
     pub initial_config: Arc<AppConfig>,
@@ -244,6 +289,21 @@ pub struct KernelSpawnOptions {
     pub excluded_pid: Option<u32>,
     /// Whether to run `reconcile_crash_ledger_on_startup` before installing hooks.
     pub reconcile_crash_ledger: bool,
+    /// Optional host callback receiving configuration mutations triggered from native overlays.
+    pub on_overlay_config_mutation: Option<OverlayConfigMutationCallback>,
+}
+
+impl std::fmt::Debug for KernelSpawnOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KernelSpawnOptions")
+            .field("excluded_pid", &self.excluded_pid)
+            .field("reconcile_crash_ledger", &self.reconcile_crash_ledger)
+            .field(
+                "has_overlay_config_callback",
+                &self.on_overlay_config_mutation.is_some(),
+            )
+            .finish()
+    }
 }
 
 impl KernelSpawnOptions {
@@ -255,6 +315,7 @@ impl KernelSpawnOptions {
             ledger_store,
             excluded_pid: Some(std::process::id()),
             reconcile_crash_ledger: true,
+            on_overlay_config_mutation: None,
         }
     }
 }
@@ -413,6 +474,15 @@ impl KernelHandle {
         let (tx, rx) = mpsc::sync_channel(1);
         self.send(KernelCommand::QueryRuntimeStats(tx))?;
         recv_kernel_reply(&rx, "KernelHandle::query_stats")
+    }
+
+    /// Synchronously queries active per-HWND managed state snapshots (registry + overlay state).
+    pub fn query_managed_profiles(
+        &self,
+    ) -> Win32Result<HashMap<HwndId, ManagedWindowProfileSnapshot>> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.send(KernelCommand::QueryManagedProfiles(tx))?;
+        recv_kernel_reply(&rx, "KernelHandle::query_managed_profiles")
     }
 
     /// Gracefully restores all managed windows, tears down overlays and hooks, exits `GetMessageW`,
@@ -722,11 +792,13 @@ fn run_kernel_thread<F, O>(
             registry,
             hover_animator,
             overlay: Box::new(overlay),
+            on_overlay_config_mutation: options.on_overlay_config_mutation,
             cmd_rx,
             start_instant: Instant::now(),
             hover_poll_timer_active: false,
             hover_anim_timer_active: false,
             ui_periodic_timer_active: false,
+            ui_periodic_interval_ms: 0,
             pending_profile_hwnds: HashMap::new(),
             auto_applied_hwnds: HashSet::new(),
             shutting_down: false,
@@ -841,11 +913,13 @@ struct KernelRuntime {
     registry: WindowStateRegistry,
     hover_animator: HoverOpacityAnimator,
     overlay: Box<dyn OverlayController>,
+    on_overlay_config_mutation: Option<OverlayConfigMutationCallback>,
     cmd_rx: mpsc::Receiver<KernelCommand>,
     start_instant: Instant,
     hover_poll_timer_active: bool,
     hover_anim_timer_active: bool,
     ui_periodic_timer_active: bool,
+    ui_periodic_interval_ms: u32,
     pending_profile_hwnds: HashMap<HwndId, u64>,
     auto_applied_hwnds: HashSet<HwndId>,
     shutting_down: bool,
@@ -896,6 +970,37 @@ impl KernelRuntime {
                 let mut stats = self.registry.stats();
                 self.overlay.fill_overlay_stats(&mut stats);
                 let _ = reply_tx.send(stats);
+            }
+            KernelCommand::QueryManagedProfiles(reply_tx) => {
+                let mut snapshots: HashMap<HwndId, ManagedWindowProfileSnapshot> = HashMap::new();
+                for entry in self.registry.entries() {
+                    let opacity_percent = if entry.opacity_enabled && entry.target_alpha < 255 {
+                        Some(alpha_to_percent(entry.target_alpha))
+                    } else {
+                        None
+                    };
+                    snapshots.insert(
+                        entry.hwnd,
+                        ManagedWindowProfileSnapshot {
+                            topmost: entry.topmost_enabled,
+                            opacity_percent,
+                            click_through: entry.click_through,
+                            dark_mode: false,
+                            glass_mode: false,
+                            pip_crop_norm: None,
+                        },
+                    );
+                }
+                self.overlay.fill_managed_profile_snapshots(&mut snapshots);
+                snapshots.retain(|_, snap| {
+                    snap.topmost
+                        || snap.opacity_percent.is_some()
+                        || snap.click_through
+                        || snap.dark_mode
+                        || snap.glass_mode
+                        || snap.pip_crop_norm.is_some()
+                });
+                let _ = reply_tx.send(snapshots);
             }
             KernelCommand::Shutdown(ack_tx) => {
                 self.shutting_down = true;
@@ -970,6 +1075,40 @@ impl KernelRuntime {
     }
 
     fn handle_act_on_foreground(&mut self, fg_action: ForegroundAction) {
+        let cursor = query_cursor_pos().unwrap_or((i32::MIN, i32::MIN));
+
+        // Clicking a ghost (WS_EX_TRANSPARENT) window cannot focus it, so pressing the
+        // ToggleClickThrough hotkey while hovering a managed click-through window rescues it
+        // directly instead of applying click-through to whatever window sits behind it.
+        if fg_action == ForegroundAction::ToggleClickThrough {
+            if let Some(ghost_hwnd) = find_click_through_window_at_point(&self.registry, cursor) {
+                debug!(
+                    module = MODULE_NAME,
+                    action = "rescue_click_through_under_cursor",
+                    hwnd = ghost_hwnd.as_i64(),
+                    "Rescuing managed click-through window directly beneath cursor"
+                );
+                self.handle_act_on_window(ghost_hwnd, WindowAction::ToggleClickThrough);
+                return;
+            }
+        }
+
+        if let Some(override_hwnd) = self
+            .overlay
+            .resolve_hotkey_target_override(fg_action, cursor)
+        {
+            debug!(
+                module = MODULE_NAME,
+                action = "dispatch_hotkey_target_override",
+                hwnd = override_hwnd.as_i64(),
+                ?fg_action,
+                "Resolved smart overlay hotkey target override instead of foreground window"
+            );
+            let win_action = map_foreground_to_window_action(fg_action);
+            self.handle_act_on_window(override_hwnd, win_action);
+            return;
+        }
+
         let raw_fg = unsafe { GetForegroundWindow() };
         if raw_fg.0.is_null() {
             return;
@@ -1216,9 +1355,11 @@ impl KernelRuntime {
         let now_ms = self.monotonic_ms();
         match timer_id {
             TIMER_ID_HOVER_POLL => {
-                self.hover_animator.poll(
+                let suppressed = self.overlay.opacity_hover_suppressed_hwnd();
+                self.hover_animator.poll_with_suppression(
                     now_ms,
                     self.config.opacity.hover_fade_duration_ms,
+                    suppressed,
                     &mut self.registry,
                 );
                 self.sync_timers();
@@ -1238,6 +1379,30 @@ impl KernelRuntime {
                     let actions =
                         self.overlay
                             .on_periodic_ui_tick(now_ms, &self.config, &mut self.registry);
+                    let config_mutations = self.overlay.drain_config_mutations();
+                    if !config_mutations.is_empty() {
+                        let mut updated = (*self.config).clone();
+                        for mutation in &config_mutations {
+                            match *mutation {
+                                OverlayConfigMutation::SetPipHideOriginal(hide) => {
+                                    updated.pip.hide_original_window = hide;
+                                }
+                                OverlayConfigMutation::SetGlassBlurRadius(radius) => {
+                                    updated.filters.glass_blur_radius = if radius.is_finite() {
+                                        radius.clamp(GLASS_BLUR_MIN_PX, GLASS_BLUR_MAX_PX)
+                                    } else {
+                                        18.0
+                                    };
+                                }
+                            }
+                        }
+                        self.config = Arc::new(updated);
+                        if let Some(ref callback) = self.on_overlay_config_mutation {
+                            for mutation in config_mutations {
+                                callback(mutation);
+                            }
+                        }
+                    }
                     for (hwnd, action) in actions {
                         self.handle_act_on_window(hwnd, action);
                     }
@@ -1596,6 +1761,11 @@ impl KernelRuntime {
             || self
                 .overlay
                 .needs_periodic_ui_tick(&self.config, &self.registry);
+        let desired_ui_interval = if want_ui_periodic && self.overlay.needs_high_freq_ui_tick() {
+            UI_HIGH_FREQ_INTERVAL_MS
+        } else {
+            UI_PERIODIC_INTERVAL_MS
+        };
 
         set_win32_timer_state(
             raw_wake,
@@ -1611,13 +1781,30 @@ impl KernelRuntime {
             &mut self.hover_anim_timer_active,
             want_hover_anim,
         );
-        set_win32_timer_state(
-            raw_wake,
-            TIMER_ID_UI_PERIODIC,
-            UI_PERIODIC_INTERVAL_MS,
-            &mut self.ui_periodic_timer_active,
-            want_ui_periodic,
-        );
+        if want_ui_periodic {
+            if !self.ui_periodic_timer_active || self.ui_periodic_interval_ms != desired_ui_interval
+            {
+                let res = unsafe { SetTimer(raw_wake, TIMER_ID_UI_PERIODIC, desired_ui_interval, None) };
+                if res != 0 {
+                    self.ui_periodic_timer_active = true;
+                    self.ui_periodic_interval_ms = desired_ui_interval;
+                } else {
+                    let err = WinError::from_win32();
+                    warn!(
+                        module = MODULE_NAME,
+                        action = "set_timer_failed",
+                        timer_id = TIMER_ID_UI_PERIODIC,
+                        interval_ms = desired_ui_interval,
+                        error = %err,
+                        "Failed to start or adjust Win32 UI periodic timer"
+                    );
+                }
+            }
+        } else if self.ui_periodic_timer_active {
+            let _ = unsafe { KillTimer(raw_wake, TIMER_ID_UI_PERIODIC) };
+            self.ui_periodic_timer_active = false;
+            self.ui_periodic_interval_ms = 0;
+        }
     }
 
     fn kill_all_timers(&mut self) {
@@ -1636,13 +1823,11 @@ impl KernelRuntime {
             &mut self.hover_anim_timer_active,
             false,
         );
-        set_win32_timer_state(
-            raw_wake,
-            TIMER_ID_UI_PERIODIC,
-            UI_PERIODIC_INTERVAL_MS,
-            &mut self.ui_periodic_timer_active,
-            false,
-        );
+        if self.ui_periodic_timer_active {
+            let _ = unsafe { KillTimer(raw_wake, TIMER_ID_UI_PERIODIC) };
+            self.ui_periodic_timer_active = false;
+            self.ui_periodic_interval_ms = 0;
+        }
     }
 }
 
@@ -1689,4 +1874,53 @@ const fn map_foreground_to_window_action(fg_action: ForegroundAction) -> WindowA
         ForegroundAction::ToggleGlass => WindowAction::ToggleGlass,
         ForegroundAction::ToggleAnchor => WindowAction::ToggleAnchor,
     }
+}
+
+fn query_cursor_pos() -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+        Some((pt.x, pt.y))
+    } else {
+        None
+    }
+}
+
+/// Finds a visible, managed click-through (`WS_EX_TRANSPARENT`) window containing `cursor`,
+/// prioritizing effectively topmost windows first so ghost overlays can always be rescued via hotkey.
+#[must_use]
+pub fn find_click_through_window_at_point(
+    registry: &WindowStateRegistry,
+    cursor: (i32, i32),
+) -> Option<HwndId> {
+    if cursor == (i32::MIN, i32::MIN) {
+        return None;
+    }
+
+    let mut fallback_non_topmost: Option<HwndId> = None;
+    for entry in registry.entries() {
+        if !entry.click_through
+            || !is_valid_window(entry.hwnd)
+            || !is_window_visible(entry.hwnd)
+            || is_window_minimized(entry.hwnd)
+            || is_window_cloaked(entry.hwnd)
+        {
+            continue;
+        }
+
+        let Ok(bounds) = get_extended_frame_bounds(entry.hwnd) else {
+            continue;
+        };
+        if !bounds.contains_point(cursor.0, cursor.1) {
+            continue;
+        }
+
+        if entry.is_effectively_topmost() {
+            return Some(entry.hwnd);
+        }
+        if fallback_non_topmost.is_none() {
+            fallback_non_topmost = Some(entry.hwnd);
+        }
+    }
+
+    fallback_non_topmost
 }

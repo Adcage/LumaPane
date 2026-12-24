@@ -6,26 +6,30 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lumapane_core::{
-    normalize_exe_name, AppConfig, GpuAdapterInfo, HwndId, KernelCommand, RecoveryLedgerStore,
-    RectI32, RuleFilterMode, SavedAppProfile, WindowAction,
+    normalize_exe_name, AppConfig, ForegroundAction, GpuAdapterInfo, HwndId, KernelCommand,
+    RecoveryLedgerStore, RectI32, RuleFilterMode, SavedAppProfile, WindowAction,
 };
 use lumapane_win32::dpi::{hwnd_from_id, id_from_hwnd};
 use lumapane_win32::error::Win32Error;
-use lumapane_win32::kernel::{KernelHandle, KernelSpawnOptions, OverlayController};
+use lumapane_win32::kernel::{
+    find_click_through_window_at_point, KernelHandle, KernelSpawnOptions, OverlayController,
+    PipOverlayAction,
+};
 use lumapane_win32::registry::{percent_to_alpha, WindowStateRegistry};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetLayeredWindowAttributes,
-    GetMessageW, GetWindowLongPtrW, PostQuitMessage, RegisterClassW, SendMessageW, SetWindowPos,
-    ShowWindow, TranslateMessage, UnregisterClassW, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE,
-    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_NCDESTROY, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
+    GetLayeredWindowAttributes, GetMessageW, GetWindowLongPtrW, PostQuitMessage, RegisterClassW,
+    SendMessageW, SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW, CS_HREDRAW,
+    CS_VREDRAW, GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+    WM_NCDESTROY, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_OVERLAPPEDWINDOW,
 };
 
 static DPI_INIT: Once = Once::new();
@@ -344,6 +348,7 @@ fn kernel_lifecycle_command_roundtrip_and_clean_shutdown() {
         ledger_store: temp.ledger_store(),
         excluded_pid: None,
         reconcile_crash_ledger: true,
+        on_overlay_config_mutation: None,
     };
 
     let kernel =
@@ -465,6 +470,7 @@ fn lock_free_config_hotswap_and_overlay_winevent_notifications() {
         ledger_store: temp.ledger_store(),
         excluded_pid: None,
         reconcile_crash_ledger: true,
+        on_overlay_config_mutation: None,
     };
 
     let kernel = KernelHandle::spawn(options, move |_cfg| {
@@ -559,6 +565,7 @@ fn saved_app_profile_auto_apply_on_show_and_blacklist_silencing() {
         ledger_store: temp.ledger_store(),
         excluded_pid: None,
         reconcile_crash_ledger: true,
+        on_overlay_config_mutation: None,
     };
 
     let kernel = KernelHandle::spawn_with_noop_overlay(options).expect("spawn kernel");
@@ -668,6 +675,7 @@ fn periodic_ui_tick_executes_returned_actions_and_factory_error_propagates() {
         ledger_store: temp.ledger_store(),
         excluded_pid: None,
         reconcile_crash_ledger: false,
+        on_overlay_config_mutation: None,
     };
     let err_res = KernelHandle::spawn(fail_options, |_cfg| -> Result<PeriodicActionOverlay, _> {
         Err(Win32Error::InvalidWindow(HwndId::from_raw(999)))
@@ -686,6 +694,7 @@ fn periodic_ui_tick_executes_returned_actions_and_factory_error_propagates() {
         ledger_store: temp.ledger_store(),
         excluded_pid: None,
         reconcile_crash_ledger: false,
+        on_overlay_config_mutation: None,
     };
     let kernel = KernelHandle::spawn(ok_options, move |_cfg| {
         Ok(PeriodicActionOverlay {
@@ -732,6 +741,7 @@ fn startup_crash_ledger_reconciles_and_batch_macro_untops_all() {
         ledger_store: store.clone(),
         excluded_pid: None,
         reconcile_crash_ledger: true,
+        on_overlay_config_mutation: None,
     };
     let kernel =
         KernelHandle::spawn_with_noop_overlay(options).expect("spawn kernel with crash reconcile");
@@ -775,6 +785,7 @@ fn concurrent_shutdown_calls_from_multiple_threads_all_succeed() {
             ledger_store: temp.ledger_store(),
             excluded_pid: None,
             reconcile_crash_ledger: false,
+            on_overlay_config_mutation: None,
         };
 
         let kernel =
@@ -799,4 +810,152 @@ fn concurrent_shutdown_calls_from_multiple_threads_all_succeed() {
             );
         }
     }
+}
+
+#[test]
+fn hotkey_toggle_click_through_rescues_ghost_window_under_cursor_instead_of_foreground() {
+    let temp = TempDirGuard::new("rescue_ghost");
+    let non_topmost_ghost =
+        TestWindow::create_overlapped("GhostNormal", RectI32::new(100, 100, 420, 340), true);
+    let topmost_ghost =
+        TestWindow::create_overlapped("GhostTopmost", RectI32::new(140, 140, 460, 380), true);
+
+    let mut registry = WindowStateRegistry::with_in_memory_ledger();
+    registry
+        .set_click_through(non_topmost_ghost.id(), true)
+        .expect("enable click-through on normal window");
+    registry
+        .set_topmost(topmost_ghost.id(), true, false)
+        .expect("pin topmost ghost");
+    registry
+        .set_click_through(topmost_ghost.id(), true)
+        .expect("enable click-through on topmost ghost");
+
+    // Overlapping point must prioritize the effectively topmost click-through window.
+    assert_eq!(
+        find_click_through_window_at_point(&registry, (220, 220)),
+        Some(topmost_ghost.id())
+    );
+    // Point inside only the non-topmost ghost resolves that window.
+    assert_eq!(
+        find_click_through_window_at_point(&registry, (115, 115)),
+        Some(non_topmost_ghost.id())
+    );
+    // Point outside both ghost windows returns None.
+    assert_eq!(
+        find_click_through_window_at_point(&registry, (900, 900)),
+        None
+    );
+
+    let _ = registry.restore_all_windows();
+
+    // When the desktop cursor is readable, verify end-to-end rescue via KernelHandle::act_on_foreground.
+    let mut live_pt = POINT::default();
+    if unsafe { GetCursorPos(&mut live_pt) }.is_ok() {
+        let live_ghost = TestWindow::create_overlapped(
+            "GhostUnderCursor",
+            RectI32::new(
+                live_pt.x.saturating_sub(120),
+                live_pt.y.saturating_sub(90),
+                live_pt.x.saturating_add(120),
+                live_pt.y.saturating_add(90),
+            ),
+            true,
+        );
+
+        let options = KernelSpawnOptions {
+            initial_config: Arc::new(AppConfig::default()),
+            ledger_store: temp.ledger_store(),
+            excluded_pid: None,
+            reconcile_crash_ledger: false,
+            on_overlay_config_mutation: None,
+        };
+        let kernel =
+            KernelHandle::spawn_with_noop_overlay(options).expect("spawn ghost rescue kernel");
+        kernel
+            .act_on_window(live_ghost.id(), WindowAction::SetClickThrough(true))
+            .expect("enable click-through");
+        let _ = kernel.query_stats().expect("sync click-through enable");
+        assert!(live_ghost.has_ex_flag(WS_EX_TRANSPARENT));
+
+        kernel
+            .act_on_foreground(ForegroundAction::ToggleClickThrough)
+            .expect("dispatch foreground ToggleClickThrough");
+        let _ = kernel.query_stats().expect("sync kernel queue");
+
+        assert!(
+            !live_ghost.has_ex_flag(WS_EX_TRANSPARENT),
+            "expected ToggleClickThrough hotkey to rescue click-through window under cursor"
+        );
+        kernel.shutdown().expect("shutdown ghost rescue kernel");
+    }
+}
+
+struct SmartTargetOverlay {
+    pip_target: HwndId,
+    tx: mpsc::Sender<(HwndId, PipOverlayAction)>,
+}
+
+impl OverlayController for SmartTargetOverlay {
+    fn resolve_hotkey_target_override(
+        &self,
+        action: ForegroundAction,
+        _cursor: (i32, i32),
+    ) -> Option<HwndId> {
+        if action == ForegroundAction::TogglePipInteract {
+            Some(self.pip_target)
+        } else {
+            None
+        }
+    }
+
+    fn handle_pip_action(
+        &mut self,
+        hwnd: HwndId,
+        action: PipOverlayAction,
+        _config: &AppConfig,
+        _registry: &mut WindowStateRegistry,
+    ) -> lumapane_win32::Win32Result<()> {
+        let _ = self.tx.send((hwnd, action));
+        Ok(())
+    }
+}
+
+#[test]
+fn hotkey_toggle_pip_interact_targets_active_pip_when_not_foreground() {
+    let temp = TempDirGuard::new("pip_interact_override");
+    let win = TestWindow::create_overlapped(
+        "PipInteractOverrideTarget",
+        RectI32::new(160, 160, 520, 420),
+        true,
+    );
+    let target_id = win.id();
+    let (tx, rx) = mpsc::channel();
+
+    let options = KernelSpawnOptions {
+        initial_config: Arc::new(AppConfig::default()),
+        ledger_store: temp.ledger_store(),
+        excluded_pid: None,
+        reconcile_crash_ledger: false,
+        on_overlay_config_mutation: None,
+    };
+    let kernel = KernelHandle::spawn(options, move |_cfg| {
+        Ok(SmartTargetOverlay {
+            pip_target: target_id,
+            tx,
+        })
+    })
+    .expect("spawn smart target kernel");
+
+    kernel
+        .act_on_foreground(ForegroundAction::TogglePipInteract)
+        .expect("dispatch foreground TogglePipInteract");
+    let _ = kernel.query_stats().expect("sync kernel queue");
+
+    let received = rx
+        .recv_timeout(Duration::from_millis(500))
+        .expect("expected SmartTargetOverlay to receive ToggleInteract even when unfocused");
+    assert_eq!(received, (target_id, PipOverlayAction::ToggleInteract));
+
+    kernel.shutdown().expect("shutdown smart target kernel");
 }

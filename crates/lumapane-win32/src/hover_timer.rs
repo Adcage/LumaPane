@@ -8,10 +8,13 @@ use std::collections::HashMap;
 
 use lumapane_core::HwndId;
 use windows::Win32::Foundation::POINT;
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, WindowFromPoint, GA_ROOT};
 
+use crate::dpi::id_from_hwnd;
 use crate::registry::WindowStateRegistry;
-use crate::window::{get_extended_frame_bounds, is_window_minimized};
+use crate::window::{
+    get_extended_frame_bounds, is_window_cloaked, is_window_minimized, is_window_visible,
+};
 
 /// Low-frequency cursor polling interval (`40ms` / 25 Hz) active only when semi-transparent windows exist.
 pub const HOVER_POLL_INTERVAL_MS: u32 = 40;
@@ -44,7 +47,8 @@ impl HoverOpacityAnimator {
     }
 
     /// Returns `true` only when `restore_on_hover_enabled` is `true` and at least one managed
-    /// window currently has `opacity_enabled && target_alpha < 255`.
+    /// non-click-through window currently has `opacity_enabled && target_alpha < 255` (or still
+    /// needs a one-shot restore back from `hover_restored`).
     ///
     /// When this returns `false`, the kernel message loop stops the `40ms` timer completely.
     #[must_use]
@@ -53,9 +57,11 @@ impl HoverOpacityAnimator {
         restore_on_hover_enabled: bool,
     ) -> bool {
         restore_on_hover_enabled
-            && registry
-                .entries()
-                .any(|entry| entry.opacity_enabled && entry.target_alpha < FULL_OPAQUE_ALPHA)
+            && registry.entries().any(|entry| {
+                entry.opacity_enabled
+                    && entry.target_alpha < FULL_OPAQUE_ALPHA
+                    && (!entry.click_through || entry.hover_restored)
+            })
     }
 
     /// Returns `true` while at least one window is mid-transition so the `16ms` frame timer stays active.
@@ -73,8 +79,26 @@ impl HoverOpacityAnimator {
 
     /// Samples the live cursor position and evaluates hover transitions against `registry`.
     pub fn poll(&mut self, now_ms: u64, fade_duration_ms: u32, registry: &mut WindowStateRegistry) {
+        self.poll_with_suppression(now_ms, fade_duration_ms, None, registry);
+    }
+
+    /// Samples the live cursor position and evaluates hover transitions against `registry`,
+    /// suppressing hover-to-opaque on `suppressed_hwnd` (e.g. while an opacity slider preview is open).
+    pub fn poll_with_suppression(
+        &mut self,
+        now_ms: u64,
+        fade_duration_ms: u32,
+        suppressed_hwnd: Option<HwndId>,
+        registry: &mut WindowStateRegistry,
+    ) {
         if let Some(cursor) = Self::get_cursor_screen_pos() {
-            self.poll_with_cursor(cursor, now_ms, fade_duration_ms, registry);
+            self.poll_with_cursor_and_suppression(
+                cursor,
+                now_ms,
+                fade_duration_ms,
+                suppressed_hwnd,
+                registry,
+            );
         }
     }
 
@@ -86,13 +110,29 @@ impl HoverOpacityAnimator {
         fade_duration_ms: u32,
         registry: &mut WindowStateRegistry,
     ) {
+        self.poll_with_cursor_and_suppression(cursor, now_ms, fade_duration_ms, None, registry);
+    }
+
+    /// Evaluates hover enter/leave transitions for an explicit screen-space cursor position,
+    /// exempting click-through ghost windows, occluded/cloaked windows, and `suppressed_hwnd`.
+    pub fn poll_with_cursor_and_suppression(
+        &mut self,
+        cursor: (i32, i32),
+        now_ms: u64,
+        fade_duration_ms: u32,
+        suppressed_hwnd: Option<HwndId>,
+        registry: &mut WindowStateRegistry,
+    ) {
         self.tracks.retain(|&hwnd, _| {
             registry.entry(hwnd).is_some_and(|entry| {
-                entry.opacity_enabled && entry.target_alpha < FULL_OPAQUE_ALPHA
+                entry.opacity_enabled
+                    && entry.target_alpha < FULL_OPAQUE_ALPHA
+                    && !entry.click_through
+                    && Some(hwnd) != suppressed_hwnd
             })
         });
 
-        let candidates: Vec<(HwndId, u8, u8, bool)> = registry
+        let candidates: Vec<(HwndId, u8, u8, bool, bool)> = registry
             .entries()
             .filter(|entry| entry.opacity_enabled && entry.target_alpha < FULL_OPAQUE_ALPHA)
             .map(|entry| {
@@ -101,15 +141,21 @@ impl HoverOpacityAnimator {
                     entry.target_alpha,
                     entry.current_alpha,
                     entry.hover_restored,
+                    entry.click_through,
                 )
             })
             .collect();
 
-        for (hwnd, target_alpha, current_alpha, hover_restored) in candidates {
-            let is_hovered = !is_window_minimized(hwnd)
-                && get_extended_frame_bounds(hwnd)
-                    .map(|rect| rect.contains_point(cursor.0, cursor.1))
-                    .unwrap_or(false);
+        for (hwnd, target_alpha, current_alpha, hover_restored, click_through) in candidates {
+            if click_through || Some(hwnd) == suppressed_hwnd {
+                self.tracks.remove(&hwnd);
+                if hover_restored || current_alpha != target_alpha {
+                    let _ = registry.apply_hover_interpolated_alpha(hwnd, target_alpha, false);
+                }
+                continue;
+            }
+
+            let is_hovered = is_cursor_directly_over_window(hwnd, cursor);
             let desired_alpha = if is_hovered {
                 FULL_OPAQUE_ALPHA
             } else {
@@ -154,7 +200,9 @@ impl HoverOpacityAnimator {
     pub fn tick_animations(&mut self, now_ms: u64, registry: &mut WindowStateRegistry) {
         self.tracks.retain(|&hwnd, track| {
             let still_eligible = registry.entry(hwnd).is_some_and(|entry| {
-                entry.opacity_enabled && entry.target_alpha < FULL_OPAQUE_ALPHA
+                entry.opacity_enabled
+                    && entry.target_alpha < FULL_OPAQUE_ALPHA
+                    && !entry.click_through
             });
             if !still_eligible {
                 return false;
@@ -200,4 +248,29 @@ impl HoverOpacityAnimator {
             let _ = registry.apply_hover_interpolated_alpha(hwnd, target_alpha, false);
         }
     }
+}
+
+/// Returns `true` only when `hwnd` is visible, unminimized, uncloaked, contains `cursor`, and
+/// is actually the top-most hit window under `cursor` (not occluded by another window).
+#[must_use]
+pub fn is_cursor_directly_over_window(hwnd: HwndId, cursor: (i32, i32)) -> bool {
+    if !is_window_visible(hwnd) || is_window_minimized(hwnd) || is_window_cloaked(hwnd) {
+        return false;
+    }
+
+    let Ok(rect) = get_extended_frame_bounds(hwnd) else {
+        return false;
+    };
+    if !rect.contains_point(cursor.0, cursor.1) {
+        return false;
+    }
+
+    let hit = unsafe { WindowFromPoint(POINT { x: cursor.0, y: cursor.1 }) };
+    if hit.0.is_null() {
+        return false;
+    }
+
+    let root = unsafe { GetAncestor(hit, GA_ROOT) };
+    let resolved = if root.0.is_null() { hit } else { root };
+    id_from_hwnd(resolved) == hwnd
 }

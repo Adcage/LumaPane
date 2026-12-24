@@ -17,19 +17,21 @@ pub use config::{
     AppConfig, AppRulesConfig, ConfigPatch, FiltersConfig, GeneralConfig, HotkeysConfig,
     HoverToolbarConfig, NormalizedCropRect, OpacityConfig, PipConfig, RuleFilterMode,
     SavedAppProfile, ToolbarButtonId, ToolbarButtonItem, ToolbarTheme, ToolbarTriggerMode,
-    TopmostConfig, CURRENT_SCHEMA_VERSION,
+    TopmostConfig, CURRENT_SCHEMA_VERSION, GLASS_BLUR_MAX_PX, GLASS_BLUR_MIN_PX,
 };
 pub use error::{CoreError, CoreResult};
 pub use hotkey::{
-    analyze_hotkeys_config, normalize_hotkeys_config, parse_and_normalize_hotkey, HotkeyAction,
-    HotkeyBindState, HotkeyModifiers, ParsedHotkey,
+    analyze_hotkeys_config, match_likely_hotkey_owners, normalize_hotkeys_config,
+    parse_and_normalize_hotkey, HotkeyAction, HotkeyBindState, HotkeyModifiers, ParsedHotkey,
 };
 pub use ledger::{
     OriginalWindowSnapshot, RecoveryLedger, RecoveryLedgerStore, RectI32, LEDGER_SCHEMA_VERSION,
 };
 pub use protocol::{
-    BatchMacroAction, ForegroundAction, GpuAdapterInfo, HwndId, IpcError, KernelCommand,
-    KernelStats, PatchConfigResult, RunningAppInfo, RuntimeStatus, WindowAction,
+    BatchMacroAction, ForegroundAction, GpuAdapterInfo, HotkeyConflictCandidate,
+    HotkeyOwnerCaptureResult, HotkeyProbeResult, HwndId, IpcError, KernelCommand, KernelStats,
+    ManagedWindowProfileSnapshot, OverlayConfigMutation, PatchConfigResult, RunningAppInfo,
+    RuntimeStatus, WindowAction,
 };
 pub use rules::{normalize_exe_name, AppRuleEngine, CompiledAppRules, WindowMatchTarget};
 pub use store::{atomic_write_json, resolve_data_paths, ConfigStore, DataPaths};

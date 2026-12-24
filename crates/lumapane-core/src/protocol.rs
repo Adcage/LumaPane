@@ -1,6 +1,6 @@
 //! Cross-layer pure Rust domain protocol types shared across core, Win32, overlay, and Tauri IPC.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{json, Value};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, NormalizedCropRect};
 use crate::error::CoreError;
 use crate::hotkey::{HotkeyAction, HotkeyBindState};
 
@@ -108,6 +108,16 @@ pub enum WindowAction {
     Restore,
 }
 
+/// Configuration preference mutation originated from a native overlay control
+/// (e.g. Hover Toolbar PiP or Glass sub-panels) and propagated back to the host config store.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OverlayConfigMutation {
+    /// Updates `pip.hide_original_window`.
+    SetPipHideOriginal(bool),
+    /// Updates `filters.glass_blur_radius` (`2.0..=48.0` px).
+    SetGlassBlurRadius(f32),
+}
+
 /// Desktop-wide batch macro operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -144,8 +154,20 @@ pub struct GpuAdapterInfo {
     pub d3d11_supported: bool,
 }
 
+/// Live managed enhancement state snapshot for a running window, enabling one-click rule capture.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ManagedWindowProfileSnapshot {
+    pub topmost: bool,
+    pub opacity_percent: Option<u8>,
+    pub click_through: bool,
+    pub dark_mode: bool,
+    pub glass_mode: bool,
+    pub pip_crop_norm: Option<NormalizedCropRect>,
+}
+
 /// Descriptor for a running top-level desktop window shown in the Settings app picker.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RunningAppInfo {
     pub hwnd: HwndId,
@@ -154,6 +176,8 @@ pub struct RunningAppInfo {
     pub class_name: String,
     pub title: String,
     pub icon_data_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_profile_snapshot: Option<ManagedWindowProfileSnapshot>,
 }
 
 /// Aggregated runtime status returned to the Settings UI by `get_runtime_status`.
@@ -172,11 +196,80 @@ pub struct RuntimeStatus {
 }
 
 /// Combined response payload returned after patching or importing configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct PatchConfigResult {
     pub config: AppConfig,
     pub hotkey_statuses: BTreeMap<HotkeyAction, HotkeyBindState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// Likely external application or Windows feature occupying a conflicting global hotkey.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HotkeyConflictCandidate {
+    /// Human-readable application/feature name (Chinese).
+    pub display_name: String,
+    /// Human-readable application/feature name (English).
+    pub display_name_en: String,
+    /// Matched running executable name (e.g. `WeChat.exe`), or `None` for OS built-in shortcuts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe_name: Option<String>,
+    /// Short Chinese guidance on where to inspect or change the shortcut.
+    pub guidance: String,
+    /// Short English guidance on where to inspect or change the shortcut.
+    pub guidance_en: String,
+    /// `true` when this candidate is a Windows OS built-in reserved shortcut.
+    pub is_system_reserved: bool,
+}
+
+/// Real-time OS availability probe result returned by `probe_hotkey_availability`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HotkeyProbeResult {
+    /// Canonical normalized shortcut string (empty when blank or invalid).
+    pub canonical: String,
+    /// `true` when the shortcut can be registered with Windows (or is currently held only by LumaPane itself).
+    pub available: bool,
+    /// Human-readable reason when `available` is `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Verified OS-free fallback suggestion when `available` is `false` (e.g. `Ctrl+Alt+Z`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_alternative: Option<String>,
+    /// Live-matched running applications or OS built-in features likely holding this shortcut.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub likely_owners: Vec<HotkeyConflictCandidate>,
+}
+
+/// Result of user-initiated interactive hotkey owner detection (`capture_hotkey_conflict_owner`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HotkeyOwnerCaptureResult {
+    /// `true` when an external window popped up or took foreground focus during the capture window.
+    pub detected: bool,
+    /// Matched process executable name (e.g. `WeChat.exe`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe_name: Option<String>,
+    /// Captured window title (if non-empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_title: Option<String>,
+    /// Captured Win32 window class name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_name: Option<String>,
+    /// Captured process ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// Optional base64 PNG data URL of the captured window/app icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_data_url: Option<String>,
+    /// Activation signal observed (`"foreground"` or `"popup"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    /// Human-readable diagnostic note when `detected` is `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// Unified structured IPC error envelope returned from Rust commands to the Settings UI.
@@ -261,6 +354,8 @@ pub enum KernelCommand {
     RestoreAllWindows(Option<SyncSender<usize>>),
     /// Queries live managed window and overlay counts from the kernel thread.
     QueryRuntimeStats(SyncSender<KernelStats>),
+    /// Queries active per-HWND managed state snapshots (including filters & PiP crop rects).
+    QueryManagedProfiles(SyncSender<HashMap<HwndId, ManagedWindowProfileSnapshot>>),
     /// Gracefully restores all windows, tears down hooks/overlays, and exits the message loop.
     Shutdown(SyncSender<()>),
 }

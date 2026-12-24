@@ -16,8 +16,9 @@ pub mod registry;
 pub mod window;
 
 pub use apps::{
-    enumerate_running_apps, extract_window_or_exe_icon_data_url,
-    extract_window_or_exe_icon_premultiplied_bgra32,
+    capture_foreground_or_popup_owner, enumerate_running_apps, enumerate_running_process_names,
+    extract_window_or_exe_icon_data_url, extract_window_or_exe_icon_premultiplied_bgra32,
+    resolve_exe_name_by_pid,
 };
 pub use automove::{
     compute_content_density, cubic_ease_out, generate_eight_candidate_rects,
@@ -34,8 +35,9 @@ pub use error::{Win32Error, Win32Result};
 pub use hook::{WinEventHookGuard, WinEventNotification, KERNEL_WINEVENT_RANGES};
 pub use hover_timer::{HoverOpacityAnimator, HOVER_ANIM_INTERVAL_MS, HOVER_POLL_INTERVAL_MS};
 pub use kernel::{
-    FilterKind, KernelHandle, KernelSpawnOptions, NoopOverlayController, OverlayController,
-    PipOverlayAction, ToggleOrSet, KERNEL_MESSAGE_WINDOW_CLASS, SAVED_PROFILE_APPLY_DELAY_MS,
+    find_click_through_window_at_point, FilterKind, KernelHandle, KernelSpawnOptions,
+    NoopOverlayController, OverlayController, PipOverlayAction, ToggleOrSet,
+    KERNEL_MESSAGE_WINDOW_CLASS, SAVED_PROFILE_APPLY_DELAY_MS, UI_HIGH_FREQ_INTERVAL_MS,
     UI_PERIODIC_INTERVAL_MS, WM_APP_WAKE,
 };
 pub use privilege::{
@@ -53,11 +55,11 @@ pub use registry::{
 pub use window::{
     enumerate_visible_top_level_windows, get_caption_minimize_rect, get_extended_frame_bounds,
     get_window_class_name, get_window_pid, get_window_process_info, get_window_rect_raw,
-    get_window_title,
-    is_eligible_target_window, is_eligible_target_window_with_pid_policy,
+    get_window_title, is_eligible_target_window, is_eligible_target_window_with_pid_policy,
     is_shell_or_system_blacklisted_class, is_valid_window, is_window_cloaked, is_window_fullscreen,
     is_window_maximized, is_window_minimized, is_window_visible, is_windows_11_or_newer,
-    query_window_corner_kind, WindowCornerKind, WindowProcessInfo, LUMAPANE_OVERLAY_CLASS_PREFIX,
+    query_window_corner_kind, show_tray_balloon_notification, WindowCornerKind, WindowProcessInfo,
+    LUMAPANE_OVERLAY_CLASS_PREFIX,
 };
 
 /// Returns the crate semantic version compiled into this binary.

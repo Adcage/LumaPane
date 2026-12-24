@@ -1,31 +1,37 @@
 //! Running application enumeration and 32x32 PNG Base64 icon extraction with strict GDI RAII cleanup.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use lumapane_core::{HwndId, RunningAppInfo};
+use lumapane_core::{HotkeyOwnerCaptureResult, HwndId, RunningAppInfo};
 use png::{BitDepth, ColorType, Encoder};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HBRUSH, HDC, HGDIOBJ,
 };
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, DrawIconEx, GetClassLongPtrW, LoadIconW, SendMessageTimeoutW, DI_NORMAL,
-    GCLP_HICON, GCLP_HICONSM, HICON, ICON_BIG, ICON_SMALL, ICON_SMALL2, IDI_APPLICATION,
-    SMTO_ABORTIFHUNG, WM_GETICON,
+    DestroyIcon, DrawIconEx, EnumWindows, GetClassLongPtrW, GetForegroundWindow, LoadIconW,
+    SendMessageTimeoutW, DI_NORMAL, GCLP_HICON, GCLP_HICONSM, HICON, ICON_BIG, ICON_SMALL,
+    ICON_SMALL2, IDI_APPLICATION, SMTO_ABORTIFHUNG, WM_GETICON,
 };
 
-use crate::dpi::hwnd_from_id;
+use crate::dpi::{hwnd_from_id, id_from_hwnd};
 use crate::window::{
-    enumerate_visible_top_level_windows, get_window_class_name, get_window_process_info,
-    get_window_title, is_valid_window,
+    enumerate_visible_top_level_windows, get_window_class_name, get_window_pid,
+    get_window_process_info, get_window_rect_raw, get_window_title, is_valid_window,
+    is_window_cloaked, is_window_visible, LUMAPANE_OVERLAY_CLASS_PREFIX,
 };
 
 const ICON_SIZE_PX: i32 = 32;
@@ -389,10 +395,271 @@ pub fn enumerate_running_apps(excluded_pid: Option<u32>) -> Vec<RunningAppInfo> 
             class_name,
             title,
             icon_data_url,
+            active_profile_snapshot: None,
         });
     }
 
     apps
+}
+
+/// RAII wrapper for Win32 `CreateToolhelp32Snapshot` handles.
+struct SnapshotHandle(HANDLE);
+
+impl Drop for SnapshotHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            // SAFETY: Handle was returned by `CreateToolhelp32Snapshot` and owned exclusively here.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+fn wide_cstr_to_string(buf: &[u16]) -> String {
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len])
+}
+
+/// Enumerates all currently running process executable names (including hidden tray daemons and
+/// elevated processes) using read-only `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)`.
+#[must_use]
+pub fn enumerate_running_process_names() -> Vec<String> {
+    // SAFETY: Standard read-only Win32 process snapshot requiring no elevation or OpenProcess.
+    let Ok(raw_handle) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return Vec::new();
+    };
+    let handle = SnapshotHandle(raw_handle);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+
+    let mut seen_lower: HashSet<String> = HashSet::new();
+    let mut names = Vec::new();
+
+    // SAFETY: `handle.0` is a valid ToolHelp snapshot and `entry.dwSize` is initialized.
+    if unsafe { Process32FirstW(handle.0, &mut entry) }.is_ok() {
+        loop {
+            let exe = wide_cstr_to_string(&entry.szExeFile);
+            let trimmed = exe.trim();
+            if !trimmed.is_empty() && seen_lower.insert(trimmed.to_ascii_lowercase()) {
+                names.push(trimmed.to_string());
+            }
+            // SAFETY: Iterating next entry from the same valid snapshot.
+            if unsafe { Process32NextW(handle.0, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+
+    names
+}
+
+/// Resolves a process executable name by PID via `CreateToolhelp32Snapshot`, working even across
+/// UIPI boundaries where `OpenProcess` returns `ACCESS_DENIED`.
+#[must_use]
+pub fn resolve_exe_name_by_pid(target_pid: u32) -> Option<String> {
+    if target_pid == 0 {
+        return None;
+    }
+    // SAFETY: Standard read-only Win32 process snapshot.
+    let raw_handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
+    let handle = SnapshotHandle(raw_handle);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+
+    // SAFETY: `handle.0` is valid and `entry.dwSize` is initialized.
+    if unsafe { Process32FirstW(handle.0, &mut entry) }.is_ok() {
+        loop {
+            if entry.th32ProcessID == target_pid {
+                let exe = wide_cstr_to_string(&entry.szExeFile);
+                let trimmed = exe.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+                return None;
+            }
+            // SAFETY: Iterating next entry from the same valid snapshot.
+            if unsafe { Process32NextW(handle.0, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+
+    None
+}
+
+fn is_owner_capture_noise_class(class_name: &str) -> bool {
+    let trimmed = class_name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.starts_with(LUMAPANE_OVERLAY_CLASS_PREFIX) {
+        return true;
+    }
+    matches!(
+        trimmed,
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Progman"
+            | "WorkerW"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "tooltips_class32"
+            | "SysShadow"
+            | "IME"
+            | "MSCTFIME UI"
+            | "CiceroUIWndFrame"
+            | "EdgeUiInputTopWndClass"
+            | "MultitaskingViewFrame"
+    )
+}
+
+struct VisibleSnapshotCtx {
+    excluded_pid: u32,
+    hwnds: Vec<HwndId>,
+}
+
+unsafe extern "system" fn collect_visible_non_excluded_hwnds(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if lparam.0 == 0 {
+        return BOOL(0);
+    }
+    let ctx = &mut *(lparam.0 as *mut VisibleSnapshotCtx);
+    let id = id_from_hwnd(hwnd);
+    if !is_window_visible(id) || is_window_cloaked(id) {
+        return BOOL(1);
+    }
+    if let Some(pid) = get_window_pid(id) {
+        if pid == ctx.excluded_pid {
+            return BOOL(1);
+        }
+    }
+    if let Ok(rect) = get_window_rect_raw(id) {
+        if rect.width() < 16 || rect.height() < 16 {
+            return BOOL(1);
+        }
+    }
+    ctx.hwnds.push(id);
+    BOOL(1)
+}
+
+fn snapshot_external_visible_windows(excluded_pid: u32) -> Vec<HwndId> {
+    let mut ctx = VisibleSnapshotCtx {
+        excluded_pid,
+        hwnds: Vec::new(),
+    };
+    let lparam = LPARAM((&mut ctx as *mut VisibleSnapshotCtx) as isize);
+    // SAFETY: `ctx` lives for the entire synchronous duration of `EnumWindows`.
+    let _ = unsafe { EnumWindows(Some(collect_visible_non_excluded_hwnds), lparam) };
+    ctx.hwnds
+}
+
+fn build_captured_owner_result(hwnd: HwndId, signal: &str) -> Option<HotkeyOwnerCaptureResult> {
+    if !is_valid_window(hwnd) {
+        return None;
+    }
+    let class_name = get_window_class_name(hwnd);
+    if is_owner_capture_noise_class(&class_name) {
+        return None;
+    }
+    let pid = get_window_pid(hwnd)?;
+    let proc_info = get_window_process_info(hwnd);
+    let exe_name = proc_info
+        .as_ref()
+        .map(|info| info.exe_name.clone())
+        .or_else(|| resolve_exe_name_by_pid(pid));
+    let exe_path = proc_info
+        .as_ref()
+        .map(|info| info.exe_path.as_str())
+        .unwrap_or("");
+    let icon_data_url = extract_window_or_exe_icon_data_url(hwnd, exe_path);
+    let title = get_window_title(hwnd);
+    let window_title = if title.trim().is_empty() {
+        None
+    } else {
+        Some(title)
+    };
+
+    Some(HotkeyOwnerCaptureResult {
+        detected: true,
+        exe_name,
+        window_title,
+        class_name: if class_name.is_empty() {
+            None
+        } else {
+            Some(class_name)
+        },
+        pid: Some(pid),
+        icon_data_url,
+        signal: Some(signal.to_string()),
+        message: None,
+    })
+}
+
+/// Observes foreground focus switches and newly appearing visible top-level windows/overlays for
+/// up to `timeout_ms` to identify which external application reacted to a user-pressed hotkey.
+///
+/// Uses only read-only Win32 inspection APIs (`GetForegroundWindow`, `EnumWindows`,
+/// `CreateToolhelp32Snapshot`) with zero global keyboard hooks and zero DLL injection.
+#[must_use]
+pub fn capture_foreground_or_popup_owner(
+    excluded_pid: u32,
+    timeout_ms: u64,
+) -> HotkeyOwnerCaptureResult {
+    let bounded_timeout = Duration::from_millis(timeout_ms.clamp(250, 10_000));
+    let poll_interval = Duration::from_millis(25);
+
+    // SAFETY: `GetForegroundWindow` is a read-only Win32 query.
+    let initial_fg = id_from_hwnd(unsafe { GetForegroundWindow() });
+    let initial_visible: HashSet<isize> = snapshot_external_visible_windows(excluded_pid)
+        .into_iter()
+        .map(|id| id.0)
+        .collect();
+
+    let deadline = Instant::now() + bounded_timeout;
+    while Instant::now() < deadline {
+        thread::sleep(poll_interval);
+
+        // 1. Check for foreground window switch away from our own process.
+        // SAFETY: Read-only Win32 query.
+        let fg = id_from_hwnd(unsafe { GetForegroundWindow() });
+        if fg.0 != 0 && fg != initial_fg {
+            if let Some(pid) = get_window_pid(fg) {
+                if pid != excluded_pid {
+                    if let Some(captured) = build_captured_owner_result(fg, "foreground") {
+                        return captured;
+                    }
+                }
+            }
+        }
+
+        // 2. Check for brand-new visible external popup/overlay windows (e.g. screenshot or GPU overlays).
+        for hwnd in snapshot_external_visible_windows(excluded_pid) {
+            if initial_visible.contains(&hwnd.0) {
+                continue;
+            }
+            if let Some(captured) = build_captured_owner_result(hwnd, "popup") {
+                return captured;
+            }
+        }
+    }
+
+    HotkeyOwnerCaptureResult {
+        detected: false,
+        exe_name: None,
+        window_title: None,
+        class_name: None,
+        pid: None,
+        icon_data_url: None,
+        signal: None,
+        message: Some(
+            "在等待时间内未检测到外部窗口弹出或前台焦点切换。占用该热键的软件可能在后台静默响应（如切歌、静音或后台录屏），请结合上方进程线索或排查系统托盘程序。"
+                .to_string(),
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -439,5 +706,31 @@ mod tests {
         let legacy_norm = normalize_straight_bgra_with_legacy_alpha_fixup(&legacy_raw);
         let legacy_premul = premultiply_straight_bgra(&legacy_norm);
         assert_eq!(legacy_premul, vec![40, 80, 160, 255, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn toolhelp_process_enumeration_and_pid_resolution_include_current_process() {
+        let current_pid = std::process::id();
+        let resolved =
+            resolve_exe_name_by_pid(current_pid).expect("current process PID should resolve");
+        assert!(resolved.to_ascii_lowercase().ends_with(".exe"));
+
+        let names = enumerate_running_process_names();
+        assert!(!names.is_empty());
+        assert!(
+            names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&resolved)),
+            "expected running process list to contain current process {resolved}"
+        );
+    }
+
+    #[test]
+    fn owner_capture_noise_filter_skips_shell_and_lumapane_overlays() {
+        assert!(is_owner_capture_noise_class("Shell_TrayWnd"));
+        assert!(is_owner_capture_noise_class("tooltips_class32"));
+        assert!(is_owner_capture_noise_class("LumaPane.HoverToolbar"));
+        assert!(!is_owner_capture_noise_class("WeChatMainWndForPC"));
+        assert!(!is_owner_capture_noise_class("ScreenClippingHost"));
     }
 }

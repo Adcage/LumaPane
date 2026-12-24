@@ -151,7 +151,7 @@ impl TestWindow {
             "LumaPaneHoverTest",
             title,
             WS_OVERLAPPEDWINDOW,
-            WS_EX_NOACTIVATE,
+            WS_EX_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST,
             bounds,
         )
     }
@@ -590,4 +590,116 @@ fn hover_animator_supports_zero_duration_mid_fade_reversal_and_zero_ledger_disk_
         .expect("disable opacity override");
     animator.poll_with_cursor(inside, 2040, 150, &mut registry);
     assert!(!animator.has_active_animations());
+}
+
+#[test]
+fn hover_opacity_ignores_click_through_ghost_window_and_restores_target_alpha() {
+    let temp = TempDirGuard::new("hover_click_through");
+    let mut registry = WindowStateRegistry::new(temp.ledger_store()).expect("init registry");
+    let win = TestWindow::create_overlapped("HoverGhostWindow", RectI32::new(150, 150, 510, 410));
+
+    registry
+        .set_opacity_alpha(win.id(), 145)
+        .expect("set target alpha");
+    let bounds = get_extended_frame_bounds(win.id()).expect("bounds");
+    let inside = (bounds.left + 60, bounds.top + 60);
+
+    let mut animator = HoverOpacityAnimator::new();
+    // Hover before click-through restores alpha to 255.
+    animator.poll_with_cursor(inside, 100, 0, &mut registry);
+    assert_eq!(win.layered_alpha(), Some(255));
+
+    // Enabling click-through must exempt the ghost window and immediately restore target_alpha (145).
+    registry
+        .set_click_through(win.id(), true)
+        .expect("enable click-through");
+    animator.poll_with_cursor(inside, 140, 0, &mut registry);
+    assert_eq!(win.layered_alpha(), Some(145));
+    assert!(!animator.has_active_animations());
+    assert!(
+        !HoverOpacityAnimator::needs_polling_timer(&registry, true),
+        "polling timer should stop once click-through ghost window has returned to target_alpha"
+    );
+
+    let _ = registry.restore_all_windows();
+}
+
+#[test]
+fn hover_opacity_suppresses_window_while_opacity_slider_preview_is_active() {
+    let temp = TempDirGuard::new("hover_suppressed");
+    let mut registry = WindowStateRegistry::new(temp.ledger_store()).expect("init registry");
+    let win = TestWindow::create_overlapped("HoverSliderWindow", RectI32::new(160, 160, 520, 420));
+
+    registry
+        .set_opacity_alpha(win.id(), 130)
+        .expect("set target alpha");
+    let bounds = get_extended_frame_bounds(win.id()).expect("bounds");
+    let inside = (bounds.left + 50, bounds.top + 50);
+
+    let mut animator = HoverOpacityAnimator::new();
+    // First hover restores to 255 when unsuppressed.
+    animator.poll_with_cursor_and_suppression(inside, 100, 0, None, &mut registry);
+    assert_eq!(win.layered_alpha(), Some(255));
+
+    // Once the Opacity sub-panel suppresses this HWND, alpha immediately previews target_alpha (130)
+    // and stays at updated slider values even while cursor remains inside bounds.
+    animator.poll_with_cursor_and_suppression(inside, 140, 0, Some(win.id()), &mut registry);
+    assert_eq!(win.layered_alpha(), Some(130));
+
+    registry
+        .set_opacity_alpha(win.id(), 175)
+        .expect("simulate slider drag to 175");
+    animator.poll_with_cursor_and_suppression(inside, 180, 150, Some(win.id()), &mut registry);
+    assert_eq!(win.layered_alpha(), Some(175));
+    assert!(!animator.has_active_animations());
+
+    let _ = registry.restore_all_windows();
+}
+
+#[test]
+fn hover_opacity_ignores_window_occluded_by_another_top_level_window() {
+    let temp = TempDirGuard::new("hover_occluded");
+    let mut registry = WindowStateRegistry::new(temp.ledger_store()).expect("init registry");
+
+    let back_win =
+        TestWindow::create_overlapped("HoverBackWindow", RectI32::new(120, 120, 560, 460));
+    let front_win =
+        TestWindow::create_overlapped("HoverFrontOccluding", RectI32::new(220, 200, 520, 420));
+
+    // Ensure front_win sits strictly above back_win in Z-order.
+    unsafe {
+        let _ = SetWindowPos(
+            front_win.hwnd,
+            windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                | SWP_NOACTIVATE,
+        );
+    }
+    pump_messages();
+
+    registry
+        .set_opacity_alpha(back_win.id(), 140)
+        .expect("set target alpha on back window");
+
+    let back_bounds = get_extended_frame_bounds(back_win.id()).expect("back bounds");
+    let front_bounds = get_extended_frame_bounds(front_win.id()).expect("front bounds");
+    let occluded_pt = (front_bounds.left + 40, front_bounds.top + 40);
+    let exposed_pt = (back_bounds.left + 20, back_bounds.top + 20);
+
+    let mut animator = HoverOpacityAnimator::new();
+
+    // Point covered by front_win must NOT trigger hover restore on back_win.
+    animator.poll_with_cursor(occluded_pt, 100, 0, &mut registry);
+    assert_eq!(back_win.layered_alpha(), Some(140));
+
+    // Exposed point on back_win triggers hover restore to 255.
+    animator.poll_with_cursor(exposed_pt, 140, 0, &mut registry);
+    assert_eq!(back_win.layered_alpha(), Some(255));
+
+    let _ = registry.restore_all_windows();
 }

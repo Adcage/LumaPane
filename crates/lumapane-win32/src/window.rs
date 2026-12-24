@@ -19,11 +19,16 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE,
+    NOTIFYICONDATAW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetAncestor, GetClassNameW, GetWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, IsZoomed, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, WS_CAPTION,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    CreateWindowExW, DestroyWindow, EnumWindows, GetAncestor, GetClassNameW, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, LoadIconW, GA_ROOT,
+    GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_MESSAGE, IDI_WARNING, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::dpi::{
@@ -564,6 +569,75 @@ pub fn enumerate_visible_top_level_windows(excluded_pid: Option<u32>) -> Vec<Hwn
 
 const fn rect_from_win32(rect: RECT) -> RectI32 {
     RectI32::new(rect.left, rect.top, rect.right, rect.bottom)
+}
+
+fn copy_utf16_truncated<const N: usize>(src: &str, dst: &mut [u16; N]) {
+    if N == 0 {
+        return;
+    }
+    dst.fill(0);
+    let max_units = N - 1;
+    for (idx, unit) in src.encode_utf16().take(max_units).enumerate() {
+        dst[idx] = unit;
+    }
+}
+
+/// Displays a non-blocking Windows system tray balloon / Action Center warning notification
+/// on a short-lived background helper thread, cleaning up its temporary notify icon after 8 seconds.
+pub fn show_tray_balloon_notification(title: &str, body: &str) {
+    let title_owned = title.to_string();
+    let body_owned = body.to_string();
+
+    let _ = std::thread::Builder::new()
+        .name("lumapane-tray-balloon".to_string())
+        .spawn(move || {
+            let Ok(hwnd) = (unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("LumaPaneTrayNotice"),
+                    WINDOW_STYLE(0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    HWND_MESSAGE,
+                    None,
+                    None,
+                    None,
+                )
+            }) else {
+                return;
+            };
+
+            let mut nid = NOTIFYICONDATAW {
+                cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: hwnd,
+                uID: 0x4C50_0001,
+                uFlags: NIF_ICON | NIF_TIP | NIF_INFO,
+                dwInfoFlags: NIIF_WARNING,
+                ..Default::default()
+            };
+
+            if let Ok(icon) = unsafe { LoadIconW(None, IDI_WARNING) } {
+                nid.hIcon = icon;
+            }
+            copy_utf16_truncated("LumaPane", &mut nid.szTip);
+            copy_utf16_truncated(&title_owned, &mut nid.szInfoTitle);
+            copy_utf16_truncated(&body_owned, &mut nid.szInfo);
+
+            let added = unsafe { Shell_NotifyIconW(NIM_ADD, &nid).as_bool() };
+            if added {
+                std::thread::sleep(std::time::Duration::from_secs(8));
+                unsafe {
+                    let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+                }
+            }
+
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        });
 }
 
 #[cfg(test)]

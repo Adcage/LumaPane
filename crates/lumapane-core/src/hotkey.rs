@@ -498,3 +498,548 @@ fn hotkey_validation_error(message: String) -> CoreError {
         message,
     }
 }
+
+struct KnownHotkeyFingerprint {
+    canonical_upper: &'static str,
+    exe_names_lower: &'static [&'static str],
+    display_name: &'static str,
+    display_name_en: &'static str,
+    guidance: &'static str,
+    guidance_en: &'static str,
+    is_system_reserved: bool,
+}
+
+const KNOWN_HOTKEY_FINGERPRINTS: &[KnownHotkeyFingerprint] = &[
+    // Messaging & screenshot suites
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+A",
+        exe_names_lower: &["wechat.exe", "weixin.exe", "wechatappex.exe"],
+        display_name: "微信",
+        display_name_en: "WeChat",
+        guidance: "默认「截取屏幕」快捷键；可在 微信 → 设置 → 快捷键 中修改或关闭",
+        guidance_en: "Default screenshot hotkey; change in WeChat → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+ALT+W",
+        exe_names_lower: &["wechat.exe", "weixin.exe"],
+        display_name: "微信",
+        display_name_en: "WeChat",
+        guidance: "默认「打开微信」快捷键；可在 微信 → 设置 → 快捷键 中修改",
+        guidance_en: "Default show-window hotkey; change in WeChat → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+ALT+A",
+        exe_names_lower: &["qq.exe", "qqnt.exe"],
+        display_name: "QQ",
+        display_name_en: "QQ",
+        guidance: "默认「QQ 截图」快捷键；可在 QQ → 设置 → 热键 中修改或取消",
+        guidance_en: "Default screenshot hotkey; change in QQ → Settings → Hotkeys",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+ALT+Z",
+        exe_names_lower: &["qq.exe", "qqnt.exe"],
+        display_name: "QQ",
+        display_name_en: "QQ",
+        guidance: "默认「提取消息」快捷键；可在 QQ → 设置 → 热键 中修改或取消",
+        guidance_en: "Default retrieve-message hotkey; change in QQ → Settings → Hotkeys",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+A",
+        exe_names_lower: &["wxwork.exe"],
+        display_name: "企业微信",
+        display_name_en: "WeCom",
+        guidance: "默认截图快捷键；可在 企业微信 → 设置 → 快捷键 中修改",
+        guidance_en: "Default screenshot hotkey; change in WeCom → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+SHIFT+A",
+        exe_names_lower: &["wxwork.exe"],
+        display_name: "企业微信",
+        display_name_en: "WeCom",
+        guidance: "默认截图快捷键；可在 企业微信 → 设置 → 快捷键 中修改",
+        guidance_en: "Default screenshot hotkey; change in WeCom → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+SHIFT+A",
+        exe_names_lower: &["dingtalk.exe"],
+        display_name: "钉钉",
+        display_name_en: "DingTalk",
+        guidance: "默认截图快捷键；可在 钉钉 → 设置 → 快捷键 中修改",
+        guidance_en: "Default screenshot hotkey; change in DingTalk → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+A",
+        exe_names_lower: &["dingtalk.exe"],
+        display_name: "钉钉",
+        display_name_en: "DingTalk",
+        guidance: "默认截图快捷键；可在 钉钉 → 设置 → 快捷键 中修改",
+        guidance_en: "Default screenshot hotkey; change in DingTalk → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+SHIFT+A",
+        exe_names_lower: &["feishu.exe", "lark.exe"],
+        display_name: "飞书",
+        display_name_en: "Feishu / Lark",
+        guidance: "默认截图快捷键；可在 飞书 → 设置 → 快捷键 中修改",
+        guidance_en: "Default screenshot hotkey; change in Feishu/Lark → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+A",
+        exe_names_lower: &["feishu.exe", "lark.exe"],
+        display_name: "飞书",
+        display_name_en: "Feishu / Lark",
+        guidance: "常见截图快捷键；可在 飞书 → 设置 → 快捷键 中检查",
+        guidance_en: "Common screenshot shortcut; inspect in Feishu/Lark → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    // GPU overlays & capture tools
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+Z",
+        exe_names_lower: &[
+            "nvidia overlay.exe",
+            "nvidia share.exe",
+            "nvidia app.exe",
+            "nvcontainer.exe",
+        ],
+        display_name: "NVIDIA App / GeForce Experience",
+        display_name_en: "NVIDIA App / GeForce Experience",
+        guidance: "默认游戏内浮层快捷键；按 Alt+Z 打开浮层 → 设置 → 快捷键 修改或关闭",
+        guidance_en: "Default in-game overlay shortcut; open overlay (Alt+Z) → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+R",
+        exe_names_lower: &[
+            "nvidia overlay.exe",
+            "nvidia share.exe",
+            "nvidia app.exe",
+            "nvcontainer.exe",
+        ],
+        display_name: "NVIDIA App / GeForce Experience",
+        display_name_en: "NVIDIA App / GeForce Experience",
+        guidance: "默认性能统计浮层快捷键；可在 NVIDIA 浮层 → 设置 → 快捷键 中修改",
+        guidance_en: "Default performance overlay shortcut; change in NVIDIA overlay → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+F1",
+        exe_names_lower: &["nvidia overlay.exe", "nvidia share.exe", "nvcontainer.exe"],
+        display_name: "NVIDIA App / GeForce Experience",
+        display_name_en: "NVIDIA App / GeForce Experience",
+        guidance: "默认截屏快捷键；可在 NVIDIA 浮层 → 设置 → 快捷键 中修改",
+        guidance_en: "Default screenshot shortcut; change in NVIDIA overlay → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+F9",
+        exe_names_lower: &["nvidia overlay.exe", "nvidia share.exe", "nvcontainer.exe"],
+        display_name: "NVIDIA App / GeForce Experience",
+        display_name_en: "NVIDIA App / GeForce Experience",
+        guidance: "默认录制开关快捷键；可在 NVIDIA 浮层 → 设置 → 快捷键 中修改",
+        guidance_en: "Default recording toggle; change in NVIDIA overlay → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+F10",
+        exe_names_lower: &["nvidia overlay.exe", "nvidia share.exe", "nvcontainer.exe"],
+        display_name: "NVIDIA App / GeForce Experience",
+        display_name_en: "NVIDIA App / GeForce Experience",
+        guidance: "默认即时重放保存快捷键；可在 NVIDIA 浮层 → 设置 → 快捷键 中修改",
+        guidance_en: "Default Instant Replay save shortcut; change in NVIDIA overlay settings",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+R",
+        exe_names_lower: &["radeonsoftware.exe", "amdrsserv.exe", "amdow.exe"],
+        display_name: "AMD Software: Adrenalin Edition",
+        display_name_en: "AMD Software: Adrenalin Edition",
+        guidance: "默认打开覆盖层快捷键；可在 AMD Software → 设置 → 热键 中关闭或修改",
+        guidance_en: "Default overlay toggle; change in AMD Software → Settings → Hotkeys",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+Z",
+        exe_names_lower: &["radeonsoftware.exe", "amdrsserv.exe", "amdow.exe"],
+        display_name: "AMD Software: Adrenalin Edition",
+        display_name_en: "AMD Software: Adrenalin Edition",
+        guidance: "默认侧边栏覆盖层快捷键；可在 AMD Software → 设置 → 热键 中修改",
+        guidance_en: "Default sidebar overlay shortcut; change in AMD Software → Settings → Hotkeys",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+I",
+        exe_names_lower: &["arccontrol.exe", "arccontrolassist.exe"],
+        display_name: "Intel Arc Control",
+        display_name_en: "Intel Arc Control",
+        guidance: "默认显卡控制浮层快捷键；可在 Intel Arc Control 设置中修改",
+        guidance_en: "Default Arc overlay shortcut; change in Intel Arc Control settings",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "WIN+G",
+        exe_names_lower: &["gamebar.exe", "gamebarftserver.exe"],
+        display_name: "Xbox Game Bar",
+        display_name_en: "Xbox Game Bar",
+        guidance: "系统游戏栏快捷键；可在 Windows 设置 → 游戏 → Game Bar 中关闭",
+        guidance_en: "Default Game Bar shortcut; disable in Windows Settings → Gaming → Game Bar",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+WIN+R",
+        exe_names_lower: &["gamebar.exe", "gamebarftserver.exe"],
+        display_name: "Xbox Game Bar",
+        display_name_en: "Xbox Game Bar",
+        guidance: "游戏栏录屏快捷键；可在 Xbox Game Bar → 设置 → 快捷方式 中修改",
+        guidance_en: "Default recording shortcut; change in Xbox Game Bar → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    // Screenshot & productivity launchers
+    KnownHotkeyFingerprint {
+        canonical_upper: "F1",
+        exe_names_lower: &["snipaste.exe"],
+        display_name: "Snipaste",
+        display_name_en: "Snipaste",
+        guidance: "默认截屏快捷键；可在 Snipaste → 首选项 → 控制 中修改",
+        guidance_en: "Default snip shortcut; change in Snipaste → Preferences → Control",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "F3",
+        exe_names_lower: &["snipaste.exe"],
+        display_name: "Snipaste",
+        display_name_en: "Snipaste",
+        guidance: "默认贴图快捷键；可在 Snipaste → 首选项 → 控制 中修改",
+        guidance_en: "Default paste-image shortcut; change in Snipaste → Preferences → Control",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "F1",
+        exe_names_lower: &["pixpin.exe"],
+        display_name: "PixPin",
+        display_name_en: "PixPin",
+        guidance: "常见截图快捷键；可在 PixPin → 设置 → 快捷键 中修改",
+        guidance_en: "Common capture shortcut; change in PixPin → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+SPACE",
+        exe_names_lower: &[
+            "powertoys.exe",
+            "powertoys.powerlauncher.exe",
+            "powertoys.cmdpalui.exe",
+        ],
+        display_name: "Microsoft PowerToys",
+        display_name_en: "Microsoft PowerToys",
+        guidance: "PowerToys Run 默认唤起键；可在 PowerToys → PowerToys Run 中修改",
+        guidance_en: "Default PowerToys Run shortcut; change in PowerToys → PowerToys Run",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+WIN+T",
+        exe_names_lower: &["powertoys.exe", "powertoys.alwaysontop.exe"],
+        display_name: "Microsoft PowerToys (Always On Top)",
+        display_name_en: "Microsoft PowerToys (Always On Top)",
+        guidance: "PowerToys 始终置顶默认热键；可在 PowerToys → 始终置顶 中修改或关闭",
+        guidance_en: "Default Always On Top shortcut; change in PowerToys → Always On Top",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "SHIFT+WIN+C",
+        exe_names_lower: &["powertoys.exe", "powertoys.colorpickerui.exe"],
+        display_name: "Microsoft PowerToys (Color Picker)",
+        display_name_en: "Microsoft PowerToys (Color Picker)",
+        guidance: "颜色选择器默认热键；可在 PowerToys → 颜色选择器 中修改",
+        guidance_en: "Default Color Picker shortcut; change in PowerToys → Color Picker",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+SPACE",
+        exe_names_lower: &["utools.exe"],
+        display_name: "uTools",
+        display_name_en: "uTools",
+        guidance: "默认呼出搜索框快捷键；可在 uTools → 偏好设置 → 呼出快捷键 中修改",
+        guidance_en: "Default launcher hotkey; change in uTools → Preferences",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+SPACE",
+        exe_names_lower: &["flow.launcher.exe", "wox.exe"],
+        display_name: "Flow Launcher / Wox",
+        display_name_en: "Flow Launcher / Wox",
+        guidance: "默认呼出搜索框快捷键；可在启动器设置 → 热键中修改",
+        guidance_en: "Default launcher hotkey; change in Launcher Settings → Hotkey",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+SPACE",
+        exe_names_lower: &["everything.exe"],
+        display_name: "Everything",
+        display_name_en: "Everything",
+        guidance: "常见呼出搜索热键；可在 Everything → 工具 → 选项 → 快捷键 中检查",
+        guidance_en: "Common search hotkey; inspect in Everything → Options → Keyboard",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+BACKQUOTE",
+        exe_names_lower: &["ditto.exe"],
+        display_name: "Ditto 剪贴板",
+        display_name_en: "Ditto Clipboard",
+        guidance: "默认唤出剪贴板历史热键；可在 Ditto → 选项 → 快捷键 中修改",
+        guidance_en: "Default clipboard history hotkey; change in Ditto → Options → Keyboard Shortcuts",
+        is_system_reserved: false,
+    },
+    // Music players & translators
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+ALT+P",
+        exe_names_lower: &["cloudmusic.exe"],
+        display_name: "网易云音乐",
+        display_name_en: "NetEase Cloud Music",
+        guidance: "默认全局播放/暂停快捷键；可在 网易云音乐 → 设置 → 快捷键 中关闭全局快捷键",
+        guidance_en: "Default global play/pause shortcut; change in NetEase Cloud Music → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+ALT+D",
+        exe_names_lower: &["cloudmusic.exe"],
+        display_name: "网易云音乐",
+        display_name_en: "NetEase Cloud Music",
+        guidance: "默认桌面歌词开关快捷键；可在 网易云音乐 → 设置 → 快捷键 中修改",
+        guidance_en: "Default desktop lyrics toggle; change in NetEase Cloud Music → Settings → Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+ALT+LEFT",
+        exe_names_lower: &["cloudmusic.exe", "qqmusic.exe", "kugou.exe"],
+        display_name: "音乐播放器（网易云 / QQ 音乐 / 酷狗）",
+        display_name_en: "Music Player (NetEase / QQ Music / KuGou)",
+        guidance: "默认全局「上一首」快捷键；可在播放器 设置 → 全局快捷键 中关闭",
+        guidance_en: "Default global previous-track hotkey; disable in player Settings → Global Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "CTRL+ALT+RIGHT",
+        exe_names_lower: &["cloudmusic.exe", "qqmusic.exe", "kugou.exe"],
+        display_name: "音乐播放器（网易云 / QQ 音乐 / 酷狗）",
+        display_name_en: "Music Player (NetEase / QQ Music / KuGou)",
+        guidance: "默认全局「下一首」快捷键；可在播放器 设置 → 全局快捷键 中关闭",
+        guidance_en: "Default global next-track hotkey; disable in player Settings → Global Shortcuts",
+        is_system_reserved: false,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "ALT+X",
+        exe_names_lower: &["pot.exe", "youdaodict.exe", "bob.exe", "deepl.exe"],
+        display_name: "划词翻译工具",
+        display_name_en: "Translation Utility",
+        guidance: "常见划词/截图翻译快捷键；可在对应翻译软件的快捷键设置中修改",
+        guidance_en: "Common translation shortcut; check the translator app's hotkey settings",
+        is_system_reserved: false,
+    },
+    // Windows built-in OS reserved shortcuts
+    KnownHotkeyFingerprint {
+        canonical_upper: "SHIFT+WIN+S",
+        exe_names_lower: &[],
+        display_name: "Windows 系统截图工具",
+        display_name_en: "Windows Snipping Tool",
+        guidance: "Windows 系统保留热键，建议改用其他组合键",
+        guidance_en: "Reserved by Windows OS; choose a different shortcut",
+        is_system_reserved: true,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "WIN+L",
+        exe_names_lower: &[],
+        display_name: "Windows 系统锁屏",
+        display_name_en: "Windows Lock Screen",
+        guidance: "Windows 系统保留热键，不可覆盖，请换用其他组合键",
+        guidance_en: "Reserved by Windows OS and cannot be overridden",
+        is_system_reserved: true,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "WIN+D",
+        exe_names_lower: &[],
+        display_name: "Windows 显示桌面",
+        display_name_en: "Windows Show Desktop",
+        guidance: "Windows 系统保留热键，请换用其他组合键",
+        guidance_en: "Reserved by Windows OS; choose another shortcut",
+        is_system_reserved: true,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "WIN+E",
+        exe_names_lower: &[],
+        display_name: "Windows 文件资源管理器",
+        display_name_en: "Windows File Explorer",
+        guidance: "Windows 系统保留热键，请换用其他组合键",
+        guidance_en: "Reserved by Windows OS; choose another shortcut",
+        is_system_reserved: true,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "WIN+R",
+        exe_names_lower: &[],
+        display_name: "Windows 运行对话框",
+        display_name_en: "Windows Run Dialog",
+        guidance: "Windows 系统保留热键，请换用其他组合键",
+        guidance_en: "Reserved by Windows OS; choose another shortcut",
+        is_system_reserved: true,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "WIN+V",
+        exe_names_lower: &[],
+        display_name: "Windows 剪贴板历史",
+        display_name_en: "Windows Clipboard History",
+        guidance: "Windows 系统保留热键，请换用其他组合键",
+        guidance_en: "Reserved by Windows OS; choose another shortcut",
+        is_system_reserved: true,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "WIN+S",
+        exe_names_lower: &[],
+        display_name: "Windows 搜索",
+        display_name_en: "Windows Search",
+        guidance: "Windows 系统保留热键，请换用其他组合键",
+        guidance_en: "Reserved by Windows OS; choose another shortcut",
+        is_system_reserved: true,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "WIN+I",
+        exe_names_lower: &[],
+        display_name: "Windows 系统设置",
+        display_name_en: "Windows Settings",
+        guidance: "Windows 系统保留热键，请换用其他组合键",
+        guidance_en: "Reserved by Windows OS; choose another shortcut",
+        is_system_reserved: true,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "WIN+SPACE",
+        exe_names_lower: &[],
+        display_name: "Windows 输入法切换",
+        display_name_en: "Windows Input Method Switcher",
+        guidance: "Windows 系统保留热键，请换用其他组合键",
+        guidance_en: "Reserved by Windows OS; choose another shortcut",
+        is_system_reserved: true,
+    },
+    KnownHotkeyFingerprint {
+        canonical_upper: "F12",
+        exe_names_lower: &[],
+        display_name: "Windows 调试器保留键",
+        display_name_en: "Windows Debugger Reserved Key",
+        guidance: "Windows 内核默认将单独 F12 保留给调试器，建议加修饰键（如 Ctrl+Alt+F12）",
+        guidance_en: "Bare F12 is reserved for the Windows debugger; add modifiers (e.g. Ctrl+Alt+F12)",
+        is_system_reserved: true,
+    },
+];
+
+/// Matches a normalized canonical shortcut string against live running process executable names
+/// and Windows OS reserved shortcuts to infer likely conflict owners without kernel drivers or hooks.
+#[must_use]
+pub fn match_likely_hotkey_owners(
+    canonical: &str,
+    running_exes: &[String],
+) -> Vec<crate::protocol::HotkeyConflictCandidate> {
+    let trimmed = canonical.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let canonical_upper = match parse_and_normalize_hotkey(trimmed) {
+        Ok(Some(parsed)) => parsed.canonical.to_ascii_uppercase(),
+        _ => trimmed.to_ascii_uppercase(),
+    };
+
+    // Map lowercase executable name -> first observed original-cased executable name.
+    let mut running_map: BTreeMap<String, String> = BTreeMap::new();
+    for raw_exe in running_exes {
+        let exe = raw_exe.trim();
+        if exe.is_empty() {
+            continue;
+        }
+        let lower = exe.to_ascii_lowercase();
+        running_map.entry(lower).or_insert_with(|| exe.to_string());
+    }
+
+    let mut matches = Vec::new();
+    let mut seen_keys: std::collections::HashSet<(String, Option<String>)> =
+        std::collections::HashSet::new();
+
+    for entry in KNOWN_HOTKEY_FINGERPRINTS {
+        if entry.canonical_upper != canonical_upper {
+            continue;
+        }
+
+        if entry.is_system_reserved {
+            let dedup_key = (entry.display_name.to_string(), None);
+            if seen_keys.insert(dedup_key) {
+                matches.push(crate::protocol::HotkeyConflictCandidate {
+                    display_name: entry.display_name.to_string(),
+                    display_name_en: entry.display_name_en.to_string(),
+                    exe_name: None,
+                    guidance: entry.guidance.to_string(),
+                    guidance_en: entry.guidance_en.to_string(),
+                    is_system_reserved: true,
+                });
+            }
+            continue;
+        }
+
+        for expected_exe in entry.exe_names_lower {
+            if let Some(actual_exe) = running_map.get(*expected_exe) {
+                let dedup_key = (entry.display_name.to_string(), Some(actual_exe.to_ascii_lowercase()));
+                if seen_keys.insert(dedup_key) {
+                    matches.push(crate::protocol::HotkeyConflictCandidate {
+                        display_name: entry.display_name.to_string(),
+                        display_name_en: entry.display_name_en.to_string(),
+                        exe_name: Some(actual_exe.clone()),
+                        guidance: entry.guidance.to_string(),
+                        guidance_en: entry.guidance_en.to_string(),
+                        is_system_reserved: false,
+                    });
+                }
+                break;
+            }
+        }
+    }
+
+    matches
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn matches_only_actually_running_processes_and_system_reserved_keys() {
+        // When WeChat.exe is running, Alt+A identifies WeChat with preserved casing.
+        let running = vec![
+            "WeChat.exe".to_string(),
+            "notepad.exe".to_string(),
+            "RadeonSoftware.exe".to_string(),
+        ];
+        let alt_a = match_likely_hotkey_owners("Alt+A", &running);
+        assert_eq!(alt_a.len(), 1);
+        assert_eq!(alt_a[0].display_name, "微信");
+        assert_eq!(alt_a[0].exe_name.as_deref(), Some("WeChat.exe"));
+        assert!(!alt_a[0].is_system_reserved);
+
+        // On an AMD machine (RadeonSoftware.exe running, no NVIDIA), Alt+Z reports AMD, not NVIDIA.
+        let alt_z = match_likely_hotkey_owners("Alt+Z", &running);
+        assert_eq!(alt_z.len(), 1);
+        assert!(alt_z[0].display_name.contains("AMD"));
+        assert_eq!(alt_z[0].exe_name.as_deref(), Some("RadeonSoftware.exe"));
+
+        // Unknown shortcut with no matching running process returns empty (no guessing).
+        let unknown = match_likely_hotkey_owners("Ctrl+Alt+F7", &running);
+        assert!(unknown.is_empty());
+
+        // Windows OS reserved shortcut matches regardless of running user processes.
+        let win_shift_s = match_likely_hotkey_owners("Win+Shift+S", &[]);
+        assert_eq!(win_shift_s.len(), 1);
+        assert!(win_shift_s[0].is_system_reserved);
+        assert_eq!(win_shift_s[0].exe_name, None);
+    }
+}
