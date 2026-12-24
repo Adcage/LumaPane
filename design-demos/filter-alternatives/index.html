@@ -1,0 +1,1606 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LumaPane 护眼滤镜与聚光灯专注模式原型 Demo</title>
+  <style>
+    :root {
+      --bg-app: #f2f5fa;
+      --surface: rgba(255, 255, 255, 0.9);
+      --surface-solid: #ffffff;
+      --surface-muted: #eef2f7;
+      --text-primary: #141923;
+      --text-secondary: #4e5969;
+      --text-muted: #7c8798;
+      --border: rgba(15, 23, 42, 0.1);
+      --accent: #0067c0;
+      --accent-soft: rgba(0, 103, 192, 0.1);
+      --purple: #7c3aed;
+      --purple-soft: rgba(124, 58, 237, 0.1);
+      --success: #0f7b0f;
+      --success-soft: rgba(15, 123, 15, 0.1);
+      --shadow-card: 0 10px 30px rgba(15, 23, 42, 0.08);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top left, #e8eef9 0%, #f4f6fa 48%, #edf1f7 100%);
+      color: var(--text-primary);
+      padding: 18px 20px 26px;
+    }
+
+    .header {
+      max-width: 1340px;
+      margin: 0 auto 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    .title-group p {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .preset-combo-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .combo-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text-secondary);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 550;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .combo-btn:hover {
+      border-color: rgba(0, 103, 192, 0.35);
+      color: var(--text-primary);
+    }
+
+    .combo-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(0, 103, 192, 0.24);
+    }
+
+    .layout {
+      max-width: 1340px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 390px;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 1100px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+
+    /* Stage */
+    .stage-shell {
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+    }
+
+    .stage-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: #f8fafd;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .stage-toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .mini-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text-secondary);
+      border-radius: 7px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+
+    .mini-btn:hover { background: #f0f4f9; color: var(--text-primary); }
+    .mini-btn.active {
+      background: var(--accent-soft);
+      border-color: rgba(0, 103, 192, 0.35);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .desktop-stage {
+      position: relative;
+      height: 620px;
+      overflow: hidden;
+      user-select: none;
+      cursor: default;
+    }
+
+    /* Wallpapers */
+    .wallpaper {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+
+    .wallpaper.bloom {
+      background:
+        radial-gradient(circle at 18% 25%, rgba(56, 189, 248, 0.85), transparent 46%),
+        radial-gradient(circle at 82% 20%, rgba(168, 85, 247, 0.78), transparent 44%),
+        radial-gradient(circle at 75% 84%, rgba(251, 146, 60, 0.75), transparent 48%),
+        radial-gradient(circle at 22% 82%, rgba(34, 197, 94, 0.65), transparent 45%),
+        linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #172554 100%);
+    }
+
+    .wallpaper.photo {
+      background:
+        linear-gradient(180deg, rgba(14, 116, 144, 0.2), rgba(15, 23, 42, 0.35)),
+        radial-gradient(circle at 72% 28%, #fde047 0%, #fb923c 20%, transparent 45%),
+        linear-gradient(160deg, #0ea5e9 0%, #2563eb 38%, #065f46 72%, #14532d 100%);
+    }
+
+    .wallpaper.grid {
+      background-color: #111827;
+      background-image:
+        linear-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.12) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+
+    /* Secondary VS Code Window (clickable for Auto-Dim Inactive / Z-order focus) */
+    .app-window {
+      position: absolute;
+      border-radius: 12px;
+      overflow: hidden;
+      transition: box-shadow 0.18s ease;
+    }
+
+    .win-secondary {
+      left: 28px;
+      top: 108px;
+      width: 440px;
+      height: 430px;
+      z-index: 4;
+      background: #1e1e1e;
+      color: #d4d4d4;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.12);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .win-secondary.is-focused {
+      z-index: 12;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), 0 0 0 1.5px rgba(96, 165, 250, 0.65);
+    }
+
+    .sec-titlebar {
+      height: 34px;
+      padding: 0 12px;
+      background: #252526;
+      border-bottom: 1px solid #333;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #cccccc;
+      cursor: grab;
+    }
+
+    .sec-titlebar:active { cursor: grabbing; }
+
+    .sec-code {
+      padding: 14px 16px;
+      font-family: Consolas, "Cascadia Code", monospace;
+      font-size: 12px;
+      line-height: 1.65;
+      overflow: hidden;
+      flex: 1;
+    }
+
+    .sec-code .kw { color: #569cd6; }
+    .sec-code .fn { color: #dcdcaa; }
+    .sec-code .str { color: #ce9178; }
+    .sec-code .cm { color: #6a9955; }
+    .sec-code .ty { color: #4ec9b0; }
+
+    /* Dim layer sitting between inactive windows (z=4) and active focused window (z=12) */
+    .between-windows-dim {
+      position: absolute;
+      inset: 0;
+      z-index: 8;
+      pointer-events: none;
+      background: rgba(5, 8, 16, 0);
+      transition: background 0.18s ease, backdrop-filter 0.18s ease;
+    }
+
+    /* Primary Target Window */
+    .win-primary {
+      left: 220px;
+      top: 72px;
+      width: 590px;
+      height: 460px;
+      z-index: 4;
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.25);
+    }
+
+    .win-primary.is-focused {
+      z-index: 12;
+      box-shadow: 0 26px 64px rgba(0, 0, 0, 0.45), 0 0 0 1.5px rgba(96, 165, 250, 0.55);
+    }
+
+    .win-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background: #ffffff;
+      color: #1f2328;
+      display: flex;
+      flex-direction: column;
+      transition: filter 0.14s ease, background 0.14s ease, opacity 0.14s ease;
+    }
+
+    .win-titlebar {
+      height: 36px;
+      padding: 0 14px;
+      background: #f3f5f8;
+      border-bottom: 1px solid #e5e7eb;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+      flex-shrink: 0;
+      cursor: grab;
+    }
+
+    .win-titlebar:active { cursor: grabbing; }
+
+    .win-controls {
+      display: flex;
+      gap: 8px;
+      color: #6b7280;
+      font-size: 12px;
+    }
+
+    .win-body {
+      padding: 15px 16px;
+      display: grid;
+      grid-template-columns: 1fr 192px;
+      gap: 14px;
+      overflow: hidden;
+      flex: 1;
+    }
+
+    .doc-col h2 {
+      margin: 0 0 7px;
+      font-size: 15px;
+      color: #111827;
+    }
+
+    .doc-col p {
+      margin: 0 0 9px;
+      font-size: 12.5px;
+      line-height: 1.62;
+      color: #374151;
+    }
+
+    .doc-link {
+      color: #0969da;
+      text-decoration: underline;
+      font-weight: 500;
+    }
+
+    .code-snippet {
+      margin: 9px 0;
+      padding: 9px 11px;
+      border-radius: 8px;
+      background: #f6f8fa;
+      border: 1px solid #d0d7de;
+      font-family: Consolas, "Cascadia Code", monospace;
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: #24292f;
+    }
+
+    .code-snippet .c-kw { color: #cf222e; font-weight: 600; }
+    .code-snippet .c-fn { color: #8250df; }
+    .code-snippet .c-str { color: #0a3069; }
+
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+      align-items: center;
+    }
+
+    .app-btn-primary {
+      background: #0067c0;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .app-btn-ghost {
+      background: #f3f4f6;
+      color: #1f2937;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      padding: 5px 11px;
+      font-size: 12px;
+    }
+
+    .live-ticker {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: #4b5563;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ticker-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #10b981;
+      display: inline-block;
+    }
+
+    .media-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .photo-card {
+      border-radius: 10px;
+      border: 1px solid #e5e7eb;
+      overflow: hidden;
+      background: #f9fafb;
+    }
+
+    .photo-card .cap {
+      padding: 7px 9px;
+      font-size: 11px;
+      color: #4b5563;
+    }
+
+    .mono-card {
+      border-radius: 10px;
+      border: 1px solid #e5e7eb;
+      padding: 9px;
+      background: #ffffff;
+    }
+
+    .mono-card-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      margin-bottom: 5px;
+      color: #111827;
+    }
+
+    /* Smart Dark Mode class */
+    .win-inner.is-smart-dark {
+      background: #1c1f26;
+      color: #e2e8f0;
+    }
+    .win-inner.is-smart-dark .win-titlebar {
+      background: #252932;
+      border-bottom-color: #323846;
+      color: #f1f5f9;
+    }
+    .win-inner.is-smart-dark h2,
+    .win-inner.is-smart-dark .mono-card-title { color: #f8fafc; }
+    .win-inner.is-smart-dark p,
+    .win-inner.is-smart-dark .live-ticker { color: #cbd5e1; }
+    .win-inner.is-smart-dark .doc-link { color: #60a5fa; }
+    .win-inner.is-smart-dark .code-snippet {
+      background: #15181e;
+      border-color: #2f3542;
+      color: #e2e8f0;
+    }
+    .win-inner.is-smart-dark .code-snippet .c-kw { color: #fb7185; }
+    .win-inner.is-smart-dark .code-snippet .c-fn { color: #c084fc; }
+    .win-inner.is-smart-dark .code-snippet .c-str { color: #7dd3fc; }
+    .win-inner.is-smart-dark .app-btn-ghost {
+      background: #2a2f3a;
+      border-color: #3f4654;
+      color: #e2e8f0;
+    }
+    .win-inner.is-smart-dark .photo-card,
+    .win-inner.is-smart-dark .mono-card {
+      background: #232730;
+      border-color: #323846;
+    }
+    .win-inner.is-smart-dark .photo-card .cap { color: #cbd5e1; }
+
+    /* Paper / E-Ink tint overlay inside target window */
+    .win-tint-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 8;
+      display: none;
+    }
+
+    /* Window-scoped spotlight overlay */
+    .window-spotlight-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 15;
+      display: none;
+    }
+
+    /* Desktop-scoped spotlight overlay (covers entire desktop stage) */
+    .desktop-spotlight-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 22;
+      display: none;
+    }
+
+    /* Presentation pulse ring animation */
+    .pulse-ring {
+      position: absolute;
+      border-radius: 50%;
+      border: 2.5px solid #38bdf8;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.75);
+      pointer-events: none;
+      z-index: 24;
+      transform: translate(-50%, -50%) scale(0.75);
+      opacity: 0;
+    }
+
+    .pulse-ring.animate {
+      animation: pulseExpand 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    @keyframes pulseExpand {
+      0% { transform: translate(-50%, -50%) scale(0.65); opacity: 0.95; }
+      100% { transform: translate(-50%, -50%) scale(1.45); opacity: 0; }
+    }
+
+    /* Hover Toolbar Pill */
+    .hover-pill {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(24, 28, 36, 0.88);
+      backdrop-filter: blur(12px);
+      color: #f3f4f6;
+      font-size: 11px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      white-space: nowrap;
+    }
+
+    .pill-chip {
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #d1d5db;
+    }
+
+    .pill-chip.on-filter {
+      background: #0078d4;
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .pill-chip.on-spot {
+      background: #7c3aed;
+      color: #fff;
+      font-weight: 600;
+    }
+
+    /* Split original comparison */
+    .original-peek-mask {
+      position: absolute;
+      inset: 0;
+      z-index: 16;
+      pointer-events: none;
+      display: none;
+      overflow: hidden;
+      border-right: 2px dashed rgba(255, 255, 255, 0.95);
+      box-shadow: 2px 0 12px rgba(0, 0, 0, 0.25);
+    }
+
+    .original-peek-badge {
+      position: absolute;
+      top: 44px;
+      left: 12px;
+      background: rgba(15, 23, 42, 0.85);
+      color: #fff;
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+
+    .stage-status-bar {
+      position: absolute;
+      bottom: 12px;
+      left: 14px;
+      right: 14px;
+      z-index: 30;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      gap: 10px;
+    }
+
+    .status-pill {
+      background: rgba(15, 23, 42, 0.82);
+      color: #f8fafc;
+      font-size: 11.5px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    /* Right Control Panel */
+    .panel {
+      background: var(--surface);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+
+    .panel-card {
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 13px;
+    }
+
+    .panel-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .panel-card-head h3 {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 650;
+    }
+
+    .layer-badge {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+
+    .badge-blue { background: var(--accent-soft); color: var(--accent); }
+    .badge-purple { background: var(--purple-soft); color: var(--purple); }
+    .badge-green { background: var(--success-soft); color: var(--success); }
+
+    .panel-desc {
+      margin: 0 0 10px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+    }
+
+    .chip-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .choice-chip {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text-secondary);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+
+    .choice-chip:hover {
+      border-color: rgba(0, 103, 192, 0.3);
+      color: var(--text-primary);
+    }
+
+    .choice-chip.active {
+      background: var(--accent-soft);
+      border-color: rgba(0, 103, 192, 0.42);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .choice-chip.active-purple {
+      background: var(--purple-soft);
+      border-color: rgba(124, 58, 237, 0.42);
+      color: var(--purple);
+      font-weight: 600;
+    }
+
+    .controls-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .control-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .control-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 550;
+      color: var(--text-primary);
+    }
+
+    .control-val {
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+
+    .control-val.purple { color: var(--purple); }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .purple-range { accent-color: var(--purple) !important; }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      padding: 6px 0 2px;
+    }
+
+    .action-btn {
+      appearance: none;
+      width: 100%;
+      border: 1px solid rgba(124, 58, 237, 0.35);
+      background: var(--purple-soft);
+      color: var(--purple);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 4px;
+      transition: all 0.14s ease;
+    }
+
+    .action-btn:hover { background: rgba(124, 58, 237, 0.16); }
+
+    .arch-note {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--surface-muted);
+      font-size: 11.5px;
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+
+    .arch-note strong { color: var(--text-primary); }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title-group">
+      <h1>LumaPane 护眼与专注（Filters &amp; Focus）完整体验原型</h1>
+      <p>底层正交双层架构：Layer 1A 着色器组（暗黑 / 墨水屏 / 纸感 / 降亮，支持同窗任意多选叠加）与 Layer 1B 真·亚克力互斥；Layer 2 聚光灯（单窗/全桌面）可全量叠加。</p>
+    </div>
+
+    <div class="preset-combo-bar" id="combo-presets">
+      <button type="button" class="combo-btn active" data-combo="paper-ruler">推荐：纸感护眼 + 阅读尺</button>
+      <button type="button" class="combo-btn" data-combo="kindle-combo">电子纸：纸感 + 墨水屏 + 自动压暗</button>
+      <button type="button" class="combo-btn" data-combo="night-amber">夜读：暗黑 + 纸感暖色 + 降亮</button>
+      <button type="button" class="combo-btn" data-combo="dark-circle">专注：暗黑 + 圆形聚焦</button>
+      <button type="button" class="combo-btn" data-combo="acrylic-off">通透：真·亚克力半透</button>
+      <button type="button" class="combo-btn" data-combo="desktop-laser">演示：全桌面激光聚焦</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage-shell">
+      <div class="stage-toolbar">
+        <div class="stage-toolbar-group">
+          <span>桌面背景：</span>
+          <button type="button" class="mini-btn active" data-bg="bloom">Win11 彩色壁纸</button>
+          <button type="button" class="mini-btn" data-bg="photo">高对比风景图</button>
+          <button type="button" class="mini-btn" data-bg="grid">深色网格工作台</button>
+        </div>
+        <div class="stage-toolbar-group">
+          <button type="button" class="mini-btn" id="btn-peek-split">开启半屏原图对照</button>
+        </div>
+      </div>
+
+      <div class="desktop-stage" id="desktop-stage">
+        <div class="wallpaper bloom" id="wallpaper"></div>
+
+        <!-- Secondary Reference Window -->
+        <div class="app-window win-secondary" id="win-secondary" data-win="secondary">
+          <div class="sec-titlebar" data-drag-target="win-secondary">
+            <span>💻 VS Code — kernel.rs（点击可切换焦点）</span>
+            <span>● ● ●</span>
+          </div>
+          <div class="sec-code">
+            <div class="cm">// 底层或并排参考窗口（测试亚克力透底 &amp; 自动压暗非活动窗口）</div>
+            <div><span class="kw">pub enum</span> <span class="ty">WindowFilterKind</span> {</div>
+            <div>&nbsp;&nbsp;<span class="ty">SmartDark</span>,</div>
+            <div>&nbsp;&nbsp;<span class="ty">PaperTint</span>,</div>
+            <div>&nbsp;&nbsp;<span class="ty">Monochrome</span>,</div>
+            <div>&nbsp;&nbsp;<span class="ty">Dimmer</span>,</div>
+            <div>&nbsp;&nbsp;<span class="ty">AcrylicBackdrop</span>,</div>
+            <div>}</div>
+            <div>&nbsp;</div>
+            <div><span class="kw">pub struct</span> <span class="ty">SpotlightRenderer</span> {</div>
+            <div>&nbsp;&nbsp;shape: <span class="ty">SpotlightShape</span>, <span class="cm">// Circle | Ruler | Cutout</span></div>
+            <div>&nbsp;&nbsp;adapter: <span class="ty">SpotlightAdapter</span>, <span class="cm">// Window | Desktop</span></div>
+            <div>}</div>
+            <div>&nbsp;</div>
+            <div><span class="kw">fn</span> <span class="fn">sync_spotlight</span>(&amp;<span class="kw">mut self</span>, cursor: <span class="ty">PointI32</span>) {</div>
+            <div>&nbsp;&nbsp;<span class="kw">let</span> bounds = <span class="kw">self</span>.adapter.<span class="fn">resolve_bounds</span>();</div>
+            <div>&nbsp;&nbsp;<span class="kw">self</span>.renderer.<span class="fn">paint_mask</span>(bounds, cursor);</div>
+            <div>}</div>
+          </div>
+        </div>
+
+        <!-- Between-window dim layer (for Window Cutout & Auto-Dim Inactive) -->
+        <div class="between-windows-dim" id="between-windows-dim"></div>
+
+        <!-- Primary Target Window -->
+        <div class="app-window win-primary is-focused" id="win-primary" data-win="primary">
+          <div class="win-inner" id="win-inner">
+            <div class="win-titlebar" data-drag-target="win-primary">
+              <span>📄 LumaPane 文档阅读窗（可拖拽标题栏移动）</span>
+              <div class="win-controls"><span>—</span><span>□</span><span>✕</span></div>
+            </div>
+
+            <div class="win-body">
+              <div class="doc-col">
+                <h2>新方案：滤镜管线与聚光灯全面协同</h2>
+                <p>
+                  彻底移除低帧率且碎片化的旧版“三层毛玻璃”，改为
+                  <span class="doc-link">60fps WGC 色彩滤镜</span> 与
+                  <span class="doc-link">共享底层聚光灯遮罩</span>。
+                </p>
+
+                <div class="code-snippet">
+                  <div><span class="c-kw">let</span> filter = <span class="c-fn">WindowFilter</span>::<span class="c-str">PaperTint</span>;</div>
+                  <div><span class="c-kw">let</span> focus  = <span class="c-fn">Spotlight</span>::<span class="c-str">Circle(160px)</span>;</div>
+                  <div><span class="c-cm">// 两者正交叠加，且 100% 零抢焦点穿透！</span></div>
+                </div>
+
+                <p>
+                  试着拖动本窗口覆盖左侧 VS Code，体验 <strong>真·亚克力</strong> 的透底模糊；或切到 <strong>全桌面圆形聚焦</strong> 在整个屏幕移动鼠标。
+                </p>
+
+                <div class="btn-row">
+                  <button type="button" class="app-btn-primary">确认应用</button>
+                  <button type="button" class="app-btn-ghost">重置参数</button>
+                  <div class="live-ticker">
+                    <span class="ticker-dot" id="ticker-dot"></span>
+                    <span id="ticker-text">60fps · 00.0s</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="media-col">
+                <div class="photo-card">
+                  <svg viewBox="0 0 220 112" width="100%" height="112" aria-label="彩色风景插图">
+                    <defs>
+                      <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stop-color="#38bdf8" />
+                        <stop offset="100%" stop-color="#6366f1" />
+                      </linearGradient>
+                    </defs>
+                    <rect width="220" height="112" fill="url(#sky)" />
+                    <circle cx="168" cy="30" r="16" fill="#fde047" />
+                    <path d="M0 90 L62 46 L118 82 L162 54 L220 92 L220 112 L0 112 Z" fill="#0f766e" />
+                    <path d="M0 100 L82 68 L145 96 L220 74 L220 112 L0 112 Z" fill="#065f46" />
+                  </svg>
+                  <div class="cap">彩图（暗黑模式下自动护色）</div>
+                </div>
+
+                <div class="mono-card">
+                  <div class="mono-card-title">数据折线图（完整锐利保留）</div>
+                  <svg viewBox="0 0 180 62" width="100%" height="62" aria-label="折线图">
+                    <line x1="8" y1="52" x2="172" y2="52" stroke="#cbd5e1" stroke-width="1.5" />
+                    <polyline fill="none" stroke="#0067c0" stroke-width="2.5" points="10,46 42,32 76,38 112,18 146,24 170,12" />
+                    <circle cx="112" cy="18" r="3.5" fill="#0067c0" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Paper / Monochrome / Dimmer tint overlay -->
+          <div class="win-tint-overlay" id="win-tint-overlay"></div>
+
+          <!-- Window-scoped Spotlight SVG Mask -->
+          <svg class="window-spotlight-overlay" id="window-spotlight-svg" preserveAspectRatio="none"></svg>
+
+          <!-- Half-screen original comparison -->
+          <div class="original-peek-mask" id="original-peek-mask">
+            <div class="original-peek-badge">原始窗口</div>
+          </div>
+        </div>
+
+        <!-- Desktop-scoped Spotlight SVG Mask -->
+        <svg class="desktop-spotlight-overlay" id="desktop-spotlight-svg" preserveAspectRatio="none"></svg>
+
+        <!-- Presentation Pulse Ring -->
+        <div class="pulse-ring" id="pulse-ring"></div>
+
+        <!-- LumaPane Hover Toolbar Pill -->
+        <div class="hover-pill">
+          <span class="pill-chip">置顶</span>
+          <span class="pill-chip">透明度</span>
+          <span class="pill-chip">PiP</span>
+          <span class="pill-chip on-filter" id="pill-filter-label">纸感护眼</span>
+          <span class="pill-chip on-spot" id="pill-spot-label">阅读尺 · 单窗</span>
+        </div>
+
+        <div class="stage-status-bar">
+          <div class="status-pill" id="status-left">● 60fps WGC 零拷贝 · 零重影</div>
+          <div class="status-pill" id="status-right">提示：在画布内移动鼠标体验聚光灯 / 点击任意窗口切换焦点</div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <!-- Layer 1: Window Color / Material Filter -->
+      <div class="panel-card">
+        <div class="panel-card-head">
+          <h3>Layer 1 · 窗口滤镜（A组可多选叠加）</h3>
+          <span class="layer-badge badge-blue" id="filter-badge">纸感护眼</span>
+        </div>
+        <p class="panel-desc" id="filter-desc"></p>
+
+        <div class="control-item" style="margin-bottom: 8px;">
+          <div class="control-head"><span>1A · 60fps 着色器组（可同时多选）</span></div>
+          <div class="chip-row" id="filter-chips">
+            <button type="button" class="choice-chip" data-shader="dark">智能暗黑</button>
+            <button type="button" class="choice-chip" data-shader="eink">墨水屏灰度</button>
+            <button type="button" class="choice-chip active" data-shader="paper">纸感护眼</button>
+            <button type="button" class="choice-chip" data-shader="dimmer">单窗降亮</button>
+          </div>
+        </div>
+
+        <div class="control-item">
+          <div class="control-head"><span>1B · 双层背板材质（与 1A 互斥）</span></div>
+          <div class="chip-row">
+            <button type="button" class="choice-chip" id="btn-toggle-acrylic">真·亚克力半透</button>
+            <button type="button" class="choice-chip" id="btn-clear-filters">全部关闭</button>
+          </div>
+        </div>
+
+        <div class="controls-stack" id="filter-controls"></div>
+      </div>
+
+      <!-- Layer 2: Spotlight Focus Layer -->
+      <div class="panel-card">
+        <div class="panel-card-head">
+          <h3>Layer 2 · 聚光灯专注（可叠加）</h3>
+          <span class="layer-badge badge-purple" id="spot-badge">开启中</span>
+        </div>
+        <p class="panel-desc" id="spot-desc"></p>
+
+        <div class="control-item" style="margin-bottom: 8px;">
+          <div class="control-head"><span>适配层范围（Adapter）</span></div>
+          <div class="chip-row" id="spot-scope-chips">
+            <button type="button" class="choice-chip active-purple" data-scope="window">单窗口适配</button>
+            <button type="button" class="choice-chip" data-scope="desktop">全桌面适配</button>
+          </div>
+        </div>
+
+        <div class="control-item">
+          <div class="control-head"><span>遮罩形态（Renderer Shape）</span></div>
+          <div class="chip-row" id="spot-shape-chips">
+            <button type="button" class="choice-chip" data-shape="off">关闭</button>
+            <button type="button" class="choice-chip" data-shape="circle">圆形聚焦</button>
+            <button type="button" class="choice-chip active-purple" data-shape="ruler">阅读标尺</button>
+            <button type="button" class="choice-chip" data-shape="cutout">压暗周边</button>
+            <button type="button" class="choice-chip" data-shape="autodim">自动压暗非活动窗</button>
+          </div>
+        </div>
+
+        <div class="controls-stack" id="spot-controls"></div>
+      </div>
+
+      <div class="arch-note" id="arch-note"></div>
+    </aside>
+  </main>
+
+  <script>
+    const state = {
+      bg: 'bloom',
+      splitPeek: false,
+      focusedWin: 'primary', // 'primary' | 'secondary'
+      // Cursor positions
+      stageMouseX: 480,
+      stageMouseY: 290,
+      // Layer 1: Composable Shader Effects + Exclusive Acrylic
+      shaders: {
+        dark: false,
+        eink: false,
+        paper: true,
+        dimmer: false,
+      },
+      acrylic: false,
+      paperPreset: 'kindle',
+      paperWarmth: 40,
+      paperDimWhite: 16,
+      paperSoftContrast: 10,
+      einkContrast: 112,
+      dimmerLevel: 32,
+      acrylicBlur: 22,
+      acrylicOpacity: 0.78,
+      acrylicTone: 'frosted-light',
+      // Layer 2: Spotlight (shared renderer + Window/Desktop adapters)
+      spotScope: 'window', // window | desktop
+      spotShape: 'ruler',  // off | circle | ruler | cutout | autodim
+      spotDim: 62,
+      spotRadius: 150,
+      spotFeather: 48,
+      spotBandHeight: 110,
+      spotLaserRing: true,
+    };
+
+    const SHADER_LABELS = {
+      dark: '智能暗黑',
+      eink: '墨水屏',
+      paper: '纸感护眼',
+      dimmer: '降亮',
+    };
+
+    const SPOT_INFO = {
+      off: '聚光灯已关闭，当前仅展示窗口色彩滤镜效果。',
+      circle: '圆形聚焦：支持半径范围（60–320px）、边缘羽化、与演示激光描边圈；切换“全桌面适配”即可跨窗口全屏移动。',
+      ruler: '横向阅读标尺：只高亮光标所在行区间，上下柔和压暗，长文档/代码逐行阅读神器。',
+      cutout: '压暗周边桌面：自动挖空当前目标窗口区域，把周围杂乱桌面与背景窗压暗。',
+      autodim: '自动跟随前窗压暗：点击左后方 VS Code 或前方文档窗切换焦点，亮区自动平滑切到活动窗口！',
+    };
+
+    const $stage = document.getElementById('desktop-stage');
+    const $wallpaper = document.getElementById('wallpaper');
+    const $winPrimary = document.getElementById('win-primary');
+    const $winSecondary = document.getElementById('win-secondary');
+    const $winInner = document.getElementById('win-inner');
+    const $winTint = document.getElementById('win-tint-overlay');
+    const $betweenDim = document.getElementById('between-windows-dim');
+    const $winSpotSvg = document.getElementById('window-spotlight-svg');
+    const $deskSpotSvg = document.getElementById('desktop-spotlight-svg');
+    const $pulseRing = document.getElementById('pulse-ring');
+    const $peekMask = document.getElementById('original-peek-mask');
+
+    // Clone original window for split comparison
+    const $peekClone = $winInner.cloneNode(true);
+    $peekClone.removeAttribute('id');
+    $peekClone.style.width = '590px';
+    $peekClone.style.maxWidth = 'none';
+    $peekClone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+    $peekMask.prepend($peekClone);
+
+    function triggerPulse() {
+      if (state.spotShape !== 'circle') return;
+      $pulseRing.classList.remove('animate');
+      void $pulseRing.offsetWidth;
+      const d = state.spotRadius * 2;
+      $pulseRing.style.width = `${d}px`;
+      $pulseRing.style.height = `${d}px`;
+      $pulseRing.style.left = `${state.stageMouseX}px`;
+      $pulseRing.style.top = `${state.stageMouseY}px`;
+      $pulseRing.classList.add('animate');
+    }
+
+    function renderFilterControls() {
+      const box = document.getElementById('filter-controls');
+      const parts = [];
+
+      if (state.acrylic) {
+        parts.push(`
+          <div class="chip-row">
+            <button type="button" class="choice-chip ${state.acrylicTone === 'frosted-light' ? 'active' : ''}" data-acrylic-tone="frosted-light">霜白亚克力</button>
+            <button type="button" class="choice-chip ${state.acrylicTone === 'aurora-blue' ? 'active' : ''}" data-acrylic-tone="aurora-blue">极光微蓝</button>
+            <button type="button" class="choice-chip ${state.acrylicTone === 'frosted-dark' ? 'active' : ''}" data-acrylic-tone="frosted-dark">深空烟灰</button>
+            <button type="button" class="choice-chip ${state.acrylicTone === 'warm-amber' ? 'active' : ''}" data-acrylic-tone="warm-amber">暖纸琥珀</button>
+          </div>
+          <div class="control-item">
+            <div class="control-head"><span>窗后模糊半径</span><span class="control-val">${state.acrylicBlur} px</span></div>
+            <input type="range" min="0" max="48" step="1" value="${state.acrylicBlur}" data-bind="acrylicBlur" />
+          </div>
+          <div class="control-item">
+            <div class="control-head"><span>窗口不透明度</span><span class="control-val">${Math.round(state.acrylicOpacity * 100)}%</span></div>
+            <input type="range" min="35" max="95" step="5" value="${Math.round(state.acrylicOpacity * 100)}" data-bind="acrylicOpacity" data-scale="0.01" />
+          </div>`);
+      } else {
+        if (state.shaders.eink) {
+          parts.push(`
+            <div class="control-item">
+              <div class="control-head"><span>墨水屏文字锐利对比度</span><span class="control-val">${state.einkContrast}%</span></div>
+              <input type="range" min="90" max="140" step="2" value="${state.einkContrast}" data-bind="einkContrast" />
+            </div>`);
+        }
+        if (state.shaders.paper) {
+          parts.push(`
+            <div class="chip-row">
+              <button type="button" class="choice-chip ${state.paperPreset === 'kindle' ? 'active' : ''}" data-paper="kindle">Kindle 暖纸</button>
+              <button type="button" class="choice-chip ${state.paperPreset === 'sage' ? 'active' : ''}" data-paper="sage">豆沙微柔</button>
+              <button type="button" class="choice-chip ${state.paperPreset === 'amber' ? 'active' : ''}" data-paper="amber">深夜琥珀</button>
+            </div>
+            <div class="control-item">
+              <div class="control-head"><span>纸感色温暖度</span><span class="control-val">${state.paperWarmth}%</span></div>
+              <input type="range" min="0" max="100" step="2" value="${state.paperWarmth}" data-bind="paperWarmth" />
+            </div>
+            <div class="control-item">
+              <div class="control-head"><span>刺眼白底抑制</span><span class="control-val">${state.paperDimWhite}%</span></div>
+              <input type="range" min="0" max="50" step="2" value="${state.paperDimWhite}" data-bind="paperDimWhite" />
+            </div>
+            <div class="control-item">
+              <div class="control-head"><span>对比度柔化</span><span class="control-val">${state.paperSoftContrast}%</span></div>
+              <input type="range" min="0" max="40" step="2" value="${state.paperSoftContrast}" data-bind="paperSoftContrast" />
+            </div>`);
+        }
+        if (state.shaders.dimmer) {
+          parts.push(`
+            <div class="control-item">
+              <div class="control-head"><span>单窗降亮幅度</span><span class="control-val">${state.dimmerLevel}%</span></div>
+              <input type="range" min="5" max="65" step="3" value="${state.dimmerLevel}" data-bind="dimmerLevel" />
+            </div>`);
+        }
+        if (parts.length === 0) {
+          parts.push(`<div style="font-size:12px;color:var(--text-muted);">当前${state.shaders.dark ? '仅开启了智能暗黑（自动护色/豁免深色窗），可再勾选纸感/降亮/墨水屏叠加体验。' : '未开启任何滤镜，可多选上方 1A 组或开启真·亚克力。'}</div>`);
+        }
+      }
+
+      box.innerHTML = parts.join('');
+      bindDynamicInputs(box);
+    }
+
+    function renderSpotControls() {
+      const box = document.getElementById('spot-controls');
+      if (state.spotShape === 'off') {
+        box.innerHTML = '';
+        return;
+      }
+
+      let html = `
+        <div class="control-item">
+          <div class="control-head"><span>遮罩压暗浓度</span><span class="control-val purple">${state.spotDim}%</span></div>
+          <input type="range" class="purple-range" min="20" max="88" step="4" value="${state.spotDim}" data-bind="spotDim" />
+        </div>`;
+
+      if (state.spotShape === 'circle') {
+        html += `
+          <div class="control-item">
+            <div class="control-head"><span>圆形聚焦半径范围</span><span class="control-val purple">${state.spotRadius} px</span></div>
+            <input type="range" class="purple-range" min="60" max="320" step="10" value="${state.spotRadius}" data-bind="spotRadius" />
+          </div>
+          <div class="control-item">
+            <div class="control-head"><span>边缘羽化宽度</span><span class="control-val purple">${state.spotFeather} px</span></div>
+            <input type="range" class="purple-range" min="8" max="140" step="4" value="${state.spotFeather}" data-bind="spotFeather" />
+          </div>
+          <label class="toggle-row">
+            <span>开启演示激光描边圈（Presentation Ring）</span>
+            <input type="checkbox" id="chk-laser-ring" ${state.spotLaserRing ? 'checked' : ''} />
+          </label>
+          <button type="button" class="action-btn" id="btn-pulse">✨ 触发一次高亮脉冲（演示定位）</button>`;
+      } else if (state.spotShape === 'ruler') {
+        html += `
+          <div class="control-item">
+            <div class="control-head"><span>阅读透光带高度</span><span class="control-val purple">${state.spotBandHeight} px</span></div>
+            <input type="range" class="purple-range" min="50" max="240" step="10" value="${state.spotBandHeight}" data-bind="spotBandHeight" />
+          </div>
+          <div class="control-item">
+            <div class="control-head"><span>上下渐变羽化</span><span class="control-val purple">${state.spotFeather} px</span></div>
+            <input type="range" class="purple-range" min="8" max="100" step="4" value="${state.spotFeather}" data-bind="spotFeather" />
+          </div>`;
+      }
+
+      box.innerHTML = html;
+      bindDynamicInputs(box);
+
+      const chkLaser = document.getElementById('chk-laser-ring');
+      if (chkLaser) {
+        chkLaser.addEventListener('change', (e) => {
+          state.spotLaserRing = e.target.checked;
+          applyAll();
+        });
+      }
+      const btnPulse = document.getElementById('btn-pulse');
+      if (btnPulse) {
+        btnPulse.addEventListener('click', triggerPulse);
+      }
+    }
+
+    function bindDynamicInputs(container) {
+      container.querySelectorAll('input[type="range"]').forEach((input) => {
+        input.addEventListener('input', (e) => {
+          const key = e.target.dataset.bind;
+          const scale = Number(e.target.dataset.scale || '1');
+          state[key] = Number(e.target.value) * scale;
+          const valEl = e.target.closest('.control-item').querySelector('.control-val');
+          if (valEl) {
+            const unit = key.includes('Blur') || key.includes('Radius') || key.includes('Feather') || key.includes('Band') ? ' px' : '%';
+            valEl.textContent = scale === 0.01 ? `${Math.round(state[key] * 100)}%` : `${Math.round(state[key])}${unit}`;
+          }
+          applyAll();
+        });
+      });
+
+      container.querySelectorAll('[data-paper]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = btn.dataset.paper;
+          state.paperPreset = p;
+          if (p === 'kindle') { state.paperWarmth = 40; state.paperDimWhite = 16; state.paperSoftContrast = 10; }
+          if (p === 'sage')   { state.paperWarmth = 16; state.paperDimWhite = 20; state.paperSoftContrast = 12; }
+          if (p === 'amber')  { state.paperWarmth = 78; state.paperDimWhite = 34; state.paperSoftContrast = 18; }
+          renderFilterControls();
+          applyAll();
+        });
+      });
+
+      container.querySelectorAll('[data-acrylic-tone]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.acrylicTone = btn.dataset.acrylicTone;
+          renderFilterControls();
+          applyAll();
+        });
+      });
+    }
+
+    function renderSpotlightSvg(svgEl, w, h, cx, cy, shape, dimAlpha) {
+      if (w <= 0 || h <= 0) return;
+      svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      const idSuffix = svgEl.id;
+
+      if (shape === 'circle') {
+        const r = state.spotRadius;
+        const innerR = Math.max(0, r - state.spotFeather);
+        const innerRatio = r > 0 ? Math.min(0.98, innerR / r) : 0;
+        const ringHtml = state.spotLaserRing
+          ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(56, 189, 248, 0.85)" stroke-width="2" />
+             <circle cx="${cx}" cy="${cy}" r="${r + 3}" fill="none" stroke="rgba(56, 189, 248, 0.25)" stroke-width="4" />`
+          : '';
+        svgEl.innerHTML = `
+          <defs>
+            <radialGradient id="rg-${idSuffix}" cx="${cx}" cy="${cy}" r="${r}" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="black" />
+              <stop offset="${Math.round(innerRatio * 100)}%" stop-color="black" />
+              <stop offset="100%" stop-color="white" />
+            </radialGradient>
+            <mask id="mk-${idSuffix}">
+              <rect width="${w}" height="${h}" fill="white" />
+              <circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#rg-${idSuffix})" />
+            </mask>
+          </defs>
+          <rect width="${w}" height="${h}" fill="rgba(5, 8, 16, ${dimAlpha})" mask="url(#mk-${idSuffix})" />
+          ${ringHtml}`;
+      } else if (shape === 'ruler') {
+        const half = state.spotBandHeight / 2;
+        const f = state.spotFeather;
+        const y1 = Math.max(0, cy - half - f);
+        const y2 = Math.max(0, cy - half);
+        const y3 = Math.min(h, cy + half);
+        const y4 = Math.min(h, cy + half + f);
+        const pct = (y) => `${((y / h) * 100).toFixed(2)}%`;
+
+        svgEl.innerHTML = `
+          <defs>
+            <linearGradient id="lg-${idSuffix}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="rgba(5, 8, 16, ${dimAlpha})" />
+              <stop offset="${pct(y1)}" stop-color="rgba(5, 8, 16, ${dimAlpha})" />
+              <stop offset="${pct(y2)}" stop-color="rgba(5, 8, 16, 0)" />
+              <stop offset="${pct(y3)}" stop-color="rgba(5, 8, 16, 0)" />
+              <stop offset="${pct(y4)}" stop-color="rgba(5, 8, 16, ${dimAlpha})" />
+              <stop offset="100%" stop-color="rgba(5, 8, 16, ${dimAlpha})" />
+            </linearGradient>
+          </defs>
+          <rect width="${w}" height="${h}" fill="url(#lg-${idSuffix})" />
+          <line x1="0" y1="${y2}" x2="${w}" y2="${y2}" stroke="rgba(167, 139, 250, 0.35)" stroke-width="1" />
+          <line x1="0" y1="${y3}" x2="${w}" y2="${y3}" stroke="rgba(167, 139, 250, 0.35)" stroke-width="1" />`;
+      }
+    }
+
+    function applyAll() {
+      // 1. Focus window z-order
+      $winPrimary.classList.toggle('is-focused', state.focusedWin === 'primary');
+      $winSecondary.classList.toggle('is-focused', state.focusedWin === 'secondary');
+
+      // 2. Apply Layer 1: Composable Shader Pipeline OR Exclusive Acrylic
+      const activeShaderNames = ['dark', 'eink', 'paper', 'dimmer']
+        .filter((k) => !state.acrylic && state.shaders[k])
+        .map((k) => SHADER_LABELS[k]);
+
+      let filterBadgeText = '原样';
+      let filterPillText = '无滤镜';
+      let filterDescText = '目标窗口保持 100% 原始像素，可单独叠加 Layer 2 聚光灯。';
+
+      if (state.acrylic) {
+        filterBadgeText = 'Acrylic';
+        filterPillText = '真·亚克力';
+        filterDescText = '双层三明治方案（含 4 种磨砂基调）：宿主均匀半透 + 窗后背板糊掉底层干扰，与 1A 着色器组互斥以保 60fps。';
+      } else if (activeShaderNames.length > 0) {
+        filterBadgeText = activeShaderNames.length > 1 ? `复合 ×${activeShaderNames.length}` : activeShaderNames[0];
+        filterPillText = activeShaderNames.join(' + ');
+        filterDescText = `单 Pass 60fps 复合管线已叠加：${activeShaderNames.join(' → ')}（仅 1 次 GPU Draw Call，零重影）。`;
+      }
+
+      document.getElementById('filter-badge').textContent = filterBadgeText;
+      document.getElementById('filter-desc').textContent = filterDescText;
+      document.getElementById('pill-filter-label').textContent = filterPillText;
+
+      $winPrimary.style.backdropFilter = 'none';
+      $winPrimary.style.background = 'transparent';
+      $winInner.classList.remove('is-smart-dark');
+      $winInner.style.background = '#ffffff';
+      $winInner.style.opacity = '1';
+      $winInner.style.filter = 'none';
+      $winTint.style.display = 'none';
+      $winTint.style.mixBlendMode = 'normal';
+
+      if (state.acrylic) {
+        const op = state.acrylicOpacity;
+        let bgRgba = `rgba(255, 255, 255, ${op})`;
+        if (state.acrylicTone === 'frosted-dark') {
+          bgRgba = `rgba(22, 27, 36, ${op})`;
+          $winInner.classList.add('is-smart-dark');
+        } else if (state.acrylicTone === 'aurora-blue') {
+          bgRgba = `rgba(232, 243, 255, ${op})`;
+        } else if (state.acrylicTone === 'warm-amber') {
+          bgRgba = `rgba(250, 241, 224, ${op})`;
+        }
+        $winPrimary.style.backdropFilter = `blur(${state.acrylicBlur}px) saturate(145%)`;
+        $winPrimary.style.background = bgRgba;
+        $winInner.style.background = 'transparent';
+        $winInner.style.opacity = Math.min(1, op + 0.16).toFixed(2);
+      } else {
+        const cssFilters = [];
+        // Stage 1: Smart Dark
+        if (state.shaders.dark) {
+          $winInner.classList.add('is-smart-dark');
+          $winInner.style.background = '#1c1f26';
+        }
+        // Stage 2: Monochrome E-Ink
+        if (state.shaders.eink) {
+          cssFilters.push(`grayscale(100%) contrast(${state.einkContrast}%)`);
+        }
+        // Stage 3: Paper Tint
+        if (state.shaders.paper) {
+          const w = state.paperWarmth / 100;
+          const d = state.paperDimWhite / 100;
+          const s = state.paperSoftContrast / 100;
+          const r = 250;
+          const g = Math.round(244 - w * 16);
+          const b = Math.round(234 - w * 56);
+          const alpha = 0.08 + w * 0.16 + d * 0.25;
+          $winTint.style.display = 'block';
+          $winTint.style.background = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+          $winTint.style.mixBlendMode = 'multiply';
+          if (state.shaders.dark) {
+            // In dark mode, warm up highlights/text without crushing dark background
+            cssFilters.push(`sepia(${(w * 0.42).toFixed(3)}) saturate(${(1 + w * 0.25).toFixed(3)})`);
+          } else {
+            cssFilters.push(`brightness(${(1 - d * 0.22).toFixed(3)}) contrast(${(1 - s * 0.18).toFixed(3)}) sepia(${(w * 0.24).toFixed(3)})`);
+          }
+        }
+        // Stage 4: Dimmer
+        if (state.shaders.dimmer) {
+          const lvl = state.dimmerLevel / 100;
+          cssFilters.push(`brightness(${(1 - lvl * 0.68).toFixed(3)})`);
+        }
+        $winInner.style.filter = cssFilters.length > 0 ? cssFilters.join(' ') : 'none';
+      }
+
+      // 3. Apply Layer 2: Spotlight (Shared Renderer + Window/Desktop Adapters)
+      const sShape = state.spotShape;
+      const sScope = state.spotScope;
+      const dimAlpha = (state.spotDim / 100).toFixed(2);
+      document.getElementById('spot-desc').textContent = SPOT_INFO[sShape];
+
+      $betweenDim.style.background = 'rgba(5, 8, 16, 0)';
+      $betweenDim.style.backdropFilter = 'none';
+      $winSpotSvg.style.display = 'none';
+      $deskSpotSvg.style.display = 'none';
+
+      const $spotBadge = document.getElementById('spot-badge');
+      const $pillSpot = document.getElementById('pill-spot-label');
+
+      if (sShape === 'off') {
+        $spotBadge.textContent = '已关闭';
+        $pillSpot.textContent = '聚光灯: 关';
+      } else if (sShape === 'cutout' || sShape === 'autodim') {
+        $betweenDim.style.background = `rgba(5, 8, 16, ${dimAlpha})`;
+        $betweenDim.style.backdropFilter = 'blur(2px)';
+        const label = sShape === 'autodim'
+          ? `自动压暗非活动窗 (${state.focusedWin === 'primary' ? '文档聚焦' : 'VS Code 聚焦'})`
+          : '压暗周边桌面';
+        $spotBadge.textContent = '全桌面遮罩';
+        $pillSpot.textContent = label;
+      } else if (sScope === 'window') {
+        $winSpotSvg.style.display = 'block';
+        const rect = $winPrimary.getBoundingClientRect();
+        const stageRect = $stage.getBoundingClientRect();
+        const localX = Math.max(0, Math.min(rect.width, state.stageMouseX - (rect.left - stageRect.left)));
+        const localY = Math.max(0, Math.min(rect.height, state.stageMouseY - (rect.top - stageRect.top)));
+        renderSpotlightSvg($winSpotSvg, rect.width, rect.height, localX, localY, sShape, dimAlpha);
+        $spotBadge.textContent = '单窗口适配';
+        $pillSpot.textContent = `${sShape === 'circle' ? '圆形聚焦' : '阅读尺'} · 单窗`;
+      } else {
+        $deskSpotSvg.style.display = 'block';
+        renderSpotlightSvg(
+          $deskSpotSvg,
+          $stage.clientWidth,
+          $stage.clientHeight,
+          state.stageMouseX,
+          state.stageMouseY,
+          sShape,
+          dimAlpha,
+        );
+        $spotBadge.textContent = '全桌面适配';
+        $pillSpot.textContent = `${sShape === 'circle' ? '圆形聚焦' : '阅读尺'} · 全桌面`;
+      }
+
+      // Update architecture note & split peek
+      const scopeDesc = sScope === 'desktop'
+        ? '全桌面适配层（<code>DesktopSpotlightAdapter</code>）覆盖整个虚拟桌面坐标'
+        : '单窗口适配层（<code>WindowSpotlightAdapter</code>）绑定目标 <code>HWND</code> 边界';
+      document.getElementById('arch-note').innerHTML =
+        `<strong>架构映射预览：</strong>Layer 1 当前生效 <code>${filterPillText}</code>；Layer 2 聚光灯通过 <strong>共享遮罩底层</strong> + ${scopeDesc} 渲染，二者完全解耦可自由叠加。`;
+
+      $peekMask.style.display = state.splitPeek ? 'block' : 'none';
+      $peekMask.style.width = state.splitPeek ? '50%' : '0%';
+    }
+
+    // Event bindings: multi-select shader flags & exclusive Acrylic
+    document.getElementById('filter-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-shader]');
+      if (!btn) return;
+      const key = btn.dataset.shader;
+      state.acrylic = false;
+      state.shaders[key] = !state.shaders[key];
+      syncUiChipsToState();
+      renderFilterControls();
+      applyAll();
+    });
+
+    document.getElementById('btn-toggle-acrylic').addEventListener('click', () => {
+      state.acrylic = !state.acrylic;
+      if (state.acrylic) {
+        state.shaders = { dark: false, eink: false, paper: false, dimmer: false };
+      }
+      syncUiChipsToState();
+      renderFilterControls();
+      applyAll();
+    });
+
+    document.getElementById('btn-clear-filters').addEventListener('click', () => {
+      state.acrylic = false;
+      state.shaders = { dark: false, eink: false, paper: false, dimmer: false };
+      syncUiChipsToState();
+      renderFilterControls();
+      applyAll();
+    });
+
+    document.getElementById('spot-scope-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-scope]');
+      if (!btn) return;
+      state.spotScope = btn.dataset.scope;
+      document.querySelectorAll('#spot-scope-chips .choice-chip').forEach((b) => b.classList.toggle('active-purple', b === btn));
+      applyAll();
+    });
+
+    document.getElementById('spot-shape-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-shape]');
+      if (!btn) return;
+      state.spotShape = btn.dataset.shape;
+      if (state.spotShape === 'cutout' || state.spotShape === 'autodim') {
+        state.spotScope = 'desktop';
+        document.querySelectorAll('#spot-scope-chips .choice-chip').forEach((b) => {
+          b.classList.toggle('active-purple', b.dataset.scope === 'desktop');
+        });
+      }
+      document.querySelectorAll('#spot-shape-chips .choice-chip').forEach((b) => b.classList.toggle('active-purple', b === btn));
+      renderSpotControls();
+      applyAll();
+    });
+
+    // Combo presets
+    document.getElementById('combo-presets').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-combo]');
+      if (!btn) return;
+      document.querySelectorAll('.combo-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      const c = btn.dataset.combo;
+      state.acrylic = false;
+      state.shaders = { dark: false, eink: false, paper: false, dimmer: false };
+      if (c === 'paper-ruler') {
+        state.shaders.paper = true; state.spotShape = 'ruler'; state.spotScope = 'window'; state.focusedWin = 'primary';
+      } else if (c === 'kindle-combo') {
+        state.shaders.paper = true; state.shaders.eink = true; state.spotShape = 'autodim'; state.spotScope = 'desktop';
+      } else if (c === 'night-amber') {
+        state.shaders.dark = true; state.shaders.paper = true; state.shaders.dimmer = true; state.spotShape = 'off'; state.focusedWin = 'primary';
+      } else if (c === 'dark-circle') {
+        state.shaders.dark = true; state.spotShape = 'circle'; state.spotScope = 'window'; state.spotRadius = 150; state.focusedWin = 'primary';
+      } else if (c === 'acrylic-off') {
+        state.acrylic = true; state.spotShape = 'off'; state.focusedWin = 'primary';
+      } else if (c === 'desktop-laser') {
+        state.spotShape = 'circle'; state.spotScope = 'desktop'; state.spotRadius = 170; state.spotLaserRing = true;
+      }
+      syncUiChipsToState();
+      renderFilterControls();
+      renderSpotControls();
+      applyAll();
+    });
+
+    function syncUiChipsToState() {
+      document.querySelectorAll('#filter-chips [data-shader]').forEach((b) => {
+        b.classList.toggle('active', !state.acrylic && Boolean(state.shaders[b.dataset.shader]));
+      });
+      document.getElementById('btn-toggle-acrylic').classList.toggle('active', state.acrylic);
+      document.querySelectorAll('#spot-scope-chips .choice-chip').forEach((b) => b.classList.toggle('active-purple', b.dataset.scope === state.spotScope));
+      document.querySelectorAll('#spot-shape-chips .choice-chip').forEach((b) => b.classList.toggle('active-purple', b.dataset.shape === state.spotShape));
+    }
+
+    document.querySelectorAll('[data-bg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.bg = btn.dataset.bg;
+        document.querySelectorAll('[data-bg]').forEach((b) => b.classList.toggle('active', b === btn));
+        $wallpaper.className = `wallpaper ${state.bg}`;
+      });
+    });
+
+    document.getElementById('btn-peek-split').addEventListener('click', (e) => {
+      state.splitPeek = !state.splitPeek;
+      e.target.classList.toggle('active', state.splitPeek);
+      e.target.textContent = state.splitPeek ? '关闭半屏原图对照' : '开启半屏原图对照';
+      applyAll();
+    });
+
+    // Click to switch focused window (especially visible in Auto-Dim Inactive mode!)
+    $winPrimary.addEventListener('mousedown', () => {
+      state.focusedWin = 'primary';
+      applyAll();
+    });
+    $winSecondary.addEventListener('mousedown', () => {
+      state.focusedWin = 'secondary';
+      applyAll();
+    });
+
+    // Draggable windows via titlebars
+    let dragState = null;
+    document.querySelectorAll('[data-drag-target]').forEach((bar) => {
+      bar.addEventListener('mousedown', (e) => {
+        const targetEl = document.getElementById(bar.dataset.dragTarget);
+        const stageRect = $stage.getBoundingClientRect();
+        const elRect = targetEl.getBoundingClientRect();
+        dragState = {
+          el: targetEl,
+          offsetX: e.clientX - elRect.left,
+          offsetY: e.clientY - elRect.top,
+          stageRect,
+        };
+      });
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      const stageRect = $stage.getBoundingClientRect();
+      if (dragState) {
+        const newLeft = Math.max(8, Math.min(stageRect.width - dragState.el.offsetWidth - 8, e.clientX - dragState.stageRect.left - dragState.offsetX));
+        const newTop = Math.max(46, Math.min(stageRect.height - dragState.el.offsetHeight - 8, e.clientY - dragState.stageRect.top - dragState.offsetY));
+        dragState.el.style.left = `${newLeft}px`;
+        dragState.el.style.top = `${newTop}px`;
+      }
+
+      if (
+        e.clientX >= stageRect.left && e.clientX <= stageRect.right &&
+        e.clientY >= stageRect.top && e.clientY <= stageRect.bottom
+      ) {
+        state.stageMouseX = e.clientX - stageRect.left;
+        state.stageMouseY = e.clientY - stageRect.top;
+        if (state.spotShape === 'circle' || state.spotShape === 'ruler') {
+          applyAll();
+        }
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      dragState = null;
+    });
+
+    // Smooth 60fps ticker
+    const $tickerDot = document.getElementById('ticker-dot');
+    const $tickerText = document.getElementById('ticker-text');
+    function tick(now) {
+      const sec = ((now / 1000) % 60).toFixed(1).padStart(4, '0');
+      $tickerDot.style.transform = `translateX(${Math.sin(now * 0.004) * 6}px)`;
+      $tickerText.textContent = `60fps · ${sec}s`;
+      requestAnimationFrame(tick);
+    }
+
+    renderFilterControls();
+    renderSpotControls();
+    applyAll();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

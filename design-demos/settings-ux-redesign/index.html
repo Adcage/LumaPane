@@ -1,0 +1,3064 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-accent="blue">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LumaPane 设置中心 · 交互体验重塑原型</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --surface-mica: rgba(243, 243, 243, 0.92);
+      --surface-canvas: #f5f6f8;
+      --surface-card: rgba(255, 255, 255, 0.92);
+      --surface-card-hover: #ffffff;
+      --surface-elevated: #ffffff;
+      --surface-control: rgba(243, 244, 246, 0.92);
+      --surface-control-hover: rgba(235, 237, 240, 0.98);
+      --surface-sticky: rgba(245, 246, 248, 0.88);
+      --border-subtle: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --text-primary: #111827;
+      --text-secondary: #4b5563;
+      --text-muted: #6b7280;
+      --text-on-accent: #ffffff;
+      --accent-primary: #0067c0;
+      --accent-primary-hover: #005a9e;
+      --accent-subtle: rgba(0, 103, 192, 0.12);
+      --status-success: #0f7b0f;
+      --status-success-subtle: rgba(15, 123, 15, 0.12);
+      --status-warning: #9d5d00;
+      --status-warning-subtle: rgba(217, 119, 6, 0.14);
+      --status-danger: #c42b1c;
+      --status-danger-subtle: rgba(196, 43, 28, 0.12);
+      --radius-card: 10px;
+      --radius-control: 6px;
+      --radius-pill: 9999px;
+      --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06);
+      --shadow-popover: 0 10px 28px rgba(15, 23, 42, 0.14);
+      --shadow-window: 0 24px 64px rgba(0, 0, 0, 0.25);
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --surface-mica: rgba(30, 30, 32, 0.92);
+      --surface-canvas: #1c1c1e;
+      --surface-card: rgba(44, 44, 46, 0.88);
+      --surface-card-hover: rgba(54, 54, 58, 0.96);
+      --surface-elevated: rgba(50, 50, 54, 0.98);
+      --surface-control: rgba(58, 58, 62, 0.78);
+      --surface-control-hover: rgba(72, 72, 78, 0.92);
+      --surface-sticky: rgba(28, 28, 30, 0.9);
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text-primary: #f3f4f6;
+      --text-secondary: #d1d5db;
+      --text-muted: #9ca3af;
+      --text-on-accent: #0b1220;
+      --accent-primary: #60cdff;
+      --accent-primary-hover: #4cc2ff;
+      --accent-subtle: rgba(96, 205, 255, 0.15);
+      --status-success: #6ccb5f;
+      --status-success-subtle: rgba(108, 203, 95, 0.16);
+      --status-warning: #fbbf24;
+      --status-warning-subtle: rgba(251, 191, 36, 0.16);
+      --status-danger: #ff99a4;
+      --status-danger-subtle: rgba(255, 153, 164, 0.16);
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.5);
+      --shadow-window: 0 28px 72px rgba(0, 0, 0, 0.58);
+    }
+
+    :root[data-accent="emerald"] { --accent-primary: #059669; --accent-subtle: rgba(5,150,105,0.12); --text-on-accent: #fff; }
+    :root[data-theme="dark"][data-accent="emerald"] { --accent-primary: #34d399; --accent-subtle: rgba(52,211,153,0.16); --text-on-accent: #052e16; }
+    :root[data-accent="amber"] { --accent-primary: #b45309; --accent-subtle: rgba(180,83,9,0.12); --text-on-accent: #fff; }
+    :root[data-theme="dark"][data-accent="amber"] { --accent-primary: #fbbf24; --accent-subtle: rgba(251,191,36,0.16); --text-on-accent: #1c1202; }
+    :root[data-accent="violet"] { --accent-primary: #7c3aed; --accent-subtle: rgba(124,58,237,0.12); --text-on-accent: #fff; }
+    :root[data-theme="dark"][data-accent="violet"] { --accent-primary: #a78bfa; --accent-subtle: rgba(167,139,250,0.16); --text-on-accent: #1a0b2e; }
+    :root[data-accent="coral"] { --accent-primary: #dc2626; --accent-subtle: rgba(220,38,38,0.12); --text-on-accent: #fff; }
+    :root[data-theme="dark"][data-accent="coral"] { --accent-primary: #f87171; --accent-subtle: rgba(248,113,113,0.16); --text-on-accent: #1f0707; }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 12% 14%, rgba(96, 205, 255, 0.14), transparent 36%),
+                  radial-gradient(circle at 88% 82%, rgba(167, 139, 250, 0.12), transparent 40%),
+                  #0f1115;
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :root[data-theme="light"] body {
+      background: radial-gradient(circle at 12% 14%, rgba(0, 103, 192, 0.1), transparent 38%),
+                  radial-gradient(circle at 88% 82%, rgba(124, 58, 237, 0.08), transparent 42%),
+                  #dfe5ef;
+    }
+
+    /* Outer demo wrapper simulating Windows 11 desktop window */
+    .demo-host {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      gap: 10px;
+    }
+
+    .demo-topbar {
+      width: min(1120px, 100%);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: #cbd5e1;
+      padding: 0 4px;
+    }
+    :root[data-theme="light"] .demo-topbar { color: #334155; }
+    .demo-topbar .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px;
+      background: rgba(96, 205, 255, 0.15);
+      border: 1px solid rgba(96, 205, 255, 0.35);
+      color: var(--accent-primary); font-weight: 600;
+    }
+    .demo-topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .win-shell {
+      width: min(1120px, 100%);
+      height: min(760px, calc(100vh - 64px));
+      min-height: 540px;
+      display: flex;
+      flex-direction: column;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-canvas);
+      box-shadow: var(--shadow-window);
+    }
+
+    .win-titlebar {
+      height: 36px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      background: var(--surface-mica);
+      border-bottom: 1px solid var(--border-subtle);
+      user-select: none;
+    }
+    .win-titlebar-left { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+    .app-logo-dot {
+      width: 18px; height: 18px; border-radius: 5px;
+      background: linear-gradient(135deg, #38bdf8, #6366f1 60%, #a855f7);
+      display: inline-flex; align-items: center; justify-content: center;
+      box-shadow: inset 0 1px 1px rgba(255,255,255,0.4);
+    }
+    .win-caption-btns { display: flex; gap: 4px; color: var(--text-muted); font-size: 12px; }
+    .win-caption-btns span {
+      width: 30px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 4px;
+    }
+
+    .app-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 248px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface-mica);
+      border-right: 1px solid var(--border-subtle);
+    }
+    .sidebar-header {
+      padding: 16px 14px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .brand-row { display: flex; align-items: center; gap: 10px; }
+    .brand-icon {
+      width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0;
+      background: linear-gradient(135deg, #38bdf8, #3b82f6 52%, #8b5cf6);
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 4px 12px rgba(56, 189, 248, 0.3);
+    }
+    .brand-title { font-size: 14px; font-weight: 700; margin: 0; }
+    .brand-sub { font-size: 11px; color: var(--text-muted); margin: 2px 0 0; }
+
+    /* Global quick search */
+    .global-search-wrap { position: relative; margin-top: 10px; }
+    .global-search-input {
+      width: 100%;
+      height: 32px;
+      padding: 0 28px 0 30px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-subtle);
+      background: var(--surface-card);
+      color: var(--text-primary);
+      font-size: 12px;
+      outline: none;
+      transition: border-color 120ms;
+    }
+    .global-search-input:focus { border-color: var(--accent-primary); }
+    .global-search-icon {
+      position: absolute; left: 9px; top: 50%; transform: translateY(-50%);
+      color: var(--text-muted); pointer-events: none;
+    }
+    .global-search-results {
+      position: absolute; left: 0; right: 0; top: 36px; z-index: 40;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      box-shadow: var(--shadow-popover);
+      max-height: 280px;
+      overflow-y: auto;
+      padding: 4px;
+      display: none;
+    }
+    .global-search-results.open { display: block; }
+    .search-result-item {
+      width: 100%; text-align: left; background: transparent; border: 0;
+      padding: 7px 9px; border-radius: 6px; cursor: pointer;
+      display: flex; flex-direction: column; gap: 2px;
+      color: var(--text-primary);
+    }
+    .search-result-item:hover { background: var(--accent-subtle); }
+    .search-result-title { font-size: 12px; font-weight: 600; }
+    .search-result-path { font-size: 10px; color: var(--text-muted); }
+
+    .nav-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .nav-btn {
+      position: relative;
+      display: flex; align-items: center; gap: 10px;
+      width: 100%; padding: 8px 11px;
+      border: 0; border-radius: var(--radius-control);
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 13px; text-align: left; cursor: pointer;
+      transition: background 120ms, color 120ms;
+    }
+    .nav-btn:hover { background: var(--surface-card); color: var(--text-primary); }
+    .nav-btn.active {
+      background: var(--surface-card);
+      color: var(--text-primary);
+      font-weight: 600;
+      box-shadow: var(--shadow-card);
+    }
+    .nav-btn.active::before {
+      content: "";
+      position: absolute; left: 2px; top: 7px; bottom: 7px; width: 3px;
+      border-radius: 999px; background: var(--accent-primary);
+    }
+    .nav-btn .nav-ico { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.78; }
+    .nav-btn.active .nav-ico { color: var(--accent-primary); opacity: 1; }
+    .nav-badge {
+      margin-left: auto; font-size: 10px; font-weight: 700;
+      padding: 1px 6px; border-radius: 999px;
+      background: var(--status-danger-subtle); color: var(--status-danger);
+    }
+    .nav-badge-accent {
+      margin-left: auto; font-size: 10px; font-weight: 600;
+      padding: 1px 6px; border-radius: 999px;
+      background: var(--accent-subtle); color: var(--accent-primary);
+    }
+
+    /* Sidebar footer (fixed admin badge truncation!) */
+    .sidebar-footer {
+      padding: 10px 12px 12px;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .runtime-box {
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-card);
+      padding: 10px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .runtime-metrics {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center;
+    }
+    .metric-cell {
+      background: var(--surface-control);
+      border-radius: 6px; padding: 5px 4px;
+    }
+    .metric-val { font-size: 12px; font-weight: 700; color: var(--text-primary); }
+    .metric-lbl { font-size: 10px; color: var(--text-muted); margin-top: 1px; }
+
+    .status-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .admin-pill {
+      position: relative;
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 8px; border-radius: 999px;
+      background: var(--status-success-subtle);
+      color: var(--status-success);
+      font-size: 11px; font-weight: 600;
+      cursor: help;
+      max-width: 100%;
+    }
+    .sync-dot-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 11px; color: var(--text-muted);
+    }
+    .sync-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--status-success);
+    }
+
+    /* Main content area */
+    .main-pane {
+      flex: 1;
+      min-width: 0;
+      overflow-y: auto;
+      padding: 22px 28px 40px;
+      scroll-behavior: smooth;
+    }
+    .main-inner {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    /* Page header */
+    .page-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .page-header h2 {
+      margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em;
+    }
+    .page-header p {
+      margin: 4px 0 0; font-size: 13px; color: var(--text-secondary); line-height: 1.5;
+    }
+
+    /* Tabs */
+    .tabs-bar {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 9px;
+      background: var(--surface-control);
+      border: 1px solid var(--border-subtle);
+      margin-bottom: 18px;
+    }
+    .tab-btn {
+      border: 0; background: transparent;
+      color: var(--text-secondary);
+      padding: 6px 13px;
+      border-radius: 6px;
+      font-size: 12.5px; font-weight: 500;
+      cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+      transition: all 140ms;
+    }
+    .tab-btn:hover { color: var(--text-primary); }
+    .tab-btn.active {
+      background: var(--surface-card-hover);
+      color: var(--text-primary);
+      font-weight: 600;
+      box-shadow: var(--shadow-card);
+    }
+    .tab-count {
+      font-size: 10.5px; padding: 0 5px; border-radius: 999px;
+      background: var(--surface-control); color: var(--text-muted);
+    }
+    .tab-btn.active .tab-count {
+      background: var(--accent-subtle); color: var(--accent-primary);
+    }
+
+    /* Sticky preview wrapper */
+    .sticky-stage {
+      position: sticky;
+      top: -22px;
+      z-index: 20;
+      margin: 0 -8px 18px;
+      padding: 10px 8px 12px;
+      background: var(--surface-sticky);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border-subtle);
+      border-radius: 0 0 12px 12px;
+    }
+    .stage-card {
+      background: var(--surface-card);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-card);
+      padding: 12px 14px;
+      box-shadow: var(--shadow-card);
+    }
+    .stage-top-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 10px; gap: 8px;
+    }
+    .stage-label {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; font-weight: 600; color: var(--text-primary);
+    }
+    .live-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--accent-primary);
+      box-shadow: 0 0 8px var(--accent-primary);
+    }
+
+    /* Section & Setting Cards */
+    .section-block { margin-bottom: 22px; }
+    .section-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 10px;
+    }
+    .section-title { font-size: 13.5px; font-weight: 600; color: var(--text-primary); margin: 0; }
+    .section-sub { font-size: 12px; color: var(--text-muted); margin: 2px 0 0; }
+
+    .card-stack { display: flex; flex-direction: column; gap: 8px; }
+    .setting-card {
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-card);
+      padding: 13px 15px;
+      transition: border-color 140ms, background 140ms;
+    }
+    .setting-card:hover { border-color: var(--border-strong); }
+    .setting-card.disabled { opacity: 0.5; pointer-events: none; }
+    .card-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    }
+    .card-info { min-width: 0; flex: 1; }
+    .card-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .card-title { font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+    .card-desc { font-size: 12px; color: var(--text-secondary); margin: 3px 0 0; line-height: 1.5; }
+    .card-body { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+
+    /* Badges & Buttons */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 999px;
+      font-size: 11px; font-weight: 600;
+      background: var(--surface-control); color: var(--text-secondary);
+      border: 1px solid var(--border-subtle);
+    }
+    .badge-accent { background: var(--accent-subtle); color: var(--accent-primary); border-color: transparent; }
+    .badge-success { background: var(--status-success-subtle); color: var(--status-success); border-color: transparent; }
+    .badge-warning { background: var(--status-warning-subtle); color: var(--status-warning); border-color: transparent; }
+    .badge-danger { background: var(--status-danger-subtle); color: var(--status-danger); border-color: transparent; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 30px; padding: 0 11px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-strong);
+      background: var(--surface-control);
+      color: var(--text-primary);
+      font-size: 12px; font-weight: 500;
+      cursor: pointer; transition: all 120ms;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--surface-control-hover); }
+    .btn-primary {
+      background: var(--accent-primary); color: var(--text-on-accent);
+      border-color: transparent; font-weight: 600;
+    }
+    .btn-primary:hover { filter: brightness(1.06); }
+    .btn-ghost { background: transparent; border-color: transparent; color: var(--text-secondary); }
+    .btn-ghost:hover { background: var(--surface-control); color: var(--text-primary); }
+    .btn-danger { background: var(--status-danger-subtle); color: var(--status-danger); border-color: transparent; }
+    .btn-xs { height: 25px; padding: 0 8px; font-size: 11.5px; }
+
+    /* Fluent Switch */
+    .switch {
+      position: relative;
+      width: 40px; height: 22px; flex-shrink: 0;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-control);
+      cursor: pointer; transition: all 150ms;
+      padding: 0;
+    }
+    .switch::after {
+      content: "";
+      position: absolute; top: 2px; left: 2px;
+      width: 16px; height: 16px; border-radius: 50%;
+      background: var(--text-secondary);
+      transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background 150ms;
+    }
+    .switch[aria-checked="true"] {
+      background: var(--accent-primary);
+      border-color: var(--accent-primary);
+    }
+    .switch[aria-checked="true"]::after {
+      transform: translateX(18px);
+      background: var(--text-on-accent);
+    }
+
+    /* Slider */
+    .slider-group { display: flex; flex-direction: column; gap: 4px; width: 200px; flex-shrink: 0; }
+    .slider-group.wide { width: 100%; }
+    input[type="range"] {
+      -webkit-appearance: none; appearance: none;
+      width: 100%; height: 5px; border-radius: 999px;
+      background: var(--surface-control-hover);
+      outline: none; cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 16px; height: 16px; border-radius: 50%;
+      background: var(--accent-primary);
+      border: 2px solid var(--surface-elevated);
+      box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+      cursor: pointer;
+    }
+    .slider-ends {
+      display: flex; justify-content: space-between;
+      font-size: 10.5px; color: var(--text-muted);
+    }
+
+    /* Select & Input */
+    select.f-select, input.f-input {
+      height: 32px; padding: 0 10px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-strong);
+      background: var(--surface-control);
+      color: var(--text-primary);
+      font-size: 12.5px; outline: none;
+    }
+    select.f-select:focus, input.f-input:focus { border-color: var(--accent-primary); }
+
+    /* Choice Grids */
+    .choice-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .choice-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .choice-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .choice-card {
+      border: 1px solid var(--border-subtle);
+      background: var(--surface-control);
+      border-radius: 8px; padding: 11px 12px;
+      text-align: left; cursor: pointer;
+      display: flex; flex-direction: column; gap: 5px;
+      transition: all 130ms; color: var(--text-primary);
+    }
+    .choice-card:hover { border-color: var(--border-strong); background: var(--surface-control-hover); }
+    .choice-card.selected {
+      border-color: var(--accent-primary);
+      background: var(--accent-subtle);
+    }
+    .choice-title { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .choice-desc { font-size: 11.5px; color: var(--text-secondary); line-height: 1.45; }
+
+    /* Callout hint */
+    .callout {
+      display: flex; align-items: flex-start; gap: 8px;
+      padding: 9px 12px; border-radius: 8px;
+      font-size: 12px; line-height: 1.5;
+      margin-top: 10px;
+    }
+    .callout-warning {
+      background: var(--status-warning-subtle);
+      color: var(--status-warning);
+      border: 1px solid rgba(251, 191, 36, 0.35);
+    }
+    .callout-info {
+      background: var(--accent-subtle);
+      color: var(--text-primary);
+      border: 1px solid rgba(96, 205, 255, 0.3);
+    }
+
+    /* Color swatches */
+    .swatch-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .swatch {
+      width: 24px; height: 24px; border-radius: 999px;
+      border: 2px solid transparent; cursor: pointer;
+      transition: transform 120ms;
+    }
+    .swatch:hover { transform: scale(1.1); }
+    .swatch.active { border-color: var(--text-primary); box-shadow: 0 0 0 2px var(--accent-primary); }
+
+    /* === Specific Interactive Previews === */
+
+    /* 1. Hover Toolbar Preview */
+    .tb-mock-win {
+      border: 1px solid var(--border-strong);
+      border-radius: 8px; overflow: hidden;
+      background: var(--surface-canvas);
+    }
+    .tb-mock-titlebar {
+      position: relative; height: 32px;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 10px;
+      background: var(--surface-mica);
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 11.5px; color: var(--text-secondary);
+    }
+    .tb-hotzone {
+      position: absolute; top: 0; height: 3px; border-radius: 999px;
+      background: var(--accent-primary); opacity: 0.6;
+      transition: all 200ms;
+    }
+    .tb-cue-tab {
+      position: absolute; top: 0;
+      padding: 1px 11px; border-radius: 0 0 6px 6px;
+      border: 1px solid var(--border-strong); border-top: 0;
+      font-size: 10px; font-weight: 700;
+      transition: all 200ms;
+    }
+    .tb-mock-canvas {
+      padding: 12px 14px; min-height: 76px;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+    }
+    .tb-capsule-wrap { display: flex; width: 100%; transition: justify-content 150ms; }
+    .tb-capsule {
+      display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
+      padding: 4px 8px; border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-popover);
+      font-size: 11.5px; font-weight: 500;
+      transition: all 180ms;
+    }
+    .tb-capsule.theme-dark { background: rgba(24, 24, 28, 0.94); color: #f8fafc; }
+    .tb-capsule.theme-light { background: rgba(252, 252, 254, 0.96); color: #111827; }
+    .tb-capsule.theme-accent { background: var(--accent-primary); color: var(--text-on-accent); border-color: transparent; }
+    .tb-cap-btn {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 7px; border-radius: 999px;
+    }
+    .tb-cap-btn:hover { background: rgba(128,128,128,0.2); }
+
+    /* 2. Opacity Checkerboard Preview */
+    .opacity-stage {
+      position: relative; height: 152px; border-radius: 9px; overflow: hidden;
+      border: 1px solid var(--border-strong);
+      background:
+        linear-gradient(135deg, rgba(56,189,248,0.18), rgba(168,85,247,0.18)),
+        repeating-conic-gradient(rgba(148,163,184,0.14) 0% 25%, transparent 0% 50%) 50% / 20px 20px;
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px;
+    }
+    .opacity-bg-doc {
+      position: absolute; inset: 12px 16px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 11.5px; line-height: 1.65; color: var(--text-secondary);
+      opacity: 0.9; pointer-events: none;
+    }
+    .opacity-fg-win {
+      position: relative; z-index: 2;
+      width: 78%; max-width: 420px;
+      border-radius: 8px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--accent-primary);
+      box-shadow: var(--shadow-popover);
+      overflow: hidden;
+      cursor: default;
+    }
+    .opacity-fg-bar {
+      padding: 6px 10px; font-size: 11px; font-weight: 600;
+      background: var(--surface-mica); border-bottom: 1px solid var(--border-subtle);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .opacity-fg-body { padding: 10px 12px; font-size: 12px; color: var(--text-primary); }
+
+    /* 3. Anchors Interactive Stage */
+    .anchor-desktop {
+      position: relative; height: 150px; border-radius: 9px; overflow: hidden;
+      border: 1px solid var(--border-strong);
+      background: linear-gradient(135deg, rgba(30,58,138,0.35), rgba(15,23,42,0.75) 55%, rgba(88,28,135,0.35));
+      display: flex; align-items: center; justify-content: center;
+    }
+    :root[data-theme="light"] .anchor-desktop {
+      background: linear-gradient(135deg, #dbeafe, #e2e8f0 55%, #ede9fe);
+    }
+    .anchor-fg-mock {
+      width: 56%; height: 96px; border-radius: 8px;
+      background: var(--surface-card); border: 1px solid var(--border-strong);
+      padding: 10px 12px; box-shadow: var(--shadow-popover);
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .anchor-rail {
+      position: absolute; top: 12px; bottom: 12px;
+      display: flex; flex-direction: column; justify-content: center; gap: 8px;
+      transition: all 220ms;
+    }
+    .anchor-rail.side-right { right: 10px; align-items: flex-end; }
+    .anchor-rail.side-left { left: 10px; align-items: flex-start; }
+    .anchor-item {
+      display: flex; align-items: center; gap: 6px;
+      cursor: pointer; transition: all 200ms;
+    }
+    .anchor-rail.side-left .anchor-item { flex-direction: row-reverse; }
+    .anchor-title-pill {
+      padding: 3px 8px; border-radius: 999px; font-size: 11px;
+      background: var(--surface-elevated); border: 1px solid var(--border-strong);
+      color: var(--text-primary); box-shadow: var(--shadow-card);
+      white-space: nowrap;
+    }
+    .anchor-bubble {
+      border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; color: #fff;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+      transition: all 220ms;
+      position: relative;
+    }
+    @keyframes ringPulse {
+      0%, 100% { box-shadow: 0 0 0 2px var(--accent-primary), 0 0 12px var(--accent-primary); }
+      50% { box-shadow: 0 0 0 4px var(--accent-primary), 0 0 20px var(--accent-primary); }
+    }
+    .anchor-bubble.mru-ring { animation: ringPulse 2s ease-in-out infinite; }
+    .anchor-gesture-bar {
+      margin-top: 8px; padding: 6px 10px; border-radius: 6px;
+      background: var(--surface-control); font-size: 11.5px; color: var(--text-secondary);
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    }
+
+    /* 4. Filter / Acrylic / Spotlight Interactive Previews */
+    .filter-preview-doc {
+      border-radius: 9px; overflow: hidden;
+      border: 1px solid var(--border-strong);
+      background: #ffffff; color: #111827;
+      display: grid; grid-template-columns: 1.35fr 1fr; gap: 12px;
+      padding: 14px 16px;
+      transition: filter 180ms, background 180ms, color 180ms;
+      position: relative;
+    }
+    .filter-photo-box {
+      border-radius: 7px; padding: 10px;
+      background: linear-gradient(135deg, #0ea5e9, #10b981 52%, #f59e0b);
+      color: #fff; display: flex; flex-direction: column; justify-content: space-between;
+      min-height: 92px;
+      transition: filter 180ms;
+    }
+    .acrylic-stage {
+      position: relative; height: 152px; border-radius: 9px; overflow: hidden;
+      border: 1px solid var(--border-strong);
+      background:
+        radial-gradient(circle at 20% 30%, #38bdf8 0%, transparent 45%),
+        radial-gradient(circle at 80% 70%, #a855f7 0%, transparent 48%),
+        radial-gradient(circle at 55% 25%, #f59e0b 0%, transparent 40%),
+        #0f172a;
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px;
+    }
+    .acrylic-win {
+      width: 78%; height: 112px; border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.28);
+      backdrop-filter: blur(18px) saturate(140%);
+      padding: 12px 14px;
+      display: flex; flex-direction: column; justify-content: space-between;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+      transition: all 180ms;
+    }
+
+    .spotlight-stage {
+      position: relative; height: 180px; border-radius: 9px; overflow: hidden;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-canvas);
+      cursor: crosshair; user-select: none;
+    }
+    .spot-content {
+      position: absolute; inset: 0; padding: 14px 18px;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+    }
+    .spot-mini-win {
+      border-radius: 8px; border: 1px solid var(--border-strong);
+      background: var(--surface-card); padding: 10px 12px;
+      display: flex; flex-direction: column; gap: 6px;
+      transition: opacity 180ms, border-color 180ms;
+    }
+    .spot-mask {
+      position: absolute; inset: 0; pointer-events: none;
+      transition: background 60ms;
+    }
+    .spot-laser {
+      position: absolute; pointer-events: none;
+      border: 2px solid var(--accent-primary);
+      box-shadow: 0 0 12px var(--accent-primary);
+      border-radius: 50%;
+      display: none;
+    }
+
+    /* Hotkey row */
+    .hk-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 11px 14px; border-radius: var(--radius-card);
+      background: var(--surface-card); border: 1px solid var(--border-subtle);
+    }
+    .hk-row.conflict { border-color: var(--status-danger); background: var(--status-danger-subtle); }
+    .hk-box {
+      min-width: 148px; height: 30px; padding: 0 10px;
+      border-radius: 6px; border: 1px solid var(--border-strong);
+      background: var(--surface-control);
+      color: var(--text-primary);
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 12px; font-weight: 600;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: all 120ms;
+    }
+    .hk-box.recording {
+      border-color: var(--accent-primary);
+      background: var(--accent-subtle);
+      color: var(--accent-primary);
+    }
+    .hk-box.empty { color: var(--text-muted); font-family: inherit; font-weight: 400; }
+
+    /* Collapsible details */
+    details.f-details {
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px; background: var(--surface-control);
+      padding: 8px 12px; margin-top: 10px;
+    }
+    details.f-details summary {
+      cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text-secondary);
+      user-select: none;
+    }
+
+    /* Hardware diag popover */
+    .hw-popover {
+      position: relative; display: inline-block;
+    }
+    .hw-panel {
+      position: absolute; right: 0; top: 34px; z-index: 30;
+      width: 300px; padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-popover);
+      display: none;
+    }
+    .hw-panel.open { display: block; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 100;
+      background: rgba(0, 0, 0, 0.55);
+      display: none; align-items: center; justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      width: min(500px, 100%);
+      max-height: 85vh; overflow-y: auto;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px; padding: 18px 20px;
+      box-shadow: var(--shadow-popover);
+    }
+
+    /* Toast */
+    .toast-box {
+      position: fixed; top: 18px; right: 20px; z-index: 120;
+      padding: 10px 14px; border-radius: 9px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--accent-primary);
+      box-shadow: var(--shadow-popover);
+      font-size: 12.5px; color: var(--text-primary);
+      display: none; align-items: center; gap: 8px;
+    }
+    .toast-box.show { display: flex; }
+
+    pre.json-view {
+      margin: 8px 0 0; padding: 10px 12px; border-radius: 8px;
+      background: rgba(0,0,0,0.3); border: 1px solid var(--border-subtle);
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 11px; line-height: 1.5; color: var(--text-secondary);
+      overflow-x: auto;
+    }
+    :root[data-theme="light"] pre.json-view { background: #f1f5f9; color: #1e293b; }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+
+    @media (max-width: 820px) {
+      .sidebar { width: 200px; }
+      .choice-grid-3, .choice-grid-4 { grid-template-columns: repeat(2, 1fr); }
+      .filter-preview-doc { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-host">
+    <div class="demo-topbar">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span class="pill">✦ 交互体验重塑原型（可直接点击 / 拖动 / 移入画布体验）</span>
+        <span>重点看：吸顶预览 · 分页标签 · 去黑话演示 · 3%透明度与双步长 · 快捷键分区 · 应用自动记忆</span>
+      </div>
+      <div class="demo-topbar-actions">
+        <button class="btn btn-xs" id="btnToggleTheme">切换浅/深色主题</button>
+      </div>
+    </div>
+
+    <div class="win-shell">
+      <div class="win-titlebar">
+        <div class="win-titlebar-left">
+          <span class="app-logo-dot"></span>
+          <span>LumaPane 设置中心</span>
+        </div>
+        <div class="win-caption-btns" aria-hidden="true">
+          <span>—</span><span>□</span><span>✕</span>
+        </div>
+      </div>
+
+      <div class="app-body">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+          <div class="sidebar-header">
+            <div class="brand-row">
+              <div class="brand-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="4"/>
+                  <path d="M9 3v18"/><path d="M9 12h12"/>
+                </svg>
+              </div>
+              <div style="min-width:0;">
+                <h1 class="brand-title">LumaPane</h1>
+                <p class="brand-sub">Windows 窗口效率中心</p>
+              </div>
+            </div>
+
+            <div class="global-search-wrap">
+              <svg class="global-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input id="globalSearchInput" class="global-search-input" type="text" placeholder="搜索任意设置（如：步长、纸感、记住）" autocomplete="off" />
+              <div id="globalSearchResults" class="global-search-results"></div>
+            </div>
+          </div>
+
+          <nav class="nav-list" id="navList"></nav>
+
+          <div class="sidebar-footer">
+            <div class="runtime-box">
+              <div class="runtime-metrics">
+                <div class="metric-cell"><div class="metric-val" id="mManaged">3</div><div class="metric-lbl">受管窗口</div></div>
+                <div class="metric-cell"><div class="metric-val" id="mPip">1</div><div class="metric-lbl">画中画</div></div>
+                <div class="metric-cell"><div class="metric-val" id="mTopmost">2</div><div class="metric-lbl">已置顶</div></div>
+              </div>
+              <div class="status-row">
+                <span class="admin-pill" title="当前以管理员权限运行，可正常控制任务管理器、管理员终端等高权限窗口">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                  <span>管理员模式</span>
+                </span>
+                <span class="sync-dot-pill">
+                  <span class="sync-dot"></span>
+                  <span>已同步</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Main Page Area -->
+        <main class="main-pane" id="mainPane">
+          <div class="main-inner" id="pageMount"></div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Rule Modal -->
+  <div class="modal-backdrop" id="ruleModal">
+    <div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0;font-size:15px;">新增固定应用规则</h3>
+          <p style="margin:3px 0 0;font-size:12px;color:var(--text-muted);">每次打开该应用时，强制套用下面勾选的窗口配置（优先级高于自动记忆）</p>
+        </div>
+        <button class="btn btn-ghost btn-xs" id="closeRuleModal">✕</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div>
+          <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">应用名称（.exe）</label>
+          <input class="f-input" id="newRuleExe" style="width:100%;" placeholder="例如：obsidian.exe 或 chrome.exe" value="obsidian.exe" />
+        </div>
+        <div class="setting-card" style="padding:10px 12px;">
+          <div style="font-size:12px;font-weight:600;margin-bottom:8px;">要自动启用的窗口模块（统一注入到 WindowStateBundle）</div>
+          <div style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;">
+            <label style="display:flex;align-items:center;justify-content:space-between;"><span>窗口置顶</span><input type="checkbox" id="nrTopmost" checked /></label>
+            <div>
+              <label style="display:flex;align-items:center;justify-content:space-between;"><span>自定义不透明度（3%–100%）</span><input type="checkbox" id="nrOpacityOn" checked /></label>
+              <div style="display:flex;align-items:center;gap:10px;margin-top:6px;">
+                <input type="range" id="nrOpacityVal" min="3" max="100" value="18" />
+                <span class="badge badge-accent" id="nrOpacityBadge">18%</span>
+              </div>
+            </div>
+            <label style="display:flex;align-items:center;justify-content:space-between;"><span>护眼纸感阅读</span><input type="checkbox" id="nrPaper" checked /></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;"><span>智能暗黑</span><input type="checkbox" id="nrDark" /></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;"><span>单窗聚光灯</span><input type="checkbox" id="nrSpot" /></label>
+          </div>
+        </div>
+        <details class="f-details">
+          <summary>高级匹配条件（可选 · 仅需区分同一软件的不同子窗口时填写）</summary>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">窗口类名（选填）</label>
+              <input class="f-input" style="width:100%;" placeholder="例如：Chrome_WidgetWin_*" />
+            </div>
+            <div>
+              <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">标题关键词 / 正则（选填）</label>
+              <input class="f-input" style="width:100%;" placeholder="例如：.*阅读器.*" />
+            </div>
+          </div>
+        </details>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+        <button class="btn" id="cancelRuleModal">取消</button>
+        <button class="btn btn-primary" id="saveRuleModal">保存规则</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-box" id="toastBox"></div>
+
+  <script>
+    // ========= Global Reactive Prototype State =========
+    const state = {
+      activePage: 'hover-toolbar',
+      tabs: {
+        'general': 'startup',
+        'hover-toolbar': 'appearance',
+        'topmost-opacity': 'opacity',
+        'pip-crop': 'basic',
+        'anchors': 'visual',
+        'filters-focus': 'color',
+        'hotkeys-macros': 'topmost',
+        'app-rules': 'memory',
+      },
+      previewCollapsed: {
+        toolbar: false,
+        anchors: false,
+      },
+      general: {
+        launchAtStartup: true,
+        runAsAdmin: true,
+        pauseFullscreen: true,
+        theme: 'dark',
+        accent: 'blue',
+        language: 'zh-CN',
+      },
+      toolbar: {
+        enabled: true,
+        triggerMode: 'topEdgeClick', // topEdgeClick | centerArrow | minimizeButton
+        theme: 'dark', // system | dark | light | accent
+        cueBgOpacity: 88,
+        cueCustomColorOn: false,
+        cueIconColor: '#60CDFF',
+        hoverDelayMs: 180,
+        buttons: [
+          { id: 'pip', label: '画中画', desc: '将窗口缩为置顶小窗或裁剪局部画面', visible: true },
+          { id: 'dark', label: '护眼滤镜', desc: '一键开启你预设的护眼色彩组合', visible: true },
+          { id: 'topmost', label: '置顶', desc: '固定窗口在最前面并显示高亮边框', visible: true },
+          { id: 'anchor', label: '悬浮锚点', desc: '收起为屏幕边缘悬浮图标', visible: true },
+          { id: 'spotlight', label: '聚光灯', desc: '压暗周围画面，聚焦当前阅读区', visible: true },
+          { id: 'opacity', label: '透明度', desc: '拖动或滚轮微调窗口不透明度（低至 3%）', visible: true },
+        ],
+      },
+      topmost: {
+        borderEnabled: true,
+        borderColor: '#60CDFF',
+        borderWidth: 2,
+        borderOpacity: 90,
+        adaptCorners: true,
+        pauseMaximized: true,
+      },
+      opacity: {
+        defaultPercent: 18,
+        previewPercent: 18,
+        coarseStep: 10,
+        fineStep: 2,
+        restoreOnHover: true,
+        fadeDurationMs: 180,
+      },
+      pip: {
+        hideOriginal: true,
+        hoverZoom: 1.5,
+        magnifierEnabled: true,
+        magnifierSize: 180,
+        magnifierZoom: 2.25,
+        smartDrag: true,
+        autoMove: true,
+        demoMode: 'observe', // observe | interact
+      },
+      anchors: {
+        autoEnabled: true,
+        dock: 'right', // left | right | nearest
+        maxCount: 10,
+        scaleByRecency: true,
+        highlightLast: true,
+        fadeByDepth: true,
+        titleMode: 'multi', // multi | always | never
+        rightClick: 'minimize',
+        middleClick: 'close',
+        autoAvoid: true,
+      },
+      filters: {
+        hwPanelOpen: false,
+        smartDark: true,
+        paperTint: false,
+        monochrome: false,
+        dimmer: false,
+        expandedFilter: 'smartDark',
+        darkAutoExempt: true,
+        darkProtectImages: true,
+        paperPreset: 'kindle', // kindle | sage | amber
+        paperWarmth: 55,
+        paperDimWhite: 18,
+        paperSoftContrast: 14,
+        einkContrast: 115,
+        dimmerLevel: 25,
+        acrylicTone: 'frostedDark', // frostedLight | auroraBlue | frostedDark | warmAmber
+        acrylicOpacity: 78,
+        spotScope: 'window', // window | desktop
+        spotShape: 'circle', // circle | ruler | cutout | autoDim
+        spotDimOpacity: 62,
+        spotRadius: 96,
+        spotFeather: 36,
+        spotBandHeight: 68,
+        spotLaserRing: true,
+        spotAutoDimGlobal: false,
+        spotActiveWin: 0,
+      },
+      hotkeys: {
+        search: '',
+        onlyConflict: false,
+        recordingId: null,
+        items: [
+          // 置顶与透明
+          { id: 'toggleTopmost', group: 'topmost', label: '切换窗口置顶', desc: '固定或取消当前窗口始终显示在最前面', combo: 'Ctrl+Alt+Z' },
+          { id: 'toggleOpacity', group: 'topmost', label: '一键切换预设透明度', desc: '在 100% 清晰与你设定的默认透明度之间快速切换', combo: 'Ctrl+Alt+A' },
+          { id: 'opacityCoarseUp', group: 'topmost', label: '提高不透明度（粗调）', desc: '按你设定的粗调步长让窗口更清晰', combo: 'Ctrl+Alt+Up', dynamicStep: 'coarseUp' },
+          { id: 'opacityCoarseDown', group: 'topmost', label: '降低不透明度（粗调）', desc: '按你设定的粗调步长让窗口更透明（最低 3%）', combo: 'Ctrl+Alt+Down', dynamicStep: 'coarseDown' },
+          { id: 'opacityFineUp', group: 'topmost', label: '提高不透明度（细调）', desc: '按细调步长微调清晰度，适合低透明区间精调', combo: 'Ctrl+Shift+Alt+Up', dynamicStep: 'fineUp' },
+          { id: 'opacityFineDown', group: 'topmost', label: '降低不透明度（细调）', desc: '按细调步长微调透明度（最低可精调至 3%）', combo: 'Ctrl+Shift+Alt+Down', dynamicStep: 'fineDown' },
+          { id: 'opacityReset100', group: 'topmost', label: '一键恢复 100% 清晰', desc: '立刻将当前半透明窗口恢复为完全不透明', combo: 'Ctrl+Alt+0' },
+          { id: 'toggleClickThrough', group: 'topmost', label: '切换鼠标点击穿透', desc: '让鼠标直接点穿当前窗口去操作下层内容', combo: 'Ctrl+Alt+X' },
+          // 画中画
+          { id: 'togglePip', group: 'pip', label: '切换画中画小窗', desc: '将当前窗口缩小为置顶实时预览窗，再按还原', combo: 'Ctrl+Alt+P' },
+          { id: 'togglePipInteract', group: 'pip', label: '切换画中画穿透交互', desc: '在“只看不点”与“小窗内直接点击/划词”间切换', combo: 'Ctrl+Alt+I' },
+          { id: 'startPipCrop', group: 'pip', label: '框选局部区域生成小窗', desc: '只把窗口里的图表、聊天框或视频区域裁成小窗', combo: 'Ctrl+Alt+C' },
+          // 悬浮锚点
+          { id: 'toggleAnchor', group: 'anchors', label: '固定/取消窗口悬浮锚点', desc: '把当前窗口收起为屏幕侧边悬浮图标', combo: 'Ctrl+Alt+M' },
+          // 护眼与专注
+          { id: 'toggleDark', group: 'filters', label: '切换智能暗黑', desc: '为浅色窗口开启暗色护眼外观并保护图片原色', combo: 'Ctrl+Alt+D' },
+          { id: 'togglePaper', group: 'filters', label: '切换护眼纸感阅读', desc: '叠加暖色电子纸观感，缓解长时间阅读疲劳', combo: 'Ctrl+Alt+G' },
+          { id: 'toggleMonochrome', group: 'filters', label: '切换墨水屏灰度', desc: '一键去除彩色干扰，专注文字阅读', combo: '' },
+          { id: 'toggleDimmer', group: 'filters', label: '切换单窗降亮度', desc: '温和压低高白窗口刺眼度，不影响其他屏幕区域', combo: '' },
+          { id: 'toggleAcrylic', group: 'filters', label: '切换半透磨砂背景', desc: '让当前窗口变为通透的磨砂毛玻璃质感', combo: '' },
+          { id: 'toggleSpotlight', group: 'filters', label: '切换单窗聚光灯', desc: '压暗当前窗口周围，聚焦阅读或演示区域', combo: 'Ctrl+Alt+F', conflict: '与 GeForce Overlay 冲突' },
+          { id: 'toggleDesktopSpot', group: 'filters', label: '切换全桌面聚光灯', desc: '覆盖所有显示器压暗非焦点区域', combo: 'Ctrl+Alt+Shift+G' },
+          { id: 'toggleAutoDim', group: 'filters', label: '切换自动压暗非活动窗', desc: '始终保持正在操作的窗口清晰，自动压暗其余窗口', combo: '' },
+          // 批量与应急
+          { id: 'applyAppMemory', group: 'batch', label: '一键恢复此应用上次配置', desc: '手动套用当前应用最近一次记录的窗口状态', combo: 'Ctrl+Alt+R' },
+          { id: 'batchUntopAll', group: 'batch', label: '一键解除全部置顶', desc: '立刻取消桌面上所有窗口的置顶与高亮边框', combo: 'Ctrl+Alt+4' },
+          { id: 'batchRestoreAll', group: 'batch', label: '紧急恢复全部窗口为默认', desc: '找不到极低透明度或点击穿透窗口时一键救回', combo: 'Ctrl+Shift+Alt+Backspace' },
+          { id: 'batchShrinkAll', group: 'batch', label: '一键将活跃窗口收为画中画', desc: '整理杂乱桌面为整齐的小窗预览', combo: 'Ctrl+Alt+1' },
+          { id: 'batchExitPip', group: 'batch', label: '一键退出全部画中画', desc: '关闭所有小窗并把原窗口还原回桌面', combo: 'Ctrl+Alt+3' },
+          { id: 'batchToggleAnchors', group: 'batch', label: '一键隐藏/显示全部锚点', desc: '录屏或截图前快速清理屏幕边缘锚点', combo: 'Ctrl+Alt+5' },
+        ],
+      },
+      appRules: {
+        autoRemember: true,
+        autoApplyOnLaunch: true,
+        skipClickThroughOnRestore: true,
+        showBundleJson: false,
+        filterMode: 'blacklist',
+        blacklist: ['cs2.exe', 'valorant.exe', 'mstsc.exe'],
+        whitelist: ['notepad.exe', 'Code.exe'],
+        remembered: [
+          {
+            exeName: 'notepad.exe',
+            appTitle: '记事本',
+            autoApplyOnLaunch: true,
+            updatedAt: '2 分钟前',
+            state: { modules: { topmost: { enabled: true }, opacity: { percent: 12 }, filters: { paperTint: true } } },
+          },
+          {
+            exeName: 'Code.exe',
+            appTitle: 'Visual Studio Code',
+            autoApplyOnLaunch: true,
+            updatedAt: '15 分钟前',
+            state: { modules: { spotlight: { enabled: true }, opacity: { percent: 92 } } },
+          },
+          {
+            exeName: 'WeChat.exe',
+            appTitle: '微信',
+            autoApplyOnLaunch: false,
+            updatedAt: '1 小时前',
+            state: { modules: { topmost: { enabled: true }, opacity: { percent: 65 }, clickThrough: { enabled: true } } },
+          },
+          {
+            exeName: 'msedge.exe',
+            appTitle: 'Microsoft Edge',
+            autoApplyOnLaunch: true,
+            updatedAt: '昨天 22:14',
+            state: { modules: { filters: { smartDark: true, dimmer: true } } },
+          },
+        ],
+        pinned: [
+          {
+            id: 'pin-1',
+            exeName: 'calc.exe',
+            enabled: true,
+            state: { modules: { topmost: { enabled: true }, opacity: { percent: 85 } } },
+          },
+          {
+            id: 'pin-2',
+            exeName: 'SumatraPDF.exe',
+            enabled: true,
+            state: { modules: { filters: { paperTint: true, monochrome: true } } },
+          },
+        ],
+      },
+    };
+
+    const NAV_ITEMS = [
+      { key: 'general', label: '常规与系统', icon: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' },
+      { key: 'hover-toolbar', label: '顶部工具栏', icon: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/>' },
+      { key: 'topmost-opacity', label: '置顶与透明度', icon: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>' },
+      { key: 'pip-crop', label: '画中画与裁剪', icon: '<rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="10" width="8" height="6" rx="1"/>' },
+      { key: 'anchors', label: '悬浮锚点', icon: '<circle cx="12" cy="5" r="3"/><line x1="12" y1="22" x2="12" y2="8"/><path d="M5 12H2a10 10 0 0 0 20 0h-3"/>' },
+      { key: 'filters-focus', label: '护眼与专注', icon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>' },
+      { key: 'hotkeys-macros', label: '快捷键与批量宏', icon: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>' },
+      { key: 'app-rules', label: '应用规则与记忆', icon: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4M2 8h20M6 4v4"/>' },
+    ];
+
+    const SEARCH_INDEX = [
+      { title: '唤出形态与视觉主题（吸顶实时预览）', path: '顶部工具栏 → 唤出与外观', page: 'hover-toolbar', tab: 'appearance', kw: '工具栏 主题 唤出 下拉 预览' },
+      { title: '悬浮栏按钮排序与显隐', path: '顶部工具栏 → 按钮排序与显隐', page: 'hover-toolbar', tab: 'buttons', kw: '按钮 排序 拖拽 隐藏' },
+      { title: '默认透明度下限（最低 3%）与预览', path: '置顶与透明度 → 透明度与步长', page: 'topmost-opacity', tab: 'opacity', kw: '透明 不透明度 3% 10% 滑块 步长' },
+      { title: '透明度快捷键粗调 / 细调步长', path: '置顶与透明度 → 透明度与步长', page: 'topmost-opacity', tab: 'opacity', kw: '步长 粗调 细调 增加 减少 透明度' },
+      { title: '置顶高亮边框颜色与圆角', path: '置顶与透明度 → 置顶高亮边框', page: 'topmost-opacity', tab: 'border', kw: '置顶 边框 颜色 圆角 线宽' },
+      { title: '悬浮锚点视觉样式（图标大小/光圈/渐淡）', path: '悬浮锚点 → 视觉样式与鼠标动作', page: 'anchors', tab: 'visual', kw: '锚点 zorder 缩放 呼吸环 淡化 右键 中键' },
+      { title: '护眼色彩滤镜（智能暗黑 / 纸感 / 墨水屏 / 降亮）', path: '护眼与专注 → 护眼色彩滤镜', page: 'filters-focus', tab: 'color', kw: '护眼 暗黑 纸感 墨水屏 降亮 滤镜 layer 1a' },
+      { title: '半透磨砂背景（毛玻璃）', path: '护眼与专注 → 半透磨砂背景', page: 'filters-focus', tab: 'acrylic', kw: '亚克力 磨砂 毛玻璃 半透 layer 1b' },
+      { title: '聚光灯专注模式（光圈 / 阅读尺 / 压暗周边）', path: '护眼与专注 → 聚光灯专注', page: 'filters-focus', tab: 'spotlight', kw: '聚光灯 阅读尺 聚焦 激光圈 压暗 layer 2' },
+      { title: '快捷键：透明度粗调 / 细调增减', path: '快捷键与批量宏 → 置顶与透明', page: 'hotkeys-macros', tab: 'topmost', kw: '快捷键 透明 增加 减少 恢复 100%' },
+      { title: '快捷键：护眼与聚光灯热键', path: '快捷键与批量宏 → 护眼与专注', page: 'hotkeys-macros', tab: 'filters', kw: '快捷键 暗黑 纸感 聚光灯 冲突' },
+      { title: '自动记忆各应用上次配置 & 启动默认启用', path: '应用规则与记忆 → 自动记忆', page: 'app-rules', tab: 'memory', kw: '记住 上次 配置 持久化 自动启用 应用 恢复' },
+      { title: '固定应用规则与高级匹配', path: '应用规则与记忆 → 固定规则', page: 'app-rules', tab: 'pinned', kw: '固定 规则 exe 正则 类名' },
+      { title: '黑名单 / 白名单忽略设置', path: '应用规则与记忆 → 忽略名单', page: 'app-rules', tab: 'exclusions', kw: '黑名单 白名单 忽略 游戏' },
+    ];
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const box = document.getElementById('toastBox');
+      box.textContent = msg;
+      box.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => box.classList.remove('show'), 2600);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    function renderBundleBadges(bundle) {
+      const m = bundle.modules || {};
+      const out = [];
+      if (m.topmost?.enabled) out.push('<span class="badge badge-accent">置顶</span>');
+      if (typeof m.opacity?.percent === 'number') {
+        const cls = m.opacity.percent < 15 ? 'badge-warning' : 'badge';
+        out.push(`<span class="badge ${cls}">不透明 ${m.opacity.percent}%</span>`);
+      }
+      if (m.clickThrough?.enabled) {
+        const tip = state.appRules.skipClickThroughOnRestore ? '（恢复时安全跳过）' : '';
+        out.push(`<span class="badge badge-warning">点击穿透${tip}</span>`);
+      }
+      if (m.filters?.smartDark) out.push('<span class="badge">智能暗黑</span>');
+      if (m.filters?.paperTint) out.push('<span class="badge">护眼纸感</span>');
+      if (m.filters?.monochrome) out.push('<span class="badge">墨水屏</span>');
+      if (m.filters?.dimmer) out.push('<span class="badge">单窗降亮</span>');
+      if (m.acrylic?.enabled) out.push('<span class="badge">半透磨砂</span>');
+      if (m.spotlight?.enabled) out.push('<span class="badge badge-accent">聚光灯</span>');
+      return out.join(' ');
+    }
+
+    function navigateTo(page, tab) {
+      state.activePage = page;
+      if (tab) state.tabs[page] = tab;
+      document.getElementById('mainPane').scrollTop = 0;
+      renderAll();
+    }
+
+    // ========= Sidebar Rendering =========
+    function renderSidebar() {
+      const conflicts = state.hotkeys.items.filter(i => i.conflict).length;
+      const rememberedCount = state.appRules.remembered.length;
+      const nav = document.getElementById('navList');
+      nav.innerHTML = NAV_ITEMS.map(item => {
+        const active = state.activePage === item.key ? 'active' : '';
+        let badge = '';
+        if (item.key === 'hotkeys-macros' && conflicts > 0) {
+          badge = `<span class="nav-badge">${conflicts}</span>`;
+        } else if (item.key === 'app-rules' && state.appRules.autoRemember) {
+          badge = `<span class="nav-badge-accent">${rememberedCount} 记忆</span>`;
+        }
+        return `
+          <button class="nav-btn ${active}" data-nav="${item.key}">
+            <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${item.icon}</svg>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.label}</span>
+            ${badge}
+          </button>
+        `;
+      }).join('');
+
+      nav.querySelectorAll('[data-nav]').forEach(btn => {
+        btn.onclick = () => navigateTo(btn.dataset.nav);
+      });
+    }
+
+    // ========= Page Renderers =========
+    function renderGeneralPage() {
+      const tab = state.tabs['general'];
+      const g = state.general;
+      return `
+        <div class="page-header">
+          <div>
+            <h2>常规与系统</h2>
+            <p>管理开机启动、高权限窗口操控、全屏免打扰与设置中心外观，所有修改实时生效。</p>
+          </div>
+        </div>
+
+        <div class="tabs-bar">
+          <button class="tab-btn ${tab==='startup'?'active':''}" data-tab="startup">启动与权限</button>
+          <button class="tab-btn ${tab==='appearance'?'active':''}" data-tab="appearance">外观与备份恢复</button>
+        </div>
+
+        ${tab === 'startup' ? `
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">开机自动启动</div>
+                  <div class="card-desc">随系统登录在托盘静默运行；开启管理员模式时会自动免弹窗启动。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${g.launchAtStartup}" data-toggle="general.launchAtStartup"></button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row">
+                    <span class="card-title">管理员模式常驻</span>
+                    <span class="badge badge-success">当前已是管理员权限</span>
+                  </div>
+                  <div class="card-desc">允许对任务管理器、管理员终端、部分游戏启动器等高权限窗口执行置顶、调透明与画中画。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${g.runAsAdmin}" data-toggle="general.runAsAdmin"></button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">全屏游戏 / 视频时自动暂停打扰</div>
+                  <div class="card-desc">玩全屏游戏或全屏看电影时，自动隐藏顶部工具栏感应与屏幕边缘悬浮锚点。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${g.pauseFullscreen}" data-toggle="general.pauseFullscreen"></button>
+              </div>
+            </div>
+          </div>
+        ` : `
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">设置中心外观主题</div>
+                  <div class="card-desc">切换浅色或深色界面，点击下方按钮可立即预览效果。</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-xs ${g.theme==='light'?'btn-primary':''}" data-set-theme="light">浅色</button>
+                  <button class="btn btn-xs ${g.theme==='dark'?'btn-primary':''}" data-set-theme="dark">深色</button>
+                </div>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">界面强调色</div>
+                  <div class="card-desc">自定义开关、选中边框与高亮按钮的主题配色。</div>
+                </div>
+                <div class="swatch-row">
+                  ${[
+                    ['blue','#60cdff'],['emerald','#34d399'],['amber','#fbbf24'],['violet','#a78bfa'],['coral','#f87171']
+                  ].map(([k,c]) => `<button class="swatch ${g.accent===k?'active':''}" style="background:${c}" data-set-accent="${k}" title="${k}"></button>`).join('')}
+                </div>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">紧急还原全部受管窗口</div>
+                  <div class="card-desc">如果某个窗口被调得太透明或开启了点击穿透找不到，点这里一键全部恢复正常。</div>
+                </div>
+                <button class="btn btn-primary" id="btnRestoreAllDemo">立即还原全部窗口</button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">配置备份与迁移</div>
+                  <div class="card-desc">导出全部设置、快捷键与应用记忆为 JSON 文件，方便换电脑同步。</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-xs" onclick="showToast('已生成配置备份 JSON（原型演示）')">导出配置</button>
+                  <button class="btn btn-xs" onclick="showToast('请选择 .json 配置文件（原型演示）')">导入配置</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `}
+      `;
+    }
+
+    function renderHoverToolbarPage() {
+      const tb = state.toolbar;
+      const tab = state.tabs['hover-toolbar'];
+      const collapsed = state.previewCollapsed.toolbar;
+      const visibleBtns = tb.buttons.filter(b => b.visible);
+      const effectiveTheme = tb.theme === 'system' ? state.general.theme : tb.theme;
+      const cueBgAlpha = (tb.cueBgOpacity / 100).toFixed(2);
+      const cueBg = effectiveTheme === 'light'
+        ? `rgba(252,252,254,${cueBgAlpha})`
+        : effectiveTheme === 'accent'
+          ? `color-mix(in srgb, var(--accent-primary) ${tb.cueBgOpacity}%, transparent)`
+          : `rgba(28,28,32,${cueBgAlpha})`;
+      const cueColor = tb.cueCustomColorOn ? tb.cueIconColor : (effectiveTheme === 'light' ? '#111827' : effectiveTheme === 'accent' ? 'var(--text-on-accent)' : '#f8fafc');
+      const usesCue = tb.triggerMode !== 'minimizeButton';
+      const justify = tb.triggerMode === 'minimizeButton' ? 'flex-end' : tb.triggerMode === 'centerArrow' ? 'center' : 'flex-start';
+
+      const modeText = tb.triggerMode === 'topEdgeClick'
+        ? '悬停窗口顶边任意位置出现下拉小块，点击展开'
+        : tb.triggerMode === 'centerArrow'
+          ? '悬停窗口顶边中央区域出现下拉小块，点击展开'
+          : '悬停右上角最小化按钮直接浮出工具栏';
+
+      return `
+        <div class="page-header">
+          <div>
+            <h2>顶部工具栏</h2>
+            <p>鼠标移到任意窗口顶部即可快速调出快捷工具栏，全程不抢占你的打字焦点。</p>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:12.5px;color:var(--text-secondary);">启用顶部工具栏</span>
+            <button class="switch" role="switch" aria-checked="${tb.enabled}" data-toggle="toolbar.enabled"></button>
+          </div>
+        </div>
+
+        <!-- Sticky Live Preview (Solves Pain Point #1!) -->
+        <div class="sticky-stage">
+          <div class="stage-card" style="${tb.enabled ? '' : 'opacity:0.45;'}">
+            <div class="stage-top-bar">
+              <span class="stage-label">
+                <span class="live-dot"></span>
+                <span>实时交互预览（滚动下方设置时始终固定可见）</span>
+              </span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="badge">已显示 ${visibleBtns.length} / ${tb.buttons.length} 个按钮</span>
+                <button class="btn btn-ghost btn-xs" id="btnToggleTbPreview">${collapsed ? '展开预览 ▾' : '收起预览 ▴'}</button>
+              </div>
+            </div>
+
+            ${collapsed ? '' : `
+              <div class="tb-mock-win">
+                <div class="tb-mock-titlebar">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span style="width:9px;height:9px;border-radius:50%;background:var(--accent-primary);"></span>
+                    <span>模拟窗口标题栏</span>
+                  </div>
+                  ${tb.triggerMode === 'topEdgeClick' ? `
+                    <div class="tb-hotzone" style="left:8px;right:88px;"></div>
+                    <div class="tb-cue-tab" style="left:32%;transform:translateX(-50%);background:${cueBg};color:${cueColor};">▾</div>
+                  ` : tb.triggerMode === 'centerArrow' ? `
+                    <div class="tb-hotzone" style="left:30%;right:30%;"></div>
+                    <div class="tb-cue-tab" style="left:50%;transform:translateX(-50%);background:${cueBg};color:${cueColor};">▾</div>
+                  ` : ''}
+                  <div style="display:flex;gap:4px;font-size:11px;">
+                    <span style="padding:2px 7px;border-radius:4px;${tb.triggerMode==='minimizeButton'?'background:var(--accent-subtle);color:var(--accent-primary);outline:1px solid var(--accent-primary);':''}">—</span>
+                    <span style="padding:2px 7px;">□</span>
+                    <span style="padding:2px 7px;">✕</span>
+                  </div>
+                </div>
+                <div class="tb-mock-canvas">
+                  <div class="tb-capsule-wrap" style="justify-content:${justify};">
+                    <div class="tb-capsule theme-${effectiveTheme}">
+                      ${visibleBtns.length === 0
+                        ? '<span style="opacity:0.7;padding:2px 8px;">所有按钮已隐藏</span>'
+                        : visibleBtns.map(b => `<span class="tb-cap-btn">${b.label}</span>`).join('')}
+                    </div>
+                  </div>
+                  <div style="font-size:11px;color:var(--text-muted);display:flex;justify-content:space-between;gap:8px;">
+                    <span>当前触发：${modeText}</span>
+                    <span>防误触延迟：${tb.hoverDelayMs} ms</span>
+                  </div>
+                </div>
+              </div>
+            `}
+          </div>
+        </div>
+
+        <div class="tabs-bar">
+          <button class="tab-btn ${tab==='appearance'?'active':''}" data-tab="appearance">唤出方式与视觉主题</button>
+          <button class="tab-btn ${tab==='buttons'?'active':''}" data-tab="buttons">按钮排序与显隐 <span class="tab-count">${visibleBtns.length}/${tb.buttons.length}</span></button>
+        </div>
+
+        ${tab === 'appearance' ? `
+          <div class="card-stack">
+            <div class="setting-card ${tb.enabled?'':'disabled'}">
+              <div class="card-title">触发唤出方式</div>
+              <div class="card-desc">选择鼠标移到哪里时唤出工具栏，上方预览窗会同步标出蓝色的感应区。</div>
+              <div class="choice-grid-3" style="margin-top:10px;">
+                ${[
+                  ['topEdgeClick','顶边任意位置下拉','鼠标移到窗口顶边任意处出现下拉小块，点击后展开，最顺手。'],
+                  ['centerArrow','顶边居中下拉','只在窗口顶部中间区域感应，大幅减少误触标签页。'],
+                  ['minimizeButton','融合最小化按钮','鼠标悬停右上角“最小化”按钮时浮出，标题栏零占位。'],
+                ].map(([val, t, d]) => `
+                  <button class="choice-card ${tb.triggerMode===val?'selected':''}" data-tb-trigger="${val}">
+                    <div class="choice-title"><span>${t}</span>${tb.triggerMode===val?'<span class="badge badge-accent">当前</span>':''}</div>
+                    <div class="choice-desc">${d}</div>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="setting-card ${tb.enabled?'':'disabled'}">
+              <div class="card-title">工具栏外观主题</div>
+              <div class="card-desc">立即在上方预览窗查看不同配色下的对比度效果。</div>
+              <div class="choice-grid-4" style="margin-top:10px;">
+                ${[
+                  ['system','跟随系统','自动匹配 Windows 深浅色'],
+                  ['dark','深邃磨砂黑','浅色/深色窗口都清晰'],
+                  ['light','清透浅色','适合明亮桌面风格'],
+                  ['accent','主题强调色','跟随当前系统主题色'],
+                ].map(([val, t, d]) => `
+                  <button class="choice-card ${tb.theme===val?'selected':''}" data-tb-theme="${val}">
+                    <div class="choice-title"><span>${t}</span></div>
+                    <div class="choice-desc">${d}</div>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="setting-card ${tb.enabled && usesCue ? '' : 'disabled'}">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row">
+                    <span class="card-title">下拉小块背景不透明度</span>
+                    <span class="badge badge-accent">${tb.cueBgOpacity}%</span>
+                  </div>
+                  <div class="card-desc">${usesCue ? '调低后下拉小块更隐蔽不挡标题，0% 时仅显示小箭头。' : '当前为“融合最小化按钮”模式，不使用下拉小块。'}</div>
+                </div>
+                <div class="slider-group">
+                  <input type="range" min="0" max="100" value="${tb.cueBgOpacity}" id="tbCueOpacitySlider" />
+                  <div class="slider-ends"><span>0% 仅箭头</span><span>100% 实底</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="setting-card ${tb.enabled && usesCue ? '' : 'disabled'}">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row">
+                    <span class="card-title">自定义下拉箭头颜色</span>
+                    <span class="badge">${tb.cueCustomColorOn ? tb.cueIconColor : '跟随主题'}</span>
+                  </div>
+                  <div class="card-desc">背景调得很透明时，可给下拉箭头单独挑一个醒目颜色。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${tb.cueCustomColorOn}" data-toggle="toolbar.cueCustomColorOn"></button>
+              </div>
+              ${tb.cueCustomColorOn ? `
+                <div class="card-body swatch-row">
+                  ${['#60CDFF','#34D399','#FBBF24','#F87171','#A78BFA','#FFFFFF'].map(hex => `
+                    <button class="swatch ${tb.cueIconColor===hex?'active':''}" style="background:${hex}" data-cue-color="${hex}"></button>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="setting-card ${tb.enabled?'':'disabled'}">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row">
+                    <span class="card-title">防误触悬停延迟</span>
+                    <span class="badge">${tb.hoverDelayMs} ms</span>
+                  </div>
+                  <div class="card-desc">鼠标在顶边停留多久后才显示工具栏，数值越小响应越快，越大越不易误触。</div>
+                </div>
+                <div class="slider-group">
+                  <input type="range" min="50" max="800" step="10" value="${tb.hoverDelayMs}" id="tbDelaySlider" />
+                  <div class="slider-ends"><span>50 ms 极速</span><span>800 ms 稳重</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : `
+          <div class="card-stack">
+            ${tb.buttons.map((b, idx) => `
+              <div class="setting-card ${tb.enabled?'':'disabled'}">
+                <div class="card-row">
+                  <div class="card-info">
+                    <div class="card-title">${b.label}</div>
+                    <div class="card-desc">${b.desc}</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <button class="btn btn-xs" data-tb-move="${idx}:-1" ${idx===0?'disabled':''} title="上移">↑</button>
+                    <button class="btn btn-xs" data-tb-move="${idx}:1" ${idx===tb.buttons.length-1?'disabled':''} title="下移">↓</button>
+                    <button class="switch" role="switch" aria-checked="${b.visible}" data-tb-btn-vis="${idx}"></button>
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      `;
+    }
+
+    function renderTopmostOpacityPage() {
+      const tab = state.tabs['topmost-opacity'];
+      const tm = state.topmost;
+      const op = state.opacity;
+      const lowOpacityWarn = op.defaultPercent < 15 || op.previewPercent < 15;
+
+      return `
+        <div class="page-header">
+          <div>
+            <h2>置顶与透明度</h2>
+            <p>固定重要窗口在最前面，或把窗口调至半透明（最低支持 3%）边看资料边干活。</p>
+          </div>
+          <button class="btn btn-xs" id="jumpToOpacityHotkeys">配置置顶/透明快捷键 →</button>
+        </div>
+
+        <div class="tabs-bar">
+          <button class="tab-btn ${tab==='border'?'active':''}" data-tab="border">置顶高亮边框</button>
+          <button class="tab-btn ${tab==='opacity'?'active':''}" data-tab="opacity">透明度与步长 <span class="tab-count">低至 3%</span></button>
+        </div>
+
+        ${tab === 'border' ? `
+          <div class="stage-card" style="margin-bottom:16px;">
+            <div class="stage-top-bar">
+              <span class="stage-label"><span class="live-dot"></span><span>置顶窗口边框实时预览</span></span>
+              <span class="badge">${tm.borderEnabled ? `${tm.borderWidth}px · ${tm.borderOpacity}%` : '已关闭描边'}</span>
+            </div>
+            <div style="display:flex;justify-content:center;padding:18px;background:var(--surface-canvas);border-radius:8px;">
+              <div style="width:320px;background:var(--surface-elevated);overflow:hidden;border-radius:${tm.adaptCorners?'10px':'0'};border:${tm.borderEnabled?tm.borderWidth:1}px solid ${tm.borderEnabled?tm.borderColor:'var(--border-subtle)'};box-shadow:${tm.borderEnabled?`0 0 0 1px ${tm.borderColor}55`:'none'};opacity:1;transition:all 150ms;">
+                <div style="padding:7px 10px;background:var(--surface-mica);font-size:11.5px;font-weight:600;display:flex;justify-content:space-between;">
+                  <span>📌 已置顶的参考窗口</span>
+                  <span style="color:var(--text-muted);">— □ ✕</span>
+                </div>
+                <div style="padding:14px 12px;font-size:12px;color:var(--text-secondary);">一眼就能分清哪个窗口正固定在屏幕最前面。</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">显示置顶高亮外框</div>
+                  <div class="card-desc">在已置顶窗口外圈显示一条柔和亮边，防止忘记关置顶挡住其他窗口。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${tm.borderEnabled}" data-toggle="topmost.borderEnabled"></button>
+              </div>
+            </div>
+            <div class="setting-card ${tm.borderEnabled?'':'disabled'}">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">边框颜色</div>
+                  <div class="card-desc">点击色点实时预览外框效果。</div>
+                </div>
+                <div class="swatch-row">
+                  ${['#60CDFF','#34D399','#FBBF24','#F87171','#A78BFA'].map(hex => `
+                    <button class="swatch ${tm.borderColor===hex?'active':''}" style="background:${hex}" data-tm-color="${hex}"></button>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+            <div class="setting-card ${tm.borderEnabled?'':'disabled'}">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row"><span class="card-title">边框粗细</span><span class="badge">${tm.borderWidth} px</span></div>
+                  <div class="card-desc">控制高亮外框的线宽（1–8 px）。</div>
+                </div>
+                <div class="slider-group">
+                  <input type="range" min="1" max="8" value="${tm.borderWidth}" id="tmWidthSlider" />
+                  <div class="slider-ends"><span>1 px 极细</span><span>8 px 醒目</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="setting-card ${tm.borderEnabled?'':'disabled'}">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">贴合 Windows 11 窗口圆角</div>
+                  <div class="card-desc">让外框精准贴合系统圆角轮廓，关闭则显示直角外框。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${tm.adaptCorners}" data-toggle="topmost.adaptCorners"></button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">窗口最大化时自动暂停置顶</div>
+                  <div class="card-desc">窗口全屏最大化时暂时取消置顶，避免挡住其他弹窗；还原窗口后自动恢复。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${tm.pauseMaximized}" data-toggle="topmost.pauseMaximized"></button>
+              </div>
+            </div>
+          </div>
+        ` : `
+          <!-- Live Opacity Interactive Preview -->
+          <div class="stage-card" style="margin-bottom:16px;">
+            <div class="stage-top-bar">
+              <span class="stage-label"><span class="live-dot"></span><span>不透明度与步长实时演示（${op.restoreOnHover ? '把鼠标移进前景小窗可体验自动恢复清晰' : '移入自动清晰已关闭'}）</span></span>
+              <span class="badge ${op.previewPercent < 15 ? 'badge-warning' : 'badge-accent'}">当前预览：${op.previewPercent}%</span>
+            </div>
+            <div class="opacity-stage">
+              <div class="opacity-bg-doc">
+                // 底层参考文档 / 代码内容<br/>
+                function syncWindowState(app, bundle) {<br/>
+                &nbsp;&nbsp;return registry.applyModules(app, bundle.modules);<br/>
+                }<br/>
+                提示：数值越低越透明，3% 时几乎完全透出底层文字。
+              </div>
+              <div class="opacity-fg-win" id="opacityPreviewWin" style="opacity:${op.previewPercent/100};transition:opacity ${op.fadeDurationMs}ms ease;">
+                <div class="opacity-fg-bar">
+                  <span>前景半透明窗口</span>
+                  <span>${op.previewPercent}% 不透明</span>
+                </div>
+                <div class="opacity-fg-body">
+                  试试点击下方「粗调 / 细调」快捷键模拟按钮，或把鼠标移到这里看渐显效果。
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;flex-wrap:wrap;">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-xs" data-op-step="-${op.coarseStep}">粗调 -${op.coarseStep}%</button>
+                <button class="btn btn-xs" data-op-step="-${op.fineStep}">细调 -${op.fineStep}%</button>
+                <button class="btn btn-xs" data-op-step="${op.fineStep}">细调 +${op.fineStep}%</button>
+                <button class="btn btn-xs" data-op-step="${op.coarseStep}">粗调 +${op.coarseStep}%</button>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-xs" data-op-set="3">试看 3% 极透</button>
+                <button class="btn btn-xs btn-primary" data-op-set="100">恢复 100% 清晰</button>
+              </div>
+            </div>
+            ${lowOpacityWarn ? `
+              <div class="callout callout-warning">
+                <span>⚠</span>
+                <span>低于 15% 时窗口几乎完全透明，建议保持开启「鼠标移入恢复清晰」或记住「一键恢复 100% 清晰」快捷键（Ctrl+Alt+0），以免找不到窗口。</span>
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row">
+                    <span class="card-title">一键半透明的默认不透明度</span>
+                    <span class="badge badge-accent">${op.defaultPercent}%</span>
+                  </div>
+                  <div class="card-desc">按下「一键切换预设透明度」时套用的不透明度，支持下探至 3%。</div>
+                </div>
+                <div class="slider-group">
+                  <input type="range" min="3" max="100" value="${op.defaultPercent}" id="opDefaultSlider" />
+                  <div class="slider-ends"><span>3% 极透</span><span>100% 完全清晰</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="setting-card">
+              <div class="card-title">快捷键调节步长（粗调 + 细调）</div>
+              <div class="card-desc">配置两套不同幅度的透明度增减快捷键：日常大跨度用「粗调」，3%–20% 极透区间精调用「细调」。</div>
+              <div class="choice-grid-2" style="margin-top:10px;">
+                <div style="background:var(--surface-control);border-radius:8px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                  <div>
+                    <div style="font-size:12.5px;font-weight:600;">粗调单次幅度</div>
+                    <div style="font-size:11px;color:var(--text-muted);">快速拉低或恢复透明度</div>
+                  </div>
+                  <select class="f-select" id="opCoarseSelect">
+                    ${[5,10,15,20].map(v => `<option value="${v}" ${op.coarseStep===v?'selected':''}>每次 ±${v}%</option>`).join('')}
+                  </select>
+                </div>
+                <div style="background:var(--surface-control);border-radius:8px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                  <div>
+                    <div style="font-size:12.5px;font-weight:600;">细调单次幅度</div>
+                    <div style="font-size:11px;color:var(--text-muted);">极低透明度精准微调</div>
+                  </div>
+                  <select class="f-select" id="opFineSelect">
+                    ${[1,2,3,5].map(v => `<option value="${v}" ${op.fineStep===v?'selected':''}>每次 ±${v}%</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">鼠标移入时自动恢复 100% 清晰</div>
+                  <div class="card-desc">光标停在半透明窗口上时平滑变清晰方便查看，移开后自动变回原透明度。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${op.restoreOnHover}" data-toggle="opacity.restoreOnHover"></button>
+              </div>
+            </div>
+
+            <div class="setting-card ${op.restoreOnHover?'':'disabled'}">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row"><span class="card-title">渐显过渡时长</span><span class="badge">${op.fadeDurationMs} ms</span></div>
+                  <div class="card-desc">控制鼠标移入/移出时的渐变速度（50–600 ms，文案与滑块完全一致）。</div>
+                </div>
+                <div class="slider-group">
+                  <input type="range" min="50" max="600" step="10" value="${op.fadeDurationMs}" id="opFadeSlider" />
+                  <div class="slider-ends"><span>50 ms 瞬间</span><span>600 ms 柔和</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `}
+      `;
+    }
+
+    function renderPipCropPage() {
+      const tab = state.tabs['pip-crop'];
+      const p = state.pip;
+      return `
+        <div class="page-header">
+          <div>
+            <h2>画中画与裁剪</h2>
+            <p>把视频、文档或聊天框缩成角落里的实时小窗，边看边在主窗口操作。</p>
+          </div>
+          <button class="btn btn-xs" onclick="navigateTo('hotkeys-macros','pip')">配置画中画快捷键 →</button>
+        </div>
+
+        <div class="tabs-bar">
+          <button class="tab-btn ${tab==='basic'?'active':''}" data-tab="basic">画中画基础</button>
+          <button class="tab-btn ${tab==='interact'?'active':''}" data-tab="interact">小窗交互与智能避让</button>
+        </div>
+
+        ${tab === 'basic' ? `
+          <div class="stage-card" style="margin-bottom:16px;">
+            <div class="stage-top-bar">
+              <span class="stage-label"><span class="live-dot"></span><span>悬停临时放大演示（把鼠标移到右侧小窗上试试）</span></span>
+              <span class="badge badge-accent">放大倍率：${p.hoverZoom.toFixed(2)}×</span>
+            </div>
+            <div style="height:124px;border-radius:8px;background:var(--surface-canvas);border:1px dashed var(--border-strong);display:flex;align-items:center;justify-content:space-between;padding:14px 20px;">
+              <div style="font-size:12px;color:var(--text-secondary);max-width:55%;">
+                <b>只读观察态</b>：平时安静待在角落不占地，鼠标移过去自动放大看清细节，移开瞬间缩回。
+              </div>
+              <div id="pipHoverMock" style="width:136px;height:80px;border-radius:8px;background:linear-gradient(135deg,#0ea5e9,#6366f1);color:#fff;padding:8px 10px;font-size:11px;display:flex;flex-direction:column;justify-content:space-between;box-shadow:var(--shadow-popover);transition:transform 200ms cubic-bezier(0.16,1,0.3,1);cursor:pointer;transform-origin:right center;">
+                <span style="font-weight:700;">实时画中画小窗</span>
+                <span style="opacity:0.9;">悬停放大 ${p.hoverZoom.toFixed(2)}×</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">开启画中画时隐藏原窗口</div>
+                  <div class="card-desc">画面继续实时更新，但原窗口不再占着桌面和任务栏切换列表，退出小窗时原样还原。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${p.hideOriginal}" data-toggle="pip.hideOriginal"></button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row"><span class="card-title">鼠标悬停临时放大倍率</span><span class="badge">${p.hoverZoom.toFixed(2)}×</span></div>
+                  <div class="card-desc">设为 1.00× 表示关闭悬停放大，最大可放大 2.50×。</div>
+                </div>
+                <div class="slider-group">
+                  <input type="range" min="1" max="2.5" step="0.05" value="${p.hoverZoom}" id="pipZoomSlider" />
+                  <div class="slider-ends"><span>1.00× 不放大</span><span>2.50× 放大</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : `
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">小窗交互模式启用局部高清放大镜</div>
+                  <div class="card-desc">在小窗内直接点击按钮、划词复制时，在鼠标旁边弹出高清放大镜，小字也能点准。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${p.magnifierEnabled}" data-toggle="pip.magnifierEnabled"></button>
+              </div>
+            </div>
+            <div class="setting-card ${p.magnifierEnabled?'':'disabled'}">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row"><span class="card-title">放大镜窗口直径</span><span class="badge">${p.magnifierSize} px</span></div>
+                  <div class="card-desc">控制跟随光标的圆形放大镜大小（120–360 px）。</div>
+                </div>
+                <div class="slider-group">
+                  <input type="range" min="120" max="360" step="10" value="${p.magnifierSize}" id="pipMagSize" />
+                  <div class="slider-ends"><span>120 px 紧凑</span><span>360 px 宽阔</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">智能区分“划词选择”与“拖动小窗”</div>
+                  <div class="card-desc">在文字区域按住拖动执行选中文字，在空白/标题区域拖动则平稳移动小窗位置。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${p.smartDrag}" data-toggle="pip.smartDrag"></button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">自动避让当前正在阅读的文字与图片</div>
+                  <div class="card-desc">当小窗挡住你正在打字或看的正文区域时，自动平滑挪到屏幕空白角落。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${p.autoMove}" data-toggle="pip.autoMove"></button>
+              </div>
+            </div>
+          </div>
+        `}
+      `;
+    }
+
+    function renderAnchorsPage() {
+      const a = state.anchors;
+      const tab = state.tabs['anchors'];
+      const collapsed = state.previewCollapsed.anchors;
+      const side = a.dock === 'left' ? 'side-left' : 'side-right';
+      const actionMap = { menu: '弹出快捷菜单', minimize: '最小化原窗口', close: '关闭原窗口', none: '无动作' };
+
+      const mockApps = [
+        { name: 'Chrome · 文档', short: 'Ch', bg: '#2563eb', depth: 0, sameApp: true },
+        { name: 'Chrome · 表格', short: 'Ch', bg: '#0284c7', depth: 1, sameApp: true },
+        { name: '记事本', short: '记', bg: '#059669', depth: 2, sameApp: false },
+      ];
+
+      return `
+        <div class="page-header">
+          <div>
+            <h2>悬浮锚点</h2>
+            <p>常用窗口被盖住时，在屏幕边缘自动挂起一颗小图标——点一下秒切回来，拖文件过去也能自动弹起接收。</p>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:12.5px;color:var(--text-secondary);">自动生成锚点</span>
+            <button class="switch" role="switch" aria-checked="${a.autoEnabled}" data-toggle="anchors.autoEnabled"></button>
+          </div>
+        </div>
+
+        <!-- Sticky Anchor Visual Explanation (Solves Pain Point #2!) -->
+        <div class="sticky-stage">
+          <div class="stage-card" style="${a.autoEnabled?'':'opacity:0.45;'}">
+            <div class="stage-top-bar">
+              <span class="stage-label"><span class="live-dot"></span><span>锚点效果实时示意（开关下方视觉项，观察右侧 3 个后台窗口图标变化）</span></span>
+              <button class="btn btn-ghost btn-xs" id="btnToggleAnchorPreview">${collapsed ? '展开示意 ▾' : '收起示意 ▴'}</button>
+            </div>
+            ${collapsed ? '' : `
+              <div class="anchor-desktop">
+                <div class="anchor-fg-mock">
+                  <div style="font-size:12px;font-weight:600;">当前正在操作的窗口</div>
+                  <div style="font-size:11px;color:var(--text-muted);">下面被它盖住的 3 个后台窗口，会自动挂到屏幕${a.dock==='left'?'左':'右'}边缘变成悬浮锚点。</div>
+                </div>
+                <div class="anchor-rail ${side}">
+                  ${mockApps.map(app => {
+                    const size = a.scaleByRecency ? [38, 32, 26][app.depth] : 32;
+                    const opacity = a.fadeByDepth ? [1, 0.72, 0.45][app.depth] : 1;
+                    const ring = a.highlightLast && app.depth === 0 ? 'mru-ring' : '';
+                    const showTitle = a.titleMode === 'always' || (a.titleMode === 'multi' && app.sameApp);
+                    const depthTip = ['刚刚切走（最近）','较早使用','深层后台'][app.depth];
+                    return `
+                      <div class="anchor-item" style="opacity:${opacity};" title="${app.name} · ${depthTip}" onclick="showToast('点击了「${app.name}」悬浮锚点 → 瞬间切回前台！')">
+                        ${showTitle ? `<span class="anchor-title-pill">${app.name}</span>` : ''}
+                        <div class="anchor-bubble ${ring}" style="width:${size}px;height:${size}px;background:${app.bg};font-size:${Math.round(size*0.36)}px;">${app.short}</div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+              <div class="anchor-gesture-bar">
+                <span><b>鼠标操作指南：</b></span>
+                <span>左键：<b>立刻切回窗口</b></span>
+                <span>右键：<b>${actionMap[a.rightClick]}</b></span>
+                <span>中键：<b>${actionMap[a.middleClick]}</b></span>
+              </div>
+            `}
+          </div>
+        </div>
+
+        <div class="tabs-bar">
+          <button class="tab-btn ${tab==='visual'?'active':''}" data-tab="visual">视觉样式与鼠标动作</button>
+          <button class="tab-btn ${tab==='dock'?'active':''}" data-tab="dock">停靠边缘与数量</button>
+        </div>
+
+        ${tab === 'visual' ? `
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">最近用过的窗口图标更大</div>
+                  <div class="card-desc">刚切走的窗口锚点尺寸最大，越久没用的后台窗口越小，一眼辨认常用任务（观察上方 3 个图标大小差异）。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${a.scaleByRecency}" data-toggle="anchors.scaleByRecency"></button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">给“上一个窗口”加上高亮呼吸光圈</div>
+                  <div class="card-desc">在两个窗口间频繁来回切屏时，发光圈帮你零思考锁定刚才那一个。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${a.highlightLast}" data-toggle="anchors.highlightLast"></button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">越久没用的窗口图标越淡</div>
+                  <div class="card-desc">被压在越底层的窗口图标越半透，减少无关后台任务的视觉干扰。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${a.fadeByDepth}" data-toggle="anchors.fadeByDepth"></button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">图标旁何时显示窗口标题</div>
+                  <div class="card-desc">同一个浏览器开了多个网页时，显示简短标题能快速分清是哪一页。</div>
+                </div>
+                <select class="f-select" id="anchorTitleSelect">
+                  <option value="multi" ${a.titleMode==='multi'?'selected':''}>仅同名多窗口时显示</option>
+                  <option value="always" ${a.titleMode==='always'?'selected':''}>始终显示标题标签</option>
+                  <option value="never" ${a.titleMode==='never'?'selected':''}>只显示干净图标</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">右键 / 中键快捷动作</div>
+                  <div class="card-desc">自定义用鼠标右键或中键点击锚点时的快捷操作（左键固定为切回窗口）。</div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <label style="font-size:12px;display:flex;align-items:center;gap:5px;">右键
+                    <select class="f-select" id="anchorRightSelect">
+                      ${Object.entries(actionMap).map(([k,v]) => `<option value="${k}" ${a.rightClick===k?'selected':''}>${v}</option>`).join('')}
+                    </select>
+                  </label>
+                  <label style="font-size:12px;display:flex;align-items:center;gap:5px;">中键
+                    <select class="f-select" id="anchorMidSelect">
+                      ${Object.entries(actionMap).map(([k,v]) => `<option value="${k}" ${a.middleClick===k?'selected':''}>${v}</option>`).join('')}
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : `
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-title">屏幕停靠边缘</div>
+              <div class="card-desc">选择悬浮锚点贴在屏幕哪一侧，上方示意图会即时切换左右。</div>
+              <div class="choice-grid-3" style="margin-top:10px;">
+                ${[
+                  ['left','固定停靠左侧','统一吸附在屏幕左边，方便形成固定点击习惯。'],
+                  ['right','固定停靠右侧','吸附在屏幕右边，避开常见软件左侧导航栏。'],
+                  ['nearest','就近自动停靠','窗口偏向哪边，锚点就自动贴哪边。'],
+                ].map(([val, t, d]) => `
+                  <button class="choice-card ${a.dock===val?'selected':''}" data-anchor-dock="${val}">
+                    <div class="choice-title"><span>${t}</span>${a.dock===val?'<span class="badge badge-accent">当前</span>':''}</div>
+                    <div class="choice-desc">${d}</div>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row"><span class="card-title">最多同时显示的锚点数量</span><span class="badge">${a.maxCount} 个</span></div>
+                  <div class="card-desc">限制屏幕边缘最多展示的后台窗口图标数（1–20 个，文案与滑块保持一致）。</div>
+                </div>
+                <div class="slider-group">
+                  <input type="range" min="1" max="20" value="${a.maxCount}" id="anchorMaxSlider" />
+                  <div class="slider-ends"><span>1 个</span><span>20 个</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title">自动避让正文与图片</div>
+                  <div class="card-desc">检测到锚点遮挡你正在看的正文或按钮时，自动挪到空白边缘。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${a.autoAvoid}" data-toggle="anchors.autoAvoid"></button>
+              </div>
+            </div>
+          </div>
+        `}
+      `;
+    }
+
+    function renderFiltersFocusPage() {
+      const f = state.filters;
+      const tab = state.tabs['filters-focus'];
+
+      // Compute real CSS preview style for Color Filters
+      const docFilters = [];
+      let docBg = '#ffffff';
+      let docColor = '#111827';
+      if (f.smartDark) {
+        docBg = '#1b1d22';
+        docColor = '#e5e7eb';
+      }
+      if (f.paperTint) {
+        const presetBg = f.paperPreset === 'kindle' ? '#f6efe0' : f.paperPreset === 'sage' ? '#e7f1e6' : '#f2dfc2';
+        if (!f.smartDark) docBg = presetBg;
+        docFilters.push(`sepia(${(f.paperWarmth * 0.45 / 100).toFixed(2)})`);
+        docFilters.push(`brightness(${(1 - f.paperDimWhite * 0.35 / 100).toFixed(2)})`);
+        docFilters.push(`contrast(${(1 - f.paperSoftContrast * 0.3 / 100).toFixed(2)})`);
+      }
+      if (f.monochrome) {
+        docFilters.push('grayscale(1)');
+        docFilters.push(`contrast(${(f.einkContrast / 100).toFixed(2)})`);
+      }
+      if (f.dimmer) {
+        docFilters.push(`brightness(${(1 - f.dimmerLevel * 0.65 / 100).toFixed(2)})`);
+      }
+      const imgExtraFilter = (f.smartDark && !f.darkProtectImages) ? 'invert(0.88) hue-rotate(180deg)' : '';
+
+      // Acrylic tone styles
+      const acrylicStyles = {
+        frostedLight: { bg: `rgba(255,255,255,${(f.acrylicOpacity/100)*0.75})`, color: '#111827' },
+        auroraBlue: { bg: `rgba(186,230,253,${(f.acrylicOpacity/100)*0.48})`, color: '#0c4a6e' },
+        frostedDark: { bg: `rgba(24,24,30,${(f.acrylicOpacity/100)*0.78})`, color: '#f8fafc' },
+        warmAmber: { bg: `rgba(254,243,199,${(f.acrylicOpacity/100)*0.52})`, color: '#451a03' },
+      }[f.acrylicTone];
+
+      const activeFilterCount = [f.smartDark, f.paperTint, f.monochrome, f.dimmer].filter(Boolean).length;
+
+      return `
+        <div class="page-header">
+          <div>
+            <h2>护眼与专注</h2>
+            <p>把刺眼的白底窗口变成护眼暗黑或暖纸质感、换成通透毛玻璃，或用聚光灯帮你聚焦阅读。</p>
+          </div>
+          <!-- Hardware Diagnostics tucked into compact badge (Solves Pain Point #3!) -->
+          <div class="hw-popover">
+            <button class="btn btn-xs" id="btnToggleHwDiag" style="border-color:var(--status-success);color:var(--status-success);background:var(--status-success-subtle);">
+              ✓ 硬件加速已就绪 ▾
+            </button>
+            <div class="hw-panel ${f.hwPanelOpen?'open':''}" id="hwPanel">
+              <div style="font-size:12.5px;font-weight:700;margin-bottom:4px;">图形硬件加速信息</div>
+              <div style="font-size:12px;color:var(--text-secondary);">NVIDIA GeForce RTX 5060 Laptop GPU</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">专用显存 7899 MB · 当前活跃滤镜窗口 1 个</div>
+              <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+                <span class="badge badge-success">✓ Direct3D 11 就绪</span>
+                <span class="badge badge-success">✓ 零拷贝流畅渲染</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabs-bar">
+          <button class="tab-btn ${tab==='color'?'active':''}" data-tab="color">护眼色彩滤镜 <span class="tab-count">${activeFilterCount} 已选</span></button>
+          <button class="tab-btn ${tab==='acrylic'?'active':''}" data-tab="acrylic">半透磨砂背景</button>
+          <button class="tab-btn ${tab==='spotlight'?'active':''}" data-tab="spotlight">聚光灯专注</button>
+        </div>
+
+        ${tab === 'color' ? `
+          <div class="stage-card" style="margin-bottom:16px;">
+            <div class="stage-top-bar">
+              <span class="stage-label"><span class="live-dot"></span><span>色彩滤镜实时预览（支持多选叠加，调整下方开关与滑块立刻看到效果）</span></span>
+              <span class="badge badge-accent">${activeFilterCount === 0 ? '原画面' : `${activeFilterCount} 项效果叠加中`}</span>
+            </div>
+            <div class="filter-preview-doc" style="background:${docBg};color:${docColor};filter:${docFilters.join(' ') || 'none'};">
+              <div>
+                <div style="font-size:13px;font-weight:700;margin-bottom:4px;">长文阅读示例文档</div>
+                <div style="font-size:11.5px;line-height:1.6;opacity:0.88;">
+                  深夜浏览白底网页、旧版办公软件或技术文档时，开启护眼滤镜可显著减轻刺眼感，同时尽量保留原本的排版清晰度。
+                </div>
+              </div>
+              <div class="filter-photo-box" style="filter:${imgExtraFilter || 'none'};">
+                <span style="font-size:11px;font-weight:700;">彩色照片 / 图表区</span>
+                <span style="font-size:10.5px;opacity:0.92;">${f.smartDark && f.darkProtectImages ? '✓ 已保护原色不发怪' : f.smartDark ? '⚠ 未保护，色彩已反转' : '正常彩色显示'}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-stack">
+            <!-- 1. Smart Dark -->
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row">
+                    <span class="card-title">智能暗黑</span>
+                    ${f.smartDark ? '<span class="badge badge-accent">已加入工具栏默认组合</span>' : ''}
+                  </div>
+                  <div class="card-desc">把刺眼的白底软件自动转为深色模式，且不破坏照片和图表原本的颜色。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${f.smartDark}" data-toggle="filters.smartDark"></button>
+              </div>
+              ${f.smartDark ? `
+                <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+                  <div class="card-row">
+                    <div><div style="font-size:12.5px;font-weight:600;">原本就是深色的窗口自动跳过</div><div style="font-size:11.5px;color:var(--text-muted);">避免把已经深色的软件反成刺眼白色</div></div>
+                    <button class="switch" role="switch" aria-checked="${f.darkAutoExempt}" data-toggle="filters.darkAutoExempt"></button>
+                  </div>
+                  <div class="card-row">
+                    <div><div style="font-size:12.5px;font-weight:600;">保护照片与彩色图表不失真</div><div style="font-size:11.5px;color:var(--text-muted);">点开关对比上方右侧彩图块的变化</div></div>
+                    <button class="switch" role="switch" aria-checked="${f.darkProtectImages}" data-toggle="filters.darkProtectImages"></button>
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- 2. Paper Tint -->
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row">
+                    <span class="card-title">护眼纸感阅读</span>
+                    ${f.paperTint ? '<span class="badge badge-accent">已启用</span>' : '<span class="badge">开启后展开纸感微调</span>'}
+                  </div>
+                  <div class="card-desc">模拟 Kindle 电子纸的柔和暖底色，适合长时间读文档、看 PDF 和写字。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${f.paperTint}" data-toggle="filters.paperTint"></button>
+              </div>
+              ${f.paperTint ? `
+                <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+                  <div class="choice-grid-3">
+                    ${[
+                      ['kindle','Kindle 暖纸','微暖米白，日间最舒适'],
+                      ['sage','豆沙护眼绿','淡青绿底，缓解白底疲劳'],
+                      ['amber','深夜琥珀','低蓝光暖调，夜间首选'],
+                    ].map(([val,t,d]) => `
+                      <button class="choice-card ${f.paperPreset===val?'selected':''}" data-paper-preset="${val}">
+                        <div class="choice-title">${t}</div>
+                        <div class="choice-desc">${d}</div>
+                      </button>
+                    `).join('')}
+                  </div>
+                  <div class="card-row">
+                    <span style="font-size:12.5px;">暖色温强度 <b style="color:var(--accent-primary);">${f.paperWarmth}%</b></span>
+                    <div class="slider-group"><input type="range" min="0" max="100" value="${f.paperWarmth}" id="fPaperWarmth" /></div>
+                  </div>
+                  <div class="card-row">
+                    <span style="font-size:12.5px;">高白压暗程度 <b style="color:var(--accent-primary);">${f.paperDimWhite}%</b></span>
+                    <div class="slider-group"><input type="range" min="0" max="50" value="${f.paperDimWhite}" id="fPaperDimWhite" /></div>
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- 3. Monochrome -->
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row">
+                    <span class="card-title">墨水屏灰度</span>
+                    ${f.monochrome ? '<span class="badge badge-accent">已启用</span>' : ''}
+                  </div>
+                  <div class="card-desc">一键去掉页面多余花哨色彩，保留清晰黑白文字，提升专注阅读效率。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${f.monochrome}" data-toggle="filters.monochrome"></button>
+              </div>
+              ${f.monochrome ? `
+                <div class="card-body card-row">
+                  <span style="font-size:12.5px;">文字对比锐度 <b style="color:var(--accent-primary);">${f.einkContrast}%</b></span>
+                  <div class="slider-group"><input type="range" min="90" max="140" value="${f.einkContrast}" id="fEinkContrast" /></div>
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- 4. Dimmer -->
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row">
+                    <span class="card-title">单窗降亮度</span>
+                    ${f.dimmer ? '<span class="badge badge-accent">已启用</span>' : ''}
+                  </div>
+                  <div class="card-desc">只把当前这一个刺眼窗口调暗，不影响屏幕上其他软件和壁纸的亮度。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${f.dimmer}" data-toggle="filters.dimmer"></button>
+              </div>
+              ${f.dimmer ? `
+                <div class="card-body card-row">
+                  <span style="font-size:12.5px;">亮度压低幅度 <b style="color:var(--accent-primary);">${f.dimmerLevel}%</b></span>
+                  <div class="slider-group"><input type="range" min="5" max="65" value="${f.dimmerLevel}" id="fDimmerLevel" /></div>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        ` : tab === 'acrylic' ? `
+          <div class="stage-card" style="margin-bottom:16px;">
+            <div class="stage-top-bar">
+              <span class="stage-label"><span class="live-dot"></span><span>半透磨砂背景实时预览</span></span>
+              <span class="badge badge-accent">通透度：${f.acrylicOpacity}%</span>
+            </div>
+            <div class="acrylic-stage">
+              <div class="acrylic-win" style="background:${acrylicStyles.bg};color:${acrylicStyles.color};">
+                <div style="font-size:12.5px;font-weight:700;">毛玻璃半透窗口预览</div>
+                <div style="font-size:11.5px;opacity:0.9;">透过窗后柔和的磨砂层，既能隐约看到底层内容，又不会让文字糊成一团。</div>
+              </div>
+            </div>
+            <div class="callout callout-info">
+              <span>ℹ</span>
+              <span>小说明：为保证画面流畅无重影，给同一个窗口开启「半透磨砂」时会自动关闭「护眼色彩滤镜」。</span>
+            </div>
+          </div>
+
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-title">磨砂色调风格</div>
+              <div class="choice-grid-4" style="margin-top:10px;">
+                ${[
+                  ['frostedLight','霜白透光','明亮干净的浅色磨砂'],
+                  ['auroraBlue','极光微蓝','带一丝静谧冷蓝光感'],
+                  ['frostedDark','深空烟灰','沉稳耐看的暗灰磨砂'],
+                  ['warmAmber','暖纸琥珀','兼顾通透与低蓝光'],
+                ].map(([val,t,d]) => `
+                  <button class="choice-card ${f.acrylicTone===val?'selected':''}" data-acrylic-tone="${val}">
+                    <div class="choice-title">${t}</div>
+                    <div class="choice-desc">${d}</div>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row"><span class="card-title">磨砂窗口不透明度</span><span class="badge">${f.acrylicOpacity}%</span></div>
+                  <div class="card-desc">数值越低越通透，越高文字越扎实（35%–95%）。</div>
+                </div>
+                <div class="slider-group">
+                  <input type="range" min="35" max="95" value="${f.acrylicOpacity}" id="fAcrylicOpacity" />
+                  <div class="slider-ends"><span>35% 极通透</span><span>95% 偏实</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : `
+          <!-- Interactive Spotlight Canvas -->
+          <div class="stage-card" style="margin-bottom:16px;">
+            <div class="stage-top-bar">
+              <span class="stage-label"><span class="live-dot"></span><span>聚光灯交互体验区（${f.spotShape==='circle'||f.spotShape==='ruler'?'把鼠标移进下方画布移动试试！':f.spotShape==='autoDim'?'点击左右任意窗口切换焦点！':'中间窗口清晰，四周压暗'}）</span></span>
+              <span class="badge badge-accent">暗区浓度 ${f.spotDimOpacity}%</span>
+            </div>
+            <div class="spotlight-stage" id="spotlightStage">
+              <div class="spot-content">
+                <div class="spot-mini-win" data-spot-win="0" style="${f.spotShape==='autoDim' && f.spotActiveWin!==0 ? `opacity:${1 - f.spotDimOpacity/115};` : f.spotShape==='cutout' ? 'border-color:var(--accent-primary);box-shadow:0 0 0 2px var(--accent-subtle);' : ''}">
+                  <div style="font-size:12px;font-weight:700;">主工作窗口（代码 / 文档）</div>
+                  <div style="font-size:11px;color:var(--text-secondary);line-height:1.5;">1. 移动鼠标查看光圈或阅读标尺跟随效果<br/>2. 调整下方滑块实时看半径、羽化与暗度</div>
+                </div>
+                <div class="spot-mini-win" data-spot-win="1" style="${(f.spotShape==='autoDim' && f.spotActiveWin!==1) || f.spotShape==='cutout' ? `opacity:${1 - f.spotDimOpacity/115};` : ''}">
+                  <div style="font-size:12px;font-weight:700;">旁边分散注意力的聊天 / 网页</div>
+                  <div style="font-size:11px;color:var(--text-secondary);line-height:1.5;">非焦点区域会被柔和压暗，让你更容易保持心流不被打断。</div>
+                </div>
+              </div>
+              <div class="spot-mask" id="spotMask"></div>
+              <div class="spot-laser" id="spotLaser"></div>
+            </div>
+          </div>
+
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-title">聚光灯形态</div>
+              <div class="card-desc">下方只会显示与当前所选形态相关的调节项，不再堆叠无关滑块。</div>
+              <div class="choice-grid-4" style="margin-top:10px;">
+                ${[
+                  ['circle','跟随圆形光圈','演示讲解、局部聚焦'],
+                  ['ruler','水平阅读标尺','看长表格、逐行读代码'],
+                  ['cutout','压暗窗口周边','保持当前窗 100% 清晰'],
+                  ['autoDim','自动压暗非活动窗','切到哪窗亮哪窗'],
+                ].map(([val,t,d]) => `
+                  <button class="choice-card ${f.spotShape===val?'selected':''}" data-spot-shape="${val}">
+                    <div class="choice-title">${t}</div>
+                    <div class="choice-desc">${d}</div>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="setting-card">
+              <div class="card-row">
+                <div class="card-info">
+                  <div class="card-title-row"><span class="card-title">暗区压暗浓度</span><span class="badge">${f.spotDimOpacity}%</span></div>
+                  <div class="card-desc">控制非焦点区域的变暗程度（20%–88%）。</div>
+                </div>
+                <div class="slider-group">
+                  <input type="range" min="20" max="88" value="${f.spotDimOpacity}" id="fSpotDim" />
+                  <div class="slider-ends"><span>20% 轻压暗</span><span>88% 影院级</span></div>
+                </div>
+              </div>
+            </div>
+
+            ${f.spotShape === 'circle' ? `
+              <div class="setting-card">
+                <div class="card-row">
+                  <div class="card-info">
+                    <div class="card-title-row"><span class="card-title">圆形光圈半径</span><span class="badge">${f.spotRadius} px</span></div>
+                    <div class="card-desc">只在「跟随圆形光圈」形态下显示。</div>
+                  </div>
+                  <div class="slider-group"><input type="range" min="50" max="180" value="${f.spotRadius}" id="fSpotRadius" /></div>
+                </div>
+              </div>
+            ` : ''}
+
+            ${f.spotShape === 'ruler' ? `
+              <div class="setting-card">
+                <div class="card-row">
+                  <div class="card-info">
+                    <div class="card-title-row"><span class="card-title">阅读标尺亮带高度</span><span class="badge">${f.spotBandHeight} px</span></div>
+                    <div class="card-desc">只在「水平阅读标尺」形态下显示。</div>
+                  </div>
+                  <div class="slider-group"><input type="range" min="36" max="130" value="${f.spotBandHeight}" id="fSpotBand" /></div>
+                </div>
+              </div>
+            ` : ''}
+
+            ${(f.spotShape === 'circle' || f.spotShape === 'ruler') ? `
+              <div class="setting-card">
+                <div class="card-row">
+                  <div class="card-info">
+                    <div class="card-title">演示激光高亮描边圈</div>
+                    <div class="card-desc">在光圈外加一圈醒目细环，投屏开会讲解时观众一眼跟得上。</div>
+                  </div>
+                  <button class="switch" role="switch" aria-checked="${f.spotLaserRing}" data-toggle="filters.spotLaserRing"></button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `}
+      `;
+    }
+
+    function renderHotkeysPage() {
+      const hk = state.hotkeys;
+      const tab = state.tabs['hotkeys-macros'];
+      const groups = [
+        { key: 'all', label: '全部' },
+        { key: 'topmost', label: '置顶与透明' },
+        { key: 'pip', label: '画中画' },
+        { key: 'anchors', label: '悬浮锚点' },
+        { key: 'filters', label: '护眼与专注' },
+        { key: 'batch', label: '批量与应急' },
+      ];
+      const q = hk.search.trim().toLowerCase();
+      const filtered = hk.items.filter(item => {
+        if (tab !== 'all' && item.group !== tab) return false;
+        if (hk.onlyConflict && !item.conflict) return false;
+        if (q && !item.label.toLowerCase().includes(q) && !item.desc.toLowerCase().includes(q) && !item.combo.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const conflicts = hk.items.filter(i => i.conflict).length;
+
+      return `
+        <div class="page-header">
+          <div>
+            <h2>快捷键与批量宏</h2>
+            <p>已按功能模块清晰分区，点击右侧按键框即可录制新组合键，按 Esc 取消。</p>
+          </div>
+          ${conflicts > 0 ? `<button class="btn btn-danger btn-xs" id="btnFixConflicts">一键修复 ${conflicts} 项冲突</button>` : '<span class="badge badge-success">✓ 当前无热键冲突</span>'}
+        </div>
+
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+          <input class="f-input" id="hkSearchInput" style="flex:1;min-width:200px;" placeholder="搜索快捷键功能或按键（如：粗调、细调、纸感、Ctrl+Alt）" value="${escapeHtml(hk.search)}" />
+          <button class="btn btn-xs ${hk.onlyConflict?'btn-primary':''}" id="btnToggleOnlyConflict">仅看冲突 (${conflicts})</button>
+        </div>
+
+        <div class="tabs-bar">
+          ${groups.map(g => {
+            const cnt = g.key === 'all' ? hk.items.length : hk.items.filter(i => i.group === g.key).length;
+            return `<button class="tab-btn ${tab===g.key?'active':''}" data-tab="${g.key}">${g.label} <span class="tab-count">${cnt}</span></button>`;
+          }).join('')}
+        </div>
+
+        ${tab === 'topmost' ? `
+          <div class="callout callout-info" style="margin-top:0;margin-bottom:12px;justify-content:space-between;align-items:center;">
+            <span>当前透明度步长：粗调 <b>±${state.opacity.coarseStep}%</b> · 细调 <b>±${state.opacity.fineStep}%</b>（最低可调至 <b>3%</b>）</span>
+            <button class="btn btn-xs" onclick="navigateTo('topmost-opacity','opacity')">去调整步长 →</button>
+          </div>
+        ` : ''}
+
+        <div class="card-stack">
+          ${filtered.length === 0 ? `
+            <div class="setting-card" style="text-align:center;padding:28px;color:var(--text-muted);">未找到匹配的快捷键项</div>
+          ` : filtered.map(item => {
+            const isRec = hk.recordingId === item.id;
+            let label = item.label;
+            if (item.dynamicStep === 'coarseUp') label = `提高不透明度 · 粗调（+${state.opacity.coarseStep}%）`;
+            if (item.dynamicStep === 'coarseDown') label = `降低不透明度 · 粗调（-${state.opacity.coarseStep}%）`;
+            if (item.dynamicStep === 'fineUp') label = `提高不透明度 · 细调（+${state.opacity.fineStep}%）`;
+            if (item.dynamicStep === 'fineDown') label = `降低不透明度 · 细调（-${state.opacity.fineStep}%）`;
+            return `
+              <div class="hk-row ${item.conflict ? 'conflict' : ''}">
+                <div style="min-width:0;flex:1;">
+                  <div class="card-title-row">
+                    <span style="font-size:13px;font-weight:600;">${label}</span>
+                    ${item.conflict ? `<span class="badge badge-danger">⚠ ${item.conflict}</span>` : ''}
+                  </div>
+                  <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">${item.desc}</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                  <button class="hk-box ${isRec?'recording':(!item.combo?'empty':'')}" data-hk-rec="${item.id}">
+                    ${isRec ? '请按下组合键…' : (item.combo || '点击设置')}
+                  </button>
+                  ${item.combo ? `<button class="btn btn-ghost btn-xs" data-hk-clear="${item.id}" title="清空解绑">✕</button>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function renderAppRulesPage() {
+      const ar = state.appRules;
+      const tab = state.tabs['app-rules'];
+      return `
+        <div class="page-header">
+          <div>
+            <h2>应用规则与自动记忆</h2>
+            <p>自动记住你给每个软件调过的置顶、透明度、护眼滤镜等配置，下次重新打开时按你的意愿自动恢复。</p>
+          </div>
+          <button class="btn btn-primary btn-xs" id="btnOpenNewRule">+ 新增固定规则</button>
+        </div>
+
+        <!-- Global Memory Master Switches (Solves Pain Point #7!) -->
+        <div class="card-stack" style="margin-bottom:16px;">
+          <div class="setting-card">
+            <div class="card-row">
+              <div class="card-info">
+                <div class="card-title-row">
+                  <span class="card-title">自动记住各应用上次的窗口配置</span>
+                  <span class="badge badge-accent">统一模型自动同步</span>
+                </div>
+                <div class="card-desc">当你给某个软件调了透明度、置顶或滤镜后，系统自动保存一份状态快照；关闭重开也不会丢失。</div>
+              </div>
+              <button class="switch" role="switch" aria-checked="${ar.autoRemember}" data-toggle="appRules.autoRemember"></button>
+            </div>
+            <div class="card-body" style="display:flex;flex-direction:column;gap:10px;${ar.autoRemember?'':'opacity:0.45;pointer-events:none;'}">
+              <div class="card-row">
+                <div>
+                  <div style="font-size:12.5px;font-weight:600;">打开应用时默认自动启用上次配置</div>
+                  <div style="font-size:11.5px;color:var(--text-muted);">关闭后仍会为你记住配置，但仅在手动按快捷键（Ctrl+Alt+R）或单独放行该应用时恢复。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${ar.autoApplyOnLaunch}" data-toggle="appRules.autoApplyOnLaunch"></button>
+              </div>
+              <div class="card-row">
+                <div>
+                  <div style="font-size:12.5px;font-weight:600;">安全保护：自动恢复时默认跳过「点击穿透」</div>
+                  <div style="font-size:11.5px;color:var(--text-muted);">防止软件刚打开就点不到界面误以为卡死（推荐开启）。</div>
+                </div>
+                <button class="switch" role="switch" aria-checked="${ar.skipClickThroughOnRestore}" data-toggle="appRules.skipClickThroughOnRestore"></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabs-bar">
+          <button class="tab-btn ${tab==='memory'?'active':''}" data-tab="memory">自动记忆 <span class="tab-count">${ar.remembered.length}</span></button>
+          <button class="tab-btn ${tab==='pinned'?'active':''}" data-tab="pinned">固定规则（高优先） <span class="tab-count">${ar.pinned.length}</span></button>
+          <button class="tab-btn ${tab==='exclusions'?'active':''}" data-tab="exclusions">忽略名单 <span class="tab-count">${ar[ar.filterMode].length}</span></button>
+        </div>
+
+        ${tab === 'memory' ? `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:12px;color:var(--text-muted);">按最近使用排序 · 每个应用均可单独开关「启动时自动启用」</span>
+            <button class="btn btn-xs" id="btnToggleBundleJson">${ar.showBundleJson ? '隐藏底层数据模型示意' : '查看统一数据模型（WindowStateBundle）'}</button>
+          </div>
+
+          ${ar.showBundleJson ? `
+            <div class="setting-card" style="margin-bottom:12px;">
+              <div style="font-size:12px;font-weight:600;">统一状态容器示例（自动记忆 / 固定规则 / 实时快照共用同一份结构，直接整包复制覆写）</div>
+              <pre class="json-view">${escapeHtml(JSON.stringify({
+                exeName: ar.remembered[0]?.exeName || 'notepad.exe',
+                autoApplyOnLaunch: ar.remembered[0]?.autoApplyOnLaunch ?? true,
+                state: ar.remembered[0]?.state || { modules: {} },
+              }, null, 2))}</pre>
+            </div>
+          ` : ''}
+
+          <div class="card-stack">
+            ${ar.remembered.map((rec, idx) => `
+              <div class="setting-card">
+                <div class="card-row" style="align-items:flex-start;">
+                  <div class="card-info">
+                    <div class="card-title-row">
+                      <span class="card-title">${rec.appTitle}</span>
+                      <span style="font-size:11.5px;color:var(--text-muted);font-family:ui-monospace,Consolas,monospace;">${rec.exeName}</span>
+                      <span style="font-size:11px;color:var(--text-muted);">· ${rec.updatedAt}</span>
+                    </div>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:7px;">
+                      ${renderBundleBadges(rec.state)}
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap;">
+                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-secondary);">
+                      <span>启动自动启用</span>
+                      <button class="switch" role="switch" aria-checked="${rec.autoApplyOnLaunch}" data-mem-auto="${idx}"></button>
+                    </label>
+                    <button class="btn btn-xs" data-mem-pin="${idx}" title="把整包 state 直接复制为固定规则">转为固定规则</button>
+                    <button class="btn btn-ghost btn-xs" data-mem-del="${idx}" title="清除记录">✕</button>
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : tab === 'pinned' ? `
+          <div class="card-stack">
+            ${ar.pinned.map((pin, idx) => `
+              <div class="setting-card">
+                <div class="card-row">
+                  <div class="card-info">
+                    <div class="card-title-row">
+                      <span class="card-title" style="font-family:ui-monospace,Consolas,monospace;">${pin.exeName}</span>
+                      <span class="badge badge-accent">固定规则 · 优先于自动记忆</span>
+                    </div>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:7px;">
+                      ${renderBundleBadges(pin.state)}
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <button class="switch" role="switch" aria-checked="${pin.enabled}" data-pin-toggle="${idx}"></button>
+                    <button class="btn btn-ghost btn-xs" data-pin-del="${idx}">删除</button>
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : `
+          <div class="card-stack">
+            <div class="setting-card">
+              <div class="card-title">筛选策略</div>
+              <div class="choice-grid-2" style="margin-top:10px;">
+                <button class="choice-card ${ar.filterMode==='blacklist'?'selected':''}" data-ar-mode="blacklist">
+                  <div class="choice-title">黑名单模式（默认推荐）</div>
+                  <div class="choice-desc">除下方忽略的软件（如反作弊游戏、远程桌面）外，所有窗口都支持 LumaPane。</div>
+                </button>
+                <button class="choice-card ${ar.filterMode==='whitelist'?'selected':''}" data-ar-mode="whitelist">
+                  <div class="choice-title">白名单模式（仅限指定软件）</div>
+                  <div class="choice-desc">只对下方列出的软件启用工具栏和自动恢复，其余窗口完全不介入。</div>
+                </button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <div class="card-title">${ar.filterMode==='blacklist'?'当前忽略的软件（黑名单）':'当前允许的软件（白名单）'}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
+                ${ar[ar.filterMode].map(exe => `<span class="badge" style="padding:4px 10px;font-family:ui-monospace,Consolas,monospace;">${exe}</span>`).join('')}
+              </div>
+            </div>
+          </div>
+        `}
+      `;
+    }
+
+    // ========= Bind Page Interactions =========
+    function bindPageEvents() {
+      const mount = document.getElementById('pageMount');
+
+      // Tabs
+      mount.querySelectorAll('[data-tab]').forEach(btn => {
+        btn.onclick = () => {
+          state.tabs[state.activePage] = btn.dataset.tab;
+          renderPage();
+        };
+      });
+
+      // Generic dot-path boolean switches
+      mount.querySelectorAll('[data-toggle]').forEach(sw => {
+        sw.onclick = () => {
+          const [obj, key] = sw.dataset.toggle.split('.');
+          state[obj][key] = !state[obj][key];
+          renderAll();
+        };
+      });
+
+      // General page
+      mount.querySelectorAll('[data-set-theme]').forEach(b => {
+        b.onclick = () => {
+          state.general.theme = b.dataset.setTheme;
+          document.documentElement.setAttribute('data-theme', state.general.theme);
+          renderPage();
+        };
+      });
+      mount.querySelectorAll('[data-set-accent]').forEach(b => {
+        b.onclick = () => {
+          state.general.accent = b.dataset.setAccent;
+          document.documentElement.setAttribute('data-accent', state.general.accent);
+          renderPage();
+        };
+      });
+      const btnRestore = document.getElementById('btnRestoreAllDemo');
+      if (btnRestore) btnRestore.onclick = () => showToast('已将全部受管窗口安全恢复为默认清晰状态');
+
+      // Hover toolbar page
+      const btnTbCollapse = document.getElementById('btnToggleTbPreview');
+      if (btnTbCollapse) btnTbCollapse.onclick = () => { state.previewCollapsed.toolbar = !state.previewCollapsed.toolbar; renderPage(); };
+      mount.querySelectorAll('[data-tb-trigger]').forEach(b => b.onclick = () => { state.toolbar.triggerMode = b.dataset.tbTrigger; renderPage(); });
+      mount.querySelectorAll('[data-tb-theme]').forEach(b => b.onclick = () => { state.toolbar.theme = b.dataset.tbTheme; renderPage(); });
+      mount.querySelectorAll('[data-cue-color]').forEach(b => b.onclick = () => { state.toolbar.cueIconColor = b.dataset.cueColor; renderPage(); });
+      const cueOp = document.getElementById('tbCueOpacitySlider');
+      if (cueOp) cueOp.oninput = e => { state.toolbar.cueBgOpacity = +e.target.value; renderPage(); };
+      const tbDel = document.getElementById('tbDelaySlider');
+      if (tbDel) tbDel.oninput = e => { state.toolbar.hoverDelayMs = +e.target.value; renderPage(); };
+      mount.querySelectorAll('[data-tb-move]').forEach(b => {
+        b.onclick = () => {
+          const [idx, delta] = b.dataset.tbMove.split(':').map(Number);
+          const arr = state.toolbar.buttons;
+          const target = idx + delta;
+          if (target >= 0 && target < arr.length) {
+            [arr[idx], arr[target]] = [arr[target], arr[idx]];
+            renderPage();
+          }
+        };
+      });
+      mount.querySelectorAll('[data-tb-btn-vis]').forEach(sw => {
+        sw.onclick = () => {
+          const i = +sw.dataset.tbBtnVis;
+          state.toolbar.buttons[i].visible = !state.toolbar.buttons[i].visible;
+          renderPage();
+        };
+      });
+
+      // Topmost & Opacity page
+      const jumpHk = document.getElementById('jumpToOpacityHotkeys');
+      if (jumpHk) jumpHk.onclick = () => navigateTo('hotkeys-macros', 'topmost');
+      mount.querySelectorAll('[data-tm-color]').forEach(b => b.onclick = () => { state.topmost.borderColor = b.dataset.tmColor; renderPage(); });
+      const tmW = document.getElementById('tmWidthSlider');
+      if (tmW) tmW.oninput = e => { state.topmost.borderWidth = +e.target.value; renderPage(); };
+
+      const opDef = document.getElementById('opDefaultSlider');
+      if (opDef) opDef.oninput = e => {
+        state.opacity.defaultPercent = +e.target.value;
+        state.opacity.previewPercent = +e.target.value;
+        renderPage();
+      };
+      const opFade = document.getElementById('opFadeSlider');
+      if (opFade) opFade.oninput = e => { state.opacity.fadeDurationMs = +e.target.value; renderPage(); };
+      const opCoarse = document.getElementById('opCoarseSelect');
+      if (opCoarse) opCoarse.onchange = e => { state.opacity.coarseStep = +e.target.value; renderPage(); showToast(`粗调步长已设为 ±${state.opacity.coarseStep}%`); };
+      const opFine = document.getElementById('opFineSelect');
+      if (opFine) opFine.onchange = e => { state.opacity.fineStep = +e.target.value; renderPage(); showToast(`细调步长已设为 ±${state.opacity.fineStep}%`); };
+
+      mount.querySelectorAll('[data-op-step]').forEach(b => {
+        b.onclick = () => {
+          const d = +b.dataset.opStep;
+          state.opacity.previewPercent = Math.max(3, Math.min(100, state.opacity.previewPercent + d));
+          renderPage();
+        };
+      });
+      mount.querySelectorAll('[data-op-set]').forEach(b => {
+        b.onclick = () => {
+          state.opacity.previewPercent = +b.dataset.opSet;
+          renderPage();
+        };
+      });
+      const opWin = document.getElementById('opacityPreviewWin');
+      if (opWin) {
+        opWin.onmouseenter = () => { if (state.opacity.restoreOnHover) opWin.style.opacity = '1'; };
+        opWin.onmouseleave = () => { opWin.style.opacity = String(state.opacity.previewPercent / 100); };
+      }
+
+      // PiP page
+      const pipMock = document.getElementById('pipHoverMock');
+      if (pipMock) {
+        const scale = Math.min(1.55, state.pip.hoverZoom);
+        pipMock.onmouseenter = () => { pipMock.style.transform = `scale(${scale})`; };
+        pipMock.onmouseleave = () => { pipMock.style.transform = 'scale(1)'; };
+      }
+      const pipZ = document.getElementById('pipZoomSlider');
+      if (pipZ) pipZ.oninput = e => { state.pip.hoverZoom = +e.target.value; renderPage(); };
+      const pipM = document.getElementById('pipMagSize');
+      if (pipM) pipM.oninput = e => { state.pip.magnifierSize = +e.target.value; renderPage(); };
+
+      // Anchors page
+      const btnAncCol = document.getElementById('btnToggleAnchorPreview');
+      if (btnAncCol) btnAncCol.onclick = () => { state.previewCollapsed.anchors = !state.previewCollapsed.anchors; renderPage(); };
+      mount.querySelectorAll('[data-anchor-dock]').forEach(b => b.onclick = () => { state.anchors.dock = b.dataset.anchorDock; renderPage(); });
+      const ancMax = document.getElementById('anchorMaxSlider');
+      if (ancMax) ancMax.oninput = e => { state.anchors.maxCount = +e.target.value; renderPage(); };
+      const ancTitle = document.getElementById('anchorTitleSelect');
+      if (ancTitle) ancTitle.onchange = e => { state.anchors.titleMode = e.target.value; renderPage(); };
+      const ancR = document.getElementById('anchorRightSelect');
+      if (ancR) ancR.onchange = e => { state.anchors.rightClick = e.target.value; renderPage(); };
+      const ancM = document.getElementById('anchorMidSelect');
+      if (ancM) ancM.onchange = e => { state.anchors.middleClick = e.target.value; renderPage(); };
+
+      // Filters & Focus page
+      const btnHw = document.getElementById('btnToggleHwDiag');
+      if (btnHw) btnHw.onclick = () => { state.filters.hwPanelOpen = !state.filters.hwPanelOpen; renderPage(); };
+      mount.querySelectorAll('[data-paper-preset]').forEach(b => b.onclick = () => { state.filters.paperPreset = b.dataset.paperPreset; renderPage(); });
+      mount.querySelectorAll('[data-acrylic-tone]').forEach(b => b.onclick = () => { state.filters.acrylicTone = b.dataset.acrylicTone; renderPage(); });
+      mount.querySelectorAll('[data-spot-shape]').forEach(b => b.onclick = () => { state.filters.spotShape = b.dataset.spotShape; renderPage(); });
+
+      const bindRange = (id, key) => {
+        const el = document.getElementById(id);
+        if (el) el.oninput = e => { state.filters[key] = +e.target.value; renderPage(); };
+      };
+      bindRange('fPaperWarmth', 'paperWarmth');
+      bindRange('fPaperDimWhite', 'paperDimWhite');
+      bindRange('fEinkContrast', 'einkContrast');
+      bindRange('fDimmerLevel', 'dimmerLevel');
+      bindRange('fAcrylicOpacity', 'acrylicOpacity');
+      bindRange('fSpotDim', 'spotDimOpacity');
+      bindRange('fSpotRadius', 'spotRadius');
+      bindRange('fSpotBand', 'spotBandHeight');
+
+      // Spotlight interactive canvas logic
+      const spotStage = document.getElementById('spotlightStage');
+      if (spotStage) {
+        const mask = document.getElementById('spotMask');
+        const laser = document.getElementById('spotLaser');
+        const f = state.filters;
+        const dimAlpha = (f.spotDimOpacity / 100).toFixed(2);
+
+        const paintSpotlight = (x, y) => {
+          if (f.spotShape === 'circle') {
+            mask.style.background = `radial-gradient(circle at ${x}px ${y}px, transparent ${f.spotRadius * 0.65}px, rgba(0,0,0,${dimAlpha}) ${f.spotRadius + f.spotFeather}px)`;
+            if (f.spotLaserRing) {
+              laser.style.display = 'block';
+              const d = f.spotRadius * 1.45;
+              laser.style.width = d + 'px';
+              laser.style.height = d + 'px';
+              laser.style.left = (x - d / 2) + 'px';
+              laser.style.top = (y - d / 2) + 'px';
+            } else {
+              laser.style.display = 'none';
+            }
+          } else if (f.spotShape === 'ruler') {
+            const half = f.spotBandHeight / 2;
+            mask.style.background = `linear-gradient(to bottom, rgba(0,0,0,${dimAlpha}) 0px, rgba(0,0,0,${dimAlpha}) ${Math.max(0, y - half - 14)}px, transparent ${Math.max(0, y - half)}px, transparent ${y + half}px, rgba(0,0,0,${dimAlpha}) ${y + half + 14}px, rgba(0,0,0,${dimAlpha}) 100%)`;
+            laser.style.display = 'none';
+          } else {
+            mask.style.background = 'none';
+            laser.style.display = 'none';
+          }
+        };
+
+        paintSpotlight(210, 90);
+        spotStage.onmousemove = e => {
+          const rect = spotStage.getBoundingClientRect();
+          paintSpotlight(e.clientX - rect.left, e.clientY - rect.top);
+        };
+        spotStage.querySelectorAll('[data-spot-win]').forEach(w => {
+          w.onclick = () => {
+            if (state.filters.spotShape === 'autoDim') {
+              state.filters.spotActiveWin = +w.dataset.spotWin;
+              renderPage();
+            }
+          };
+        });
+      }
+
+      // Hotkeys page
+      const hkSearch = document.getElementById('hkSearchInput');
+      if (hkSearch) {
+        hkSearch.oninput = e => {
+          state.hotkeys.search = e.target.value;
+          const pos = e.target.selectionStart;
+          renderPage();
+          const next = document.getElementById('hkSearchInput');
+          if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+        };
+      }
+      const btnOnlyC = document.getElementById('btnToggleOnlyConflict');
+      if (btnOnlyC) btnOnlyC.onclick = () => { state.hotkeys.onlyConflict = !state.hotkeys.onlyConflict; renderPage(); };
+      const btnFixC = document.getElementById('btnFixConflicts');
+      if (btnFixC) btnFixC.onclick = () => {
+        state.hotkeys.items.forEach(i => { if (i.conflict) { i.combo = 'Ctrl+Alt+L'; delete i.conflict; } });
+        showToast('已自动替换为无冲突组合键 Ctrl+Alt+L');
+        renderAll();
+      };
+      mount.querySelectorAll('[data-hk-rec]').forEach(b => {
+        b.onclick = () => {
+          state.hotkeys.recordingId = state.hotkeys.recordingId === b.dataset.hkRec ? null : b.dataset.hkRec;
+          renderPage();
+        };
+      });
+      mount.querySelectorAll('[data-hk-clear]').forEach(b => {
+        b.onclick = () => {
+          const item = state.hotkeys.items.find(i => i.id === b.dataset.hkClear);
+          if (item) { item.combo = ''; delete item.conflict; }
+          renderAll();
+        };
+      });
+
+      // App rules page
+      const btnBundle = document.getElementById('btnToggleBundleJson');
+      if (btnBundle) btnBundle.onclick = () => { state.appRules.showBundleJson = !state.appRules.showBundleJson; renderPage(); };
+      const btnNewR = document.getElementById('btnOpenNewRule');
+      if (btnNewR) btnNewR.onclick = () => document.getElementById('ruleModal').classList.add('open');
+
+      mount.querySelectorAll('[data-mem-auto]').forEach(sw => {
+        sw.onclick = () => {
+          const i = +sw.dataset.memAuto;
+          state.appRules.remembered[i].autoApplyOnLaunch = !state.appRules.remembered[i].autoApplyOnLaunch;
+          renderPage();
+        };
+      });
+      mount.querySelectorAll('[data-mem-pin]').forEach(b => {
+        b.onclick = () => {
+          const rec = state.appRules.remembered[+b.dataset.memPin];
+          state.appRules.pinned.unshift({
+            id: 'pin-' + Date.now(),
+            exeName: rec.exeName,
+            enabled: true,
+            state: JSON.parse(JSON.stringify(rec.state)), // Direct bundle clone!
+          });
+          showToast(`已将 ${rec.exeName} 的统一状态包直接转为固定规则`);
+          renderPage();
+        };
+      });
+      mount.querySelectorAll('[data-mem-del]').forEach(b => {
+        b.onclick = () => {
+          state.appRules.remembered.splice(+b.dataset.memDel, 1);
+          renderAll();
+        };
+      });
+      mount.querySelectorAll('[data-pin-toggle]').forEach(sw => {
+        sw.onclick = () => {
+          const i = +sw.dataset.pinToggle;
+          state.appRules.pinned[i].enabled = !state.appRules.pinned[i].enabled;
+          renderPage();
+        };
+      });
+      mount.querySelectorAll('[data-pin-del]').forEach(b => {
+        b.onclick = () => { state.appRules.pinned.splice(+b.dataset.pinDel, 1); renderPage(); };
+      });
+      mount.querySelectorAll('[data-ar-mode]').forEach(b => {
+        b.onclick = () => { state.appRules.filterMode = b.dataset.arMode; renderPage(); };
+      });
+    }
+
+    function renderPage() {
+      const mount = document.getElementById('pageMount');
+      switch (state.activePage) {
+        case 'general': mount.innerHTML = renderGeneralPage(); break;
+        case 'hover-toolbar': mount.innerHTML = renderHoverToolbarPage(); break;
+        case 'topmost-opacity': mount.innerHTML = renderTopmostOpacityPage(); break;
+        case 'pip-crop': mount.innerHTML = renderPipCropPage(); break;
+        case 'anchors': mount.innerHTML = renderAnchorsPage(); break;
+        case 'filters-focus': mount.innerHTML = renderFiltersFocusPage(); break;
+        case 'hotkeys-macros': mount.innerHTML = renderHotkeysPage(); break;
+        case 'app-rules': mount.innerHTML = renderAppRulesPage(); break;
+      }
+      bindPageEvents();
+    }
+
+    function renderAll() {
+      renderSidebar();
+      renderPage();
+    }
+
+    // ========= Global Listeners (Search, Key Recording, Modal, Theme) =========
+    document.getElementById('btnToggleTheme').onclick = () => {
+      state.general.theme = state.general.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', state.general.theme);
+      renderPage();
+    };
+
+    const gsInput = document.getElementById('globalSearchInput');
+    const gsResults = document.getElementById('globalSearchResults');
+    gsInput.oninput = () => {
+      const q = gsInput.value.trim().toLowerCase();
+      if (!q) { gsResults.classList.remove('open'); return; }
+      const hits = SEARCH_INDEX.filter(x =>
+        x.title.toLowerCase().includes(q) || x.path.toLowerCase().includes(q) || x.kw.toLowerCase().includes(q)
+      );
+      gsResults.innerHTML = hits.length === 0
+        ? '<div style="padding:10px;font-size:12px;color:var(--text-muted);text-align:center;">没有找到相关设置项</div>'
+        : hits.map((h, i) => `
+          <button class="search-result-item" data-gs-idx="${i}">
+            <span class="search-result-title">${h.title}</span>
+            <span class="search-result-path">${h.path}</span>
+          </button>
+        `).join('');
+      gsResults.classList.add('open');
+      gsResults.querySelectorAll('[data-gs-idx]').forEach((el, idx) => {
+        el.onclick = () => {
+          const hit = hits[idx];
+          gsInput.value = '';
+          gsResults.classList.remove('open');
+          navigateTo(hit.page, hit.tab);
+        };
+      });
+    };
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.global-search-wrap')) gsResults.classList.remove('open');
+    });
+
+    // Hotkey capture demo
+    document.addEventListener('keydown', e => {
+      if (!state.hotkeys.recordingId) return;
+      e.preventDefault();
+      if (e.key === 'Escape') {
+        state.hotkeys.recordingId = null;
+        renderPage();
+        return;
+      }
+      if (['Control','Alt','Shift','Meta'].includes(e.key)) return;
+      const parts = [];
+      if (e.ctrlKey) parts.push('Ctrl');
+      if (e.shiftKey) parts.push('Shift');
+      if (e.altKey) parts.push('Alt');
+      if (parts.length === 0) { showToast('请包含 Ctrl / Alt / Shift 修饰键'); return; }
+      const keyName = e.key.length === 1 ? e.key.toUpperCase() : e.key.replace('Arrow', '');
+      parts.push(keyName);
+      const item = state.hotkeys.items.find(i => i.id === state.hotkeys.recordingId);
+      if (item) {
+        item.combo = parts.join('+');
+        delete item.conflict;
+        showToast(`已绑定「${item.label}」为 ${item.combo}`);
+      }
+      state.hotkeys.recordingId = null;
+      renderAll();
+    });
+
+    // Rule modal
+    const ruleModal = document.getElementById('ruleModal');
+    document.getElementById('closeRuleModal').onclick = () => ruleModal.classList.remove('open');
+    document.getElementById('cancelRuleModal').onclick = () => ruleModal.classList.remove('open');
+    document.getElementById('nrOpacityVal').oninput = e => {
+      document.getElementById('nrOpacityBadge').textContent = e.target.value + '%';
+    };
+    document.getElementById('saveRuleModal').onclick = () => {
+      const exe = document.getElementById('newRuleExe').value.trim() || 'app.exe';
+      const modules = {};
+      if (document.getElementById('nrTopmost').checked) modules.topmost = { enabled: true };
+      if (document.getElementById('nrOpacityOn').checked) modules.opacity = { percent: +document.getElementById('nrOpacityVal').value };
+      const filters = {};
+      if (document.getElementById('nrPaper').checked) filters.paperTint = true;
+      if (document.getElementById('nrDark').checked) filters.smartDark = true;
+      if (Object.keys(filters).length) modules.filters = filters;
+      if (document.getElementById('nrSpot').checked) modules.spotlight = { enabled: true };
+
+      state.appRules.pinned.unshift({
+        id: 'pin-' + Date.now(),
+        exeName: exe,
+        enabled: true,
+        state: { modules },
+      });
+      ruleModal.classList.remove('open');
+      state.tabs['app-rules'] = 'pinned';
+      showToast(`已保存 ${exe} 的固定规则`);
+      renderPage();
+    };
+
+    renderAll();
+  </script>
+</body>
+</html>

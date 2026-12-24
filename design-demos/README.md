@@ -26,3 +26,5 @@
 | 主题目录 | 探索目标 | 状态 |
 | --- | --- | --- |
 | [example-preview](<example-preview/README.md>) | `/demo` 预览挂载连通性示例原型 | 示例（可随时替换或删除） |
+| [filter-alternatives](<filter-alternatives/README.md>) | 护眼与专注（Filters & Focus）双层交互原型：Paper 纸感 / E-Ink 墨水屏 / 真·亚克力 / 聚光灯（圆形聚焦+单窗与全桌面适配+自动压暗非活动窗） | 探索待定稿 |
+| [settings-ux-redesign](<settings-ux-redesign/README.md>) | 设置中心全量交互体验重塑原型：吸顶实时预览、分页标签、全站去黑话与交互演示、3%透明度与粗/细双步长、快捷键分区、统一数据模型应用自动记忆 | 探索待评审 |
