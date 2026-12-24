@@ -15,7 +15,7 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use lumapane_core::{
     analyze_hotkeys_config, parse_and_normalize_hotkey, BatchMacroAction, ForegroundAction,
-    HotkeyAction, HotkeyBindState, HotkeysConfig, KernelCommand, ParsedHotkey,
+    HotkeyAction, HotkeyBindState, HotkeyProbeResult, HotkeysConfig, KernelCommand, ParsedHotkey,
 };
 use lumapane_win32::KernelHandle;
 use tauri::AppHandle;
@@ -264,6 +264,20 @@ pub fn dispatch_hotkey_action(action: HotkeyAction, kernel: &KernelHandle) {
     }
 }
 
+/// Unregisters all supplied hotkeys through `registrar` and clears active routing entries
+/// without modifying the caller's [`HotkeysConfig`], used when suspending hotkeys during recording.
+pub fn suspend_with_registrar<R: HotkeyRegistrar>(
+    registrar: &mut R,
+    registered: &mut Vec<HotKey>,
+    id_to_action: &mut HashMap<u32, HotkeyAction>,
+) {
+    if !registered.is_empty() {
+        registrar.unregister_all(registered);
+        registered.clear();
+    }
+    id_to_action.clear();
+}
+
 /// Analyzes `cfg`, unregisters `registered`, and binds eligible slots through `registrar`.
 pub fn rebind_with_registrar<R: HotkeyRegistrar>(
     cfg: &HotkeysConfig,
@@ -438,6 +452,216 @@ fn rebind_on_current_main_thread(
     })
 }
 
+const FALLBACK_PROBE_POOL: &[&str] = &[
+    "Ctrl+Alt+6",
+    "Ctrl+Alt+7",
+    "Ctrl+Alt+8",
+    "Ctrl+Alt+9",
+    "Ctrl+Alt+0",
+    "Ctrl+Alt+T",
+    "Ctrl+Alt+O",
+    "Ctrl+Alt+K",
+    "Ctrl+Alt+P",
+    "Ctrl+Alt+I",
+    "Ctrl+Alt+C",
+    "Ctrl+Alt+D",
+    "Ctrl+Alt+G",
+    "Ctrl+Alt+M",
+    "Ctrl+Shift+Alt+F9",
+    "Ctrl+Shift+Alt+F10",
+    "Ctrl+Shift+Alt+F11",
+];
+
+/// Probes whether `combo` is currently free at the OS `RegisterHotKey` layer using `registrar`.
+///
+/// Shortcuts already held by LumaPane itself (`owned_ids`) are treated as available so internal
+/// conflicts are handled separately from external-application conflicts without any timing race.
+pub fn probe_hotkey_with_registrar<R: HotkeyRegistrar>(
+    registrar: &mut R,
+    owned_ids: &[u32],
+    combo: &str,
+    cfg: &HotkeysConfig,
+) -> HotkeyProbeResult {
+    let trimmed = combo.trim();
+    if trimmed.is_empty() {
+        return HotkeyProbeResult {
+            canonical: String::new(),
+            available: true,
+            ..Default::default()
+        };
+    }
+
+    let parsed = match parse_and_normalize_hotkey(trimmed) {
+        Ok(Some(parsed)) => parsed,
+        Ok(None) => {
+            return HotkeyProbeResult {
+                canonical: String::new(),
+                available: true,
+                ..Default::default()
+            };
+        }
+        Err(err) => {
+            return HotkeyProbeResult {
+                canonical: trimmed.to_string(),
+                available: false,
+                reason: Some(err.to_string()),
+                ..Default::default()
+            };
+        }
+    };
+
+    let canonical = parsed.canonical.clone();
+    let hotkey = match to_global_hotkey_shortcut(&parsed) {
+        Ok(hk) => hk,
+        Err(reason) => {
+            return HotkeyProbeResult {
+                canonical,
+                available: false,
+                reason: Some(reason),
+                ..Default::default()
+            };
+        }
+    };
+
+    if owned_ids.contains(&hotkey.id()) {
+        return HotkeyProbeResult {
+            canonical,
+            available: true,
+            ..Default::default()
+        };
+    }
+
+    match registrar.register(hotkey) {
+        Ok(()) => {
+            registrar.unregister_all(&[hotkey]);
+            HotkeyProbeResult {
+                canonical,
+                available: true,
+                ..Default::default()
+            }
+        }
+        Err(err) => {
+            let mut occupied_upper = std::collections::HashSet::new();
+            occupied_upper.insert(canonical.to_ascii_uppercase());
+            for state in analyze_hotkeys_config(cfg).into_values() {
+                match state {
+                    HotkeyBindState::Bound { canonical: c }
+                    | HotkeyBindState::SystemConflict { canonical: c, .. }
+                    | HotkeyBindState::InternalConflict { canonical: c, .. } => {
+                        occupied_upper.insert(c.to_ascii_uppercase());
+                    }
+                    HotkeyBindState::Disabled | HotkeyBindState::Invalid { .. } => {}
+                }
+            }
+
+            let mut candidates = Vec::with_capacity(2 + FALLBACK_PROBE_POOL.len());
+            candidates.push(format!("Ctrl+Alt+{}", parsed.key));
+            candidates.push(format!("Ctrl+Shift+Alt+{}", parsed.key));
+            for fallback in FALLBACK_PROBE_POOL {
+                candidates.push((*fallback).to_string());
+            }
+
+            let mut suggested_alternative = None;
+            for cand in candidates {
+                let Ok(Some(cand_parsed)) = parse_and_normalize_hotkey(&cand) else {
+                    continue;
+                };
+                if occupied_upper.contains(&cand_parsed.canonical.to_ascii_uppercase()) {
+                    continue;
+                }
+                let Ok(cand_hk) = to_global_hotkey_shortcut(&cand_parsed) else {
+                    continue;
+                };
+                if owned_ids.contains(&cand_hk.id()) {
+                    continue;
+                }
+                if registrar.register(cand_hk).is_ok() {
+                    registrar.unregister_all(&[cand_hk]);
+                    suggested_alternative = Some(cand_parsed.canonical);
+                    break;
+                }
+            }
+
+            HotkeyProbeResult {
+                canonical: canonical.clone(),
+                available: false,
+                reason: Some(format!("快捷键 {canonical} 已被其他程序或系统占用（{err}）")),
+                suggested_alternative,
+                likely_owners: Vec::new(),
+            }
+        }
+    }
+}
+
+fn probe_on_current_main_thread(
+    combo: &str,
+    cfg: &HotkeysConfig,
+    shutdown_flag: &AtomicBool,
+) -> HotkeyProbeResult {
+    if shutdown_flag.load(Ordering::Acquire) {
+        return HotkeyProbeResult {
+            canonical: combo.trim().to_string(),
+            available: false,
+            reason: Some("宿主正在退出，已跳过热键预检".to_string()),
+            ..Default::default()
+        };
+    }
+
+    MAIN_HOTKEY_RUNTIME.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            match GlobalHotKeyManager::new() {
+                Ok(manager) => {
+                    *slot = Some(MainThreadHotkeyRuntime {
+                        manager,
+                        registered: Vec::new(),
+                    });
+                }
+                Err(err) => {
+                    return HotkeyProbeResult {
+                        canonical: combo.trim().to_string(),
+                        available: false,
+                        reason: Some(format!("主线程热键管理器不可用：{err}")),
+                        ..Default::default()
+                    };
+                }
+            }
+        }
+
+        let Some(runtime) = slot.as_mut() else {
+            return HotkeyProbeResult {
+                canonical: combo.trim().to_string(),
+                available: false,
+                reason: Some("主线程热键管理器未就绪".to_string()),
+                ..Default::default()
+            };
+        };
+
+        let owned_ids: Vec<u32> = runtime.registered.iter().map(HotKey::id).collect();
+        probe_hotkey_with_registrar(&mut runtime.manager, &owned_ids, combo, cfg)
+    })
+}
+
+fn suspend_on_current_main_thread(routing_table: &Arc<RwLock<HashMap<u32, HotkeyAction>>>) {
+    let mut write_guard = match routing_table.write() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+
+    MAIN_HOTKEY_RUNTIME.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if let Some(runtime) = slot.as_mut() {
+            suspend_with_registrar(
+                &mut runtime.manager,
+                &mut runtime.registered,
+                &mut write_guard,
+            );
+        } else {
+            write_guard.clear();
+        }
+    });
+}
+
 fn unregister_all_on_current_main_thread(routing_table: &Arc<RwLock<HashMap<u32, HotkeyAction>>>) {
     {
         let mut write_guard = match routing_table.write() {
@@ -467,6 +691,7 @@ pub struct HotkeyBridge {
     main_thread_id: ThreadId,
     routing_table: Arc<RwLock<HashMap<u32, HotkeyAction>>>,
     shutdown_flag: Arc<AtomicBool>,
+    suspended: Arc<AtomicBool>,
 }
 
 impl HotkeyBridge {
@@ -478,6 +703,7 @@ impl HotkeyBridge {
         let main_thread_id = thread::current().id();
         let routing_table = Arc::new(RwLock::new(HashMap::with_capacity(HotkeyAction::ALL.len())));
         let shutdown_flag = Arc::new(AtomicBool::new(false));
+        let suspended = Arc::new(AtomicBool::new(false));
 
         let statuses = rebind_on_current_main_thread(cfg, &routing_table, &shutdown_flag);
 
@@ -512,9 +738,118 @@ impl HotkeyBridge {
                 main_thread_id,
                 routing_table,
                 shutdown_flag,
+                suspended,
             },
             statuses,
         )
+    }
+
+    /// Returns `true` while OS global hotkeys are temporarily suspended for shortcut recording.
+    #[must_use]
+    pub fn is_suspended(&self) -> bool {
+        self.suspended.load(Ordering::Acquire)
+    }
+
+    /// Temporarily suspends (`suspended = true`) or resumes (`suspended = false`) OS-level global
+    /// hotkey bindings so users can record already-bound shortcuts inside WebView2 without the OS
+    /// intercepting them.
+    pub fn set_suspended(
+        &self,
+        app: &AppHandle,
+        suspended: bool,
+        cfg: &HotkeysConfig,
+    ) -> Option<BTreeMap<HotkeyAction, HotkeyBindState>> {
+        if self.shutdown_flag.load(Ordering::Acquire) {
+            return None;
+        }
+
+        if suspended {
+            let was_suspended = self.suspended.swap(true, Ordering::AcqRel);
+            if was_suspended {
+                return None;
+            }
+
+            if thread::current().id() == self.main_thread_id {
+                suspend_on_current_main_thread(&self.routing_table);
+                return None;
+            }
+
+            let routing_table = Arc::clone(&self.routing_table);
+            let (tx, rx) = mpsc::sync_channel(1);
+            if app
+                .run_on_main_thread(move || {
+                    suspend_on_current_main_thread(&routing_table);
+                    let _ = tx.send(());
+                })
+                .is_ok()
+            {
+                let _ = rx.recv_timeout(MAIN_THREAD_DISPATCH_TIMEOUT);
+            }
+            debug!(
+                module = MODULE_NAME,
+                action = "suspend_hotkeys",
+                "Temporarily suspended OS global hotkeys for shortcut recording"
+            );
+            None
+        } else {
+            let was_suspended = self.suspended.swap(false, Ordering::AcqRel);
+            if !was_suspended {
+                return None;
+            }
+            debug!(
+                module = MODULE_NAME,
+                action = "resume_hotkeys",
+                "Resuming OS global hotkeys after shortcut recording"
+            );
+            Some(self.rebind_hotkeys(app, cfg))
+        }
+    }
+
+    /// Probes whether `combo` is currently free at the OS `RegisterHotKey` layer on the main thread
+    /// without altering active LumaPane bindings.
+    pub fn probe_availability(
+        &self,
+        app: &AppHandle,
+        combo: &str,
+        cfg: &HotkeysConfig,
+    ) -> HotkeyProbeResult {
+        if self.shutdown_flag.load(Ordering::Acquire) {
+            return HotkeyProbeResult {
+                canonical: combo.trim().to_string(),
+                available: false,
+                reason: Some("宿主正在退出，已跳过热键预检".to_string()),
+                ..Default::default()
+            };
+        }
+
+        if thread::current().id() == self.main_thread_id {
+            return probe_on_current_main_thread(combo, cfg, &self.shutdown_flag);
+        }
+
+        let combo_owned = combo.to_string();
+        let cfg_owned = cfg.clone();
+        let shutdown_flag = Arc::clone(&self.shutdown_flag);
+        let (tx, rx) = mpsc::sync_channel(1);
+
+        if let Err(err) = app.run_on_main_thread(move || {
+            let result = probe_on_current_main_thread(&combo_owned, &cfg_owned, &shutdown_flag);
+            let _ = tx.send(result);
+        }) {
+            return HotkeyProbeResult {
+                canonical: combo.trim().to_string(),
+                available: false,
+                reason: Some(format!("主线程调度失败：{err}")),
+                ..Default::default()
+            };
+        }
+
+        rx.recv_timeout(MAIN_THREAD_DISPATCH_TIMEOUT)
+            .unwrap_or_else(|err| HotkeyProbeResult {
+                canonical: combo.trim().to_string(),
+                available: false,
+                reason: Some(format!("等待主线程热键预检超时：{err}")),
+                ..Default::default()
+            })
     }
 
     /// Rebinds all 14 hotkeys on the main Win32 event-loop thread and returns updated bind statuses.
@@ -523,6 +858,7 @@ impl HotkeyBridge {
         app: &AppHandle,
         cfg: &HotkeysConfig,
     ) -> BTreeMap<HotkeyAction, HotkeyBindState> {
+        self.suspended.store(false, Ordering::Release);
         if self.shutdown_flag.load(Ordering::Acquire) {
             return mark_all_bound_as_unavailable(
                 analyze_hotkeys_config(cfg),
@@ -986,5 +1322,165 @@ mod tests {
             statuses.get(&HotkeyAction::ToggleTopmost),
             Some(HotkeyBindState::SystemConflict { .. })
         ));
+    }
+
+    #[test]
+    fn hotkey_bridge_suspend_and_resume_unregisters_without_losing_config() {
+        let cfg = HotkeysConfig::default();
+        let mut registrar = MockRegistrar::new([]);
+        let mut registered = Vec::new();
+        let mut id_to_action = HashMap::new();
+
+        let initial_statuses =
+            rebind_with_registrar(&cfg, &mut registrar, &mut registered, &mut id_to_action);
+        assert_eq!(registered.len(), 14);
+        assert_eq!(registrar.active.len(), 14);
+        assert_eq!(id_to_action.len(), 14);
+        assert!(initial_statuses
+            .values()
+            .all(|s| matches!(s, HotkeyBindState::Bound { .. })));
+
+        suspend_with_registrar(&mut registrar, &mut registered, &mut id_to_action);
+        assert!(registered.is_empty());
+        assert!(registrar.active.is_empty());
+        assert!(id_to_action.is_empty());
+        assert_eq!(registrar.unregister_batches, 1);
+
+        // Resume re-registers the exact same HotkeysConfig cleanly.
+        let resumed_statuses =
+            rebind_with_registrar(&cfg, &mut registrar, &mut registered, &mut id_to_action);
+        assert_eq!(registered.len(), 14);
+        assert_eq!(registrar.active.len(), 14);
+        assert_eq!(id_to_action.len(), 14);
+        assert_eq!(resumed_statuses, initial_statuses);
+    }
+
+    #[test]
+    fn probe_hotkey_detects_free_self_owned_and_external_conflicts_with_verified_suggestion() {
+        let cfg = HotkeysConfig::default();
+        let alt_z = to_global_hotkey_shortcut(
+            &parse_and_normalize_hotkey("Alt+Z").expect("parse").expect("some"),
+        )
+        .expect("alt+z");
+        let ctrl_alt_z = to_global_hotkey_shortcut(
+            &parse_and_normalize_hotkey("Ctrl+Alt+Z")
+                .expect("parse")
+                .expect("some"),
+        )
+        .expect("ctrl+alt+z");
+        let alt_q = to_global_hotkey_shortcut(
+            &parse_and_normalize_hotkey("Alt+Q").expect("parse").expect("some"),
+        )
+        .expect("alt+q");
+
+        // Simulate external apps holding Alt+Z and Ctrl+Alt+Z.
+        let mut registrar = MockRegistrar::new([alt_z, ctrl_alt_z]);
+
+        // 1. Free combo registers temporarily, unregisters immediately, and reports available.
+        let free_probe = probe_hotkey_with_registrar(&mut registrar, &[], "Ctrl+Alt+T", &cfg);
+        assert!(free_probe.available);
+        assert_eq!(free_probe.canonical, "Ctrl+Alt+T");
+        assert!(registrar.active.is_empty());
+
+        // 2. Combo currently held by LumaPane itself is treated as OS-available (internal conflict handled separately).
+        let self_probe =
+            probe_hotkey_with_registrar(&mut registrar, &[alt_q.id()], "Alt+Q", &cfg);
+        assert!(self_probe.available);
+        assert_eq!(self_probe.canonical, "Alt+Q");
+
+        // 3. Externally occupied combo fails probe and skips externally occupied Ctrl+Alt+Z to suggest Ctrl+Shift+Alt+Z.
+        let conflict_probe = probe_hotkey_with_registrar(&mut registrar, &[], "Alt+Z", &cfg);
+        assert!(!conflict_probe.available);
+        assert_eq!(conflict_probe.canonical, "Alt+Z");
+        assert!(conflict_probe
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("已被其他程序或系统占用"));
+        assert_eq!(
+            conflict_probe.suggested_alternative.as_deref(),
+            Some("Ctrl+Alt+Shift+Z")
+        );
+        assert!(registrar.active.is_empty());
+    }
+
+    #[test]
+    fn probe_hotkey_real_os_register_hotkey_detects_external_occupation_and_release() {
+        let cfg = HotkeysConfig::default();
+        let combo = "Ctrl+Alt+Shift+F20";
+        let parsed = parse_and_normalize_hotkey(combo)
+            .expect("parse F20 combo")
+            .expect("non-empty F20 combo");
+        let target_hk = to_global_hotkey_shortcut(&parsed).expect("convert F20 combo");
+
+        let mut probe_manager =
+            GlobalHotKeyManager::new().expect("create real Windows GlobalHotKeyManager");
+
+        // 1. Before any external app registers it, real Windows RegisterHotKey probe succeeds and cleans up.
+        let before = probe_hotkey_with_registrar(&mut probe_manager, &[], combo, &cfg);
+        assert!(
+            before.available,
+            "expected {combo} to be free before external registration, got: {before:?}"
+        );
+
+        // 2. Spawn a separate OS thread acting as an external Windows app holding RegisterHotKey(Ctrl+Alt+Shift+F20).
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+        let (release_tx, release_rx) = mpsc::sync_channel::<()>(1);
+        let (done_tx, done_rx) = mpsc::sync_channel::<()>(1);
+
+        let ext_thread = thread::spawn(move || {
+            let ext_manager = match GlobalHotKeyManager::new() {
+                Ok(m) => m,
+                Err(err) => {
+                    let _ = ready_tx.send(Err(format!("ext manager init failed: {err}")));
+                    return;
+                }
+            };
+            if let Err(err) = ext_manager.register(target_hk) {
+                let _ = ready_tx.send(Err(format!("ext register failed: {err}")));
+                return;
+            }
+            let _ = ready_tx.send(Ok(()));
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            let _ = ext_manager.unregister(target_hk);
+            drop(ext_manager);
+            let _ = done_tx.send(());
+        });
+
+        ready_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("external hotkey thread ready")
+            .expect("external app registered hotkey on real Windows OS");
+
+        // 3. While external app holds it, real OS probe reports conflict + verified OS-free suggestion.
+        let occupied = probe_hotkey_with_registrar(&mut probe_manager, &[], combo, &cfg);
+        assert!(
+            !occupied.available,
+            "expected real OS probe to detect external occupation, got: {occupied:?}"
+        );
+        assert_eq!(occupied.canonical, combo);
+        assert!(occupied
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("已被其他程序或系统占用"));
+        assert!(
+            occupied.suggested_alternative.is_some(),
+            "expected a real OS-verified free alternative"
+        );
+        assert_ne!(occupied.suggested_alternative.as_deref(), Some(combo));
+
+        // 4. Release external hotkey and confirm real OS probe immediately recovers (Recheck flow).
+        let _ = release_tx.send(());
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("external app released hotkey");
+        ext_thread.join().expect("join external hotkey thread");
+
+        let recovered = probe_hotkey_with_registrar(&mut probe_manager, &[], combo, &cfg);
+        assert!(
+            recovered.available,
+            "expected {combo} to become available after external release, got: {recovered:?}"
+        );
     }
 }

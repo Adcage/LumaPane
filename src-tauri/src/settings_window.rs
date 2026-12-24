@@ -6,10 +6,11 @@
 //! the WebView2 controller completely on close while keeping the resident tray daemon alive.
 
 use lumapane_core::IpcError;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tracing::{debug, error, info, warn};
 
 use crate::commands::AppState;
+use crate::tray::NAVIGATE_SECTION_EVENT;
 
 const MODULE_NAME: &str = "tauri::settings_window";
 
@@ -39,22 +40,39 @@ pub const fn should_prevent_daemon_exit(explicit_quit_requested: bool) -> bool {
 
 /// Focuses the existing `"settings"` WebView2 window or builds a new Mica-styled one on demand.
 pub fn open_or_focus_settings_window(app: &AppHandle) -> Result<(), IpcError> {
+    open_or_focus_settings_window_at_section(app, None)
+}
+
+/// Focuses or builds the `"settings"` WebView2 window and optionally navigates directly to `section`.
+pub fn open_or_focus_settings_window_at_section(
+    app: &AppHandle,
+    section: Option<&str>,
+) -> Result<(), IpcError> {
     if let Some(existing) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
         let _ = existing.unminimize();
         let _ = existing.show();
         let _ = existing.set_focus();
+        if let Some(sec) = section {
+            let _ = app.emit(NAVIGATE_SECTION_EVENT, sec);
+        }
         debug!(
             module = MODULE_NAME,
             action = "focus_existing_settings_window",
+            section = section.unwrap_or(""),
             "Focused existing Settings Center WebView2 window"
         );
         return Ok(());
     }
 
+    let url = match section {
+        Some(sec) if !sec.is_empty() => format!("index.html?section={sec}"),
+        _ => "index.html".to_string(),
+    };
+
     let window = WebviewWindowBuilder::new(
         app,
         SETTINGS_WINDOW_LABEL,
-        WebviewUrl::App("index.html".into()),
+        WebviewUrl::App(url.into()),
     )
     .title(SETTINGS_WINDOW_TITLE)
     .inner_size(SETTINGS_DEFAULT_WIDTH, SETTINGS_DEFAULT_HEIGHT)
@@ -75,6 +93,15 @@ pub fn open_or_focus_settings_window(app: &AppHandle) -> Result<(), IpcError> {
         );
         ipc_err
     })?;
+
+    if let Err(err) = window.set_icon(tauri::include_image!("icons/128x128.png")) {
+        warn!(
+            module = MODULE_NAME,
+            action = "set_settings_window_icon_failed",
+            error = %err,
+            "Failed to assign high-DPI icon to Settings Center window"
+        );
+    }
 
     apply_settings_vibrancy(&window);
     attach_destroy_on_close_handler(app, &window);
@@ -106,13 +133,30 @@ fn apply_settings_vibrancy(window: &WebviewWindow) {
     }
 }
 
+fn resume_suspended_hotkeys_if_needed(app_handle: &AppHandle) {
+    if let Some(state) = app_handle.try_state::<AppState>() {
+        if state.hotkeys.is_suspended() {
+            let cfg = state.coordinator.current_config();
+            if let Some(statuses) = state.hotkeys.set_suspended(app_handle, false, &cfg.hotkeys) {
+                state.coordinator.update_hotkey_statuses(statuses.clone());
+                crate::tray::sync_tray_conflict_state(
+                    app_handle,
+                    crate::tray::count_hotkey_conflicts(&statuses),
+                    &cfg.general.language,
+                );
+            }
+        }
+    }
+}
+
 fn attach_destroy_on_close_handler(app: &AppHandle, window: &WebviewWindow) {
     let app_handle = app.clone();
     let window_for_close = window.clone();
 
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
+            resume_suspended_hotkeys_if_needed(&app_handle);
 
             if let Some(state) = app_handle.try_state::<AppState>() {
                 if let Err(err) = state.coordinator.saver().flush_now() {
@@ -140,6 +184,10 @@ fn attach_destroy_on_close_handler(app: &AppHandle, window: &WebviewWindow) {
                 );
             }
         }
+        WindowEvent::Destroyed => {
+            resume_suspended_hotkeys_if_needed(&app_handle);
+        }
+        _ => {}
     });
 }
 

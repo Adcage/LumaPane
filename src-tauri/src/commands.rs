@@ -1,4 +1,4 @@
-//! 300ms debounced atomic configuration persistence, `AppState`, and all 12 typed Tauri IPC commands.
+//! 300ms debounced atomic configuration persistence, `AppState`, and all 15 typed Tauri IPC commands.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -8,8 +8,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lumapane_core::{
-    normalize_exe_name, parse_and_normalize_hotkey, AppConfig, BatchMacroAction, ConfigStore,
-    CoreError, CoreResult, DataPaths, HotkeyAction, HotkeyBindState, HotkeysConfig, IpcError,
+    match_likely_hotkey_owners, normalize_exe_name, parse_and_normalize_hotkey, AppConfig,
+    BatchMacroAction, ConfigStore, CoreError, CoreResult, DataPaths, HotkeyAction,
+    HotkeyBindState, HotkeyOwnerCaptureResult, HotkeyProbeResult, HotkeysConfig, IpcError,
     PatchConfigResult, RunningAppInfo, RuntimeStatus, SavedAppProfile,
 };
 use lumapane_win32::{
@@ -420,6 +421,11 @@ impl ConfigCoordinator {
         *guard = next;
     }
 
+    /// Replaces the cached hotkey binding statuses (e.g. after resuming suspended hotkeys).
+    pub fn update_hotkey_statuses(&self, statuses: BTreeMap<HotkeyAction, HotkeyBindState>) {
+        self.set_hotkey_statuses(statuses);
+    }
+
     fn set_hotkey_statuses(&self, statuses: BTreeMap<HotkeyAction, HotkeyBindState>) {
         let mut guard = match self.hotkey_statuses.write() {
             Ok(guard) => guard,
@@ -439,7 +445,7 @@ impl ConfigCoordinator {
     where
         K: FnOnce(Arc<AppConfig>) -> Result<(), IpcError>,
         H: FnOnce(&HotkeysConfig) -> BTreeMap<HotkeyAction, HotkeyBindState>,
-        A: FnOnce(bool, bool),
+        A: FnOnce(bool, bool) -> Vec<String>,
     {
         let _mutation_guard = self.lock_mutations();
         let previous = self.current_config();
@@ -464,16 +470,19 @@ impl ConfigCoordinator {
             self.current_hotkey_statuses()
         };
 
-        if autostart_changed {
+        let warnings = if autostart_changed {
             on_sync_autostart(
                 next_arc.general.launch_at_startup,
                 next_arc.general.run_as_admin,
-            );
-        }
+            )
+        } else {
+            Vec::new()
+        };
 
         Ok(PatchConfigResult {
             config: (*next_arc).clone(),
             hotkey_statuses,
+            warnings,
         })
     }
 
@@ -487,7 +496,7 @@ impl ConfigCoordinator {
     where
         K: FnOnce(Arc<AppConfig>) -> Result<(), IpcError>,
         H: FnOnce(&HotkeysConfig) -> BTreeMap<HotkeyAction, HotkeyBindState>,
-        A: FnOnce(bool, bool),
+        A: FnOnce(bool, bool) -> Vec<String>,
     {
         let _mutation_guard = self.lock_mutations();
         let previous = self.current_config();
@@ -508,16 +517,19 @@ impl ConfigCoordinator {
         let hotkey_statuses = on_rebind_hotkeys(&next_arc.hotkeys);
         self.set_hotkey_statuses(hotkey_statuses.clone());
 
-        if autostart_changed {
+        let warnings = if autostart_changed {
             on_sync_autostart(
                 next_arc.general.launch_at_startup,
                 next_arc.general.run_as_admin,
-            );
-        }
+            )
+        } else {
+            Vec::new()
+        };
 
         Ok(PatchConfigResult {
             config: (*next_arc).clone(),
             hotkey_statuses,
+            warnings,
         })
     }
 
@@ -541,7 +553,7 @@ impl ConfigCoordinator {
     where
         K: FnOnce(Arc<AppConfig>) -> Result<(), IpcError>,
         H: FnOnce(&HotkeysConfig) -> BTreeMap<HotkeyAction, HotkeyBindState>,
-        A: FnOnce(bool, bool),
+        A: FnOnce(bool, bool) -> Vec<String>,
     {
         let _mutation_guard = self.lock_mutations();
         let imported = parse_and_prepare_imported_config(raw_json)?;
@@ -561,16 +573,19 @@ impl ConfigCoordinator {
         let hotkey_statuses = on_rebind_hotkeys(&next_arc.hotkeys);
         self.set_hotkey_statuses(hotkey_statuses.clone());
 
-        if autostart_changed {
+        let warnings = if autostart_changed {
             on_sync_autostart(
                 next_arc.general.launch_at_startup,
                 next_arc.general.run_as_admin,
-            );
-        }
+            )
+        } else {
+            Vec::new()
+        };
 
         Ok(PatchConfigResult {
             config: (*next_arc).clone(),
             hotkey_statuses,
+            warnings,
         })
     }
 
@@ -673,15 +688,44 @@ impl AppState {
     }
 }
 
-/// Synchronizes Windows Registry / Task Scheduler autostart when not running inside an isolated test directory.
-pub fn maybe_sync_os_autostart(launch_at_startup: bool, run_as_admin: bool) {
+/// Pure warning evaluator reporting privilege downgrades or OS autostart sync failures honestly.
+#[must_use]
+pub fn evaluate_autostart_warnings(
+    launch_at_startup: bool,
+    run_as_admin: bool,
+    is_elevated: bool,
+    sync_error: Option<&str>,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if run_as_admin && !is_elevated {
+        if launch_at_startup {
+            warnings.push(
+                "当前进程未以管理员身份运行，开机自启已暂时降级为普通模式；点击「立即提权重启」后将自动注册管理员计划任务。"
+                    .to_string(),
+            );
+        } else {
+            warnings.push(
+                "已开启「以管理员权限常驻」，但当前进程尚未提权；请点击「立即提权重启」以立即操控管理员窗口。"
+                    .to_string(),
+            );
+        }
+    }
+    if let Some(err_msg) = sync_error {
+        warnings.push(format!("系统开机自启同步失败：{err_msg}"));
+    }
+    warnings
+}
+
+/// Synchronizes Windows Registry / Task Scheduler autostart when not running inside an isolated test directory,
+/// returning any user-facing downgrade or failure warnings.
+pub fn maybe_sync_os_autostart(launch_at_startup: bool, run_as_admin: bool) -> Vec<String> {
     if env::var_os(ISOLATED_DATA_DIR_ENV).is_some() {
         debug!(
             module = MODULE_NAME,
             action = "skip_autostart_sync_isolated_env",
             "Skipped OS autostart mutation because LUMAPANE_DATA_DIR is set"
         );
-        return;
+        return Vec::new();
     }
 
     let Ok(exe_path) = env::current_exe() else {
@@ -690,33 +734,48 @@ pub fn maybe_sync_os_autostart(launch_at_startup: bool, run_as_admin: bool) {
             action = "sync_autostart_current_exe_failed",
             "Unable to resolve current executable path for OS autostart sync"
         );
-        return;
+        return vec!["无法解析当前程序路径，未能同步系统开机自启配置。".to_string()];
     };
 
     let is_elevated = is_current_process_elevated();
     let effective_admin = run_as_admin && is_elevated;
-    if let Err(err) =
-        sync_system_autostart(launch_at_startup, effective_admin, is_elevated, &exe_path)
-    {
-        warn!(
-            module = MODULE_NAME,
-            action = "sync_system_autostart_failed",
-            launch_at_startup,
-            run_as_admin,
-            is_elevated,
-            error = %err,
-            "Failed to synchronize OS autostart configuration"
-        );
-    } else {
-        info!(
-            module = MODULE_NAME,
-            action = "sync_system_autostart",
-            launch_at_startup,
-            effective_admin,
-            is_elevated,
-            "Synchronized OS autostart configuration"
-        );
-    }
+    let sync_err = match sync_system_autostart(
+        launch_at_startup,
+        effective_admin,
+        is_elevated,
+        &exe_path,
+    ) {
+        Ok(()) => {
+            info!(
+                module = MODULE_NAME,
+                action = "sync_system_autostart",
+                launch_at_startup,
+                effective_admin,
+                is_elevated,
+                "Synchronized OS autostart configuration"
+            );
+            None
+        }
+        Err(err) => {
+            warn!(
+                module = MODULE_NAME,
+                action = "sync_system_autostart_failed",
+                launch_at_startup,
+                run_as_admin,
+                is_elevated,
+                error = %err,
+                "Failed to synchronize OS autostart configuration"
+            );
+            Some(err.to_string())
+        }
+    };
+
+    evaluate_autostart_warnings(
+        launch_at_startup,
+        run_as_admin,
+        is_elevated,
+        sync_err.as_deref(),
+    )
 }
 
 fn emit_config_updated(app: &AppHandle, config: &AppConfig) {
@@ -767,6 +826,11 @@ pub async fn patch_config(
     )?;
 
     emit_config_updated(&app, &result.config);
+    crate::tray::sync_tray_conflict_state(
+        &app,
+        crate::tray::count_hotkey_conflicts(&result.hotkey_statuses),
+        &result.config.general.language,
+    );
     Ok(result)
 }
 
@@ -791,6 +855,11 @@ pub async fn reset_config(
         "Reset configuration to defaults and flushed to disk"
     );
     emit_config_updated(&app, &result.config);
+    crate::tray::sync_tray_conflict_state(
+        &app,
+        crate::tray::count_hotkey_conflicts(&result.hotkey_statuses),
+        &result.config.general.language,
+    );
     Ok(result)
 }
 
@@ -822,6 +891,11 @@ pub async fn import_config_json(
         "Imported and persisted external JSON configuration"
     );
     emit_config_updated(&app, &result.config);
+    crate::tray::sync_tray_conflict_state(
+        &app,
+        crate::tray::count_hotkey_conflicts(&result.hotkey_statuses),
+        &result.config.general.language,
+    );
     Ok(result)
 }
 
@@ -843,21 +917,34 @@ pub async fn get_runtime_status(state: State<'_, AppState>) -> Result<RuntimeSta
 }
 
 #[tauri::command]
-pub async fn list_running_apps() -> Result<Vec<RunningAppInfo>, IpcError> {
+pub async fn list_running_apps(
+    state: State<'_, AppState>,
+) -> Result<Vec<RunningAppInfo>, IpcError> {
     let current_pid = std::process::id();
-    tauri::async_runtime::spawn_blocking(move || enumerate_running_apps(Some(current_pid)))
-        .await
-        .map_err(|err| {
-            let ipc_err = IpcError::new("IPC_ERROR", format!("枚举当前运行桌面应用失败：{err}"));
-            error!(
-                module = MODULE_NAME,
-                action = "list_running_apps_join_failed",
-                trace_id = %ipc_err.trace_id,
-                error = %err,
-                "Blocking task failed while enumerating running applications"
-            );
-            ipc_err
-        })
+    let managed_profiles = state.kernel.query_managed_profiles().unwrap_or_default();
+    let mut apps =
+        tauri::async_runtime::spawn_blocking(move || enumerate_running_apps(Some(current_pid)))
+            .await
+            .map_err(|err| {
+                let ipc_err =
+                    IpcError::new("IPC_ERROR", format!("枚举当前运行桌面应用失败：{err}"));
+                error!(
+                    module = MODULE_NAME,
+                    action = "list_running_apps_join_failed",
+                    trace_id = %ipc_err.trace_id,
+                    error = %err,
+                    "Blocking task failed while enumerating running applications"
+                );
+                ipc_err
+            })?;
+
+    for app in &mut apps {
+        if let Some(snapshot) = managed_profiles.get(&app.hwnd) {
+            app.active_profile_snapshot = Some(snapshot.clone());
+        }
+    }
+
+    Ok(apps)
 }
 
 #[tauri::command]
@@ -988,6 +1075,83 @@ pub async fn trigger_batch_macro(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn set_hotkeys_suspended(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    suspended: bool,
+) -> Result<(), IpcError> {
+    let cfg = state.coordinator.current_config();
+    if let Some(statuses) = state.hotkeys.set_suspended(&app, suspended, &cfg.hotkeys) {
+        state.coordinator.update_hotkey_statuses(statuses.clone());
+        crate::tray::sync_tray_conflict_state(
+            &app,
+            crate::tray::count_hotkey_conflicts(&statuses),
+            &cfg.general.language,
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn probe_hotkey_availability(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    combo: String,
+) -> Result<HotkeyProbeResult, IpcError> {
+    let cfg = state.coordinator.current_config();
+    let mut result = state
+        .hotkeys
+        .probe_availability(&app, &combo, &cfg.hotkeys);
+    if !result.available && !result.canonical.is_empty() {
+        let canonical = result.canonical.clone();
+        let owners = tauri::async_runtime::spawn_blocking(move || {
+            let running_exes = lumapane_win32::enumerate_running_process_names();
+            match_likely_hotkey_owners(&canonical, &running_exes)
+        })
+        .await
+        .unwrap_or_default();
+        result.likely_owners = owners;
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn capture_hotkey_conflict_owner(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    timeout_ms: Option<u64>,
+) -> Result<HotkeyOwnerCaptureResult, IpcError> {
+    let cfg = state.coordinator.current_config();
+    let effective_timeout_ms = timeout_ms.unwrap_or(5_000).clamp(500, 10_000);
+    let current_pid = std::process::id();
+
+    let _ = state.hotkeys.set_suspended(&app, true, &cfg.hotkeys);
+
+    let capture_res = tauri::async_runtime::spawn_blocking(move || {
+        lumapane_win32::capture_foreground_or_popup_owner(current_pid, effective_timeout_ms)
+    })
+    .await;
+
+    let latest_cfg = state.coordinator.current_config();
+    if let Some(statuses) = state.hotkeys.set_suspended(&app, false, &latest_cfg.hotkeys) {
+        state.coordinator.update_hotkey_statuses(statuses.clone());
+        crate::tray::sync_tray_conflict_state(
+            &app,
+            crate::tray::count_hotkey_conflicts(&statuses),
+            &latest_cfg.general.language,
+        );
+    }
+
+    match capture_res {
+        Ok(result) => Ok(result),
+        Err(err) => Err(IpcError::new(
+            "HOTKEY_OWNER_CAPTURE_FAILED",
+            format!("定位快捷键占用程序时发生内部错误：{err}"),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -1113,6 +1277,7 @@ mod tests {
                 },
                 |_, _| {
                     autostart_syncs.fetch_add(1, Ordering::SeqCst);
+                    Vec::new()
                 },
             )
             .expect("opacity patch should succeed");
@@ -1143,6 +1308,7 @@ mod tests {
                 |launch, _admin| {
                     assert!(launch);
                     autostart_syncs.fetch_add(1, Ordering::SeqCst);
+                    Vec::new()
                 },
             )
             .expect("hotkey & autostart patch should succeed");
@@ -1161,7 +1327,7 @@ mod tests {
                 &json!({ "topmost": { "borderColor": "bad-hex" } }),
                 |_| Ok(()),
                 analyze_hotkeys_config,
-                |_, _| {},
+                |_, _| Vec::new(),
             )
             .expect_err("invalid borderColor must fail");
         assert_eq!(err.code, "VALIDATION_ERROR");
@@ -1259,17 +1425,17 @@ mod tests {
 
         let exported = coord.export_json().expect("export json");
         let reset_res = coord
-            .reset_with_hooks(|_| Ok(()), analyze_hotkeys_config, |_, _| {})
+            .reset_with_hooks(|_| Ok(()), analyze_hotkeys_config, |_, _| Vec::new())
             .expect("reset config");
         assert!(reset_res.config.app_rules.saved_profiles.is_empty());
 
         let bad_import = coord
-            .import_with_hooks("{corrupt", |_| Ok(()), analyze_hotkeys_config, |_, _| {})
+            .import_with_hooks("{corrupt", |_| Ok(()), analyze_hotkeys_config, |_, _| Vec::new())
             .expect_err("corrupt json must fail");
         assert_eq!(bad_import.code, "JSON_ERROR");
 
         let imported = coord
-            .import_with_hooks(&exported, |_| Ok(()), analyze_hotkeys_config, |_, _| {})
+            .import_with_hooks(&exported, |_| Ok(()), analyze_hotkeys_config, |_, _| Vec::new())
             .expect("import exported json");
         assert_eq!(imported.config.app_rules.saved_profiles.len(), 1);
 
@@ -1299,7 +1465,7 @@ mod tests {
                 &json!({ "opacity": { "defaultOpacityPercent": 42 } }),
                 |_| Ok(()),
                 analyze_hotkeys_config,
-                |_, _| {},
+                |_, _| Vec::new(),
             )
             .expect("initial patch succeeds");
         assert_eq!(patched.config.opacity.default_opacity_percent, 42);
@@ -1311,7 +1477,7 @@ mod tests {
                 "{ invalid json",
                 |_| Ok(()),
                 analyze_hotkeys_config,
-                |_, _| {},
+                |_, _| Vec::new(),
             )
             .expect_err("malformed import must fail");
         assert_eq!(malformed_err.code, "JSON_ERROR");
@@ -1323,7 +1489,7 @@ mod tests {
                 r##"{"topmost":{"borderColor":"not-hex"}}"##,
                 |_| Ok(()),
                 analyze_hotkeys_config,
-                |_, _| {},
+                |_, _| Vec::new(),
             )
             .expect_err("invalid hex import must fail");
         assert_eq!(semantic_err.code, "VALIDATION_ERROR");
@@ -1335,13 +1501,13 @@ mod tests {
                 &json!({ "opacity": { "defaultOpacityPercent": 90 } }),
                 |_| kernel_err(),
                 analyze_hotkeys_config,
-                |_, _| {},
+                |_, _| Vec::new(),
             )
             .is_err());
         assert_eq!(coord.current_config().opacity.default_opacity_percent, 42);
 
         assert!(coord
-            .reset_with_hooks(|_| kernel_err(), analyze_hotkeys_config, |_, _| {})
+            .reset_with_hooks(|_| kernel_err(), analyze_hotkeys_config, |_, _| Vec::new())
             .is_err());
         assert_eq!(coord.current_config().opacity.default_opacity_percent, 42);
 
@@ -1350,7 +1516,7 @@ mod tests {
                 r#"{"opacity":{"defaultOpacityPercent":88}}"#,
                 |_| kernel_err(),
                 analyze_hotkeys_config,
-                |_, _| {},
+                |_, _| Vec::new(),
             )
             .is_err());
         assert_eq!(coord.current_config().opacity.default_opacity_percent, 42);
@@ -1415,7 +1581,7 @@ mod tests {
                                     Ok(())
                                 },
                                 analyze_hotkeys_config,
-                                |_, _| {},
+                                |_, _| Vec::new(),
                             )
                             .expect("concurrent reset");
                     } else {
@@ -1436,7 +1602,7 @@ mod tests {
                                     Ok(())
                                 },
                                 analyze_hotkeys_config,
-                                |_, _| {},
+                                |_, _| Vec::new(),
                             )
                             .expect("concurrent patch");
                     }
@@ -1461,6 +1627,36 @@ mod tests {
             mem_cfg, disk_cfg,
             "in-memory config diverged from flushed disk config.json"
         );
+
+        coord.saver().shutdown_and_flush().expect("shutdown saver");
+    }
+
+    #[test]
+    fn unprivileged_admin_autostart_emits_clear_downgrade_warning() {
+        let warnings = evaluate_autostart_warnings(true, true, false, None);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("降级为普通模式"));
+
+        let temp = TempStoreDir::new("admin_autostart_warn");
+        let store = temp.config_store();
+        let (initial, _) = store.load_or_recover().expect("seed initial config");
+        let initial_statuses = analyze_hotkeys_config(&initial.hotkeys);
+        let saver = DebouncedConfigSaver::new(store, Duration::from_millis(300));
+        let coord = ConfigCoordinator::new(Arc::new(initial), initial_statuses, saver);
+
+        let res = coord
+            .patch_with_hooks(
+                &json!({ "general": { "launchAtStartup": true, "runAsAdmin": true } }),
+                |_| Ok(()),
+                analyze_hotkeys_config,
+                |launch, admin| evaluate_autostart_warnings(launch, admin, false, None),
+            )
+            .expect("patch should succeed with warnings");
+        assert_eq!(res.warnings.len(), 1);
+        assert!(res.warnings[0].contains("立即提权重启"));
+
+        let elevated_warnings = evaluate_autostart_warnings(true, true, true, None);
+        assert!(elevated_warnings.is_empty());
 
         coord.saver().shutdown_and_flush().expect("shutdown saver");
     }

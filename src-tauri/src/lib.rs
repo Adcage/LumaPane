@@ -12,16 +12,20 @@ pub mod tray;
 
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
-use lumapane_core::{AppConfig, ConfigStore, DataPaths, RecoveryLedgerStore};
+use lumapane_core::{
+    AppConfig, ConfigStore, DataPaths, HotkeyBindState, OverlayConfigMutation, RecoveryLedgerStore,
+};
 use lumapane_overlay::OverlayManager;
 use lumapane_win32::{
     is_current_process_elevated, parse_startup_cli_flags, request_uac_elevation_relaunch,
-    wait_for_process_exit, KernelHandle, KernelSpawnOptions, Win32Error,
+    show_tray_balloon_notification, wait_for_process_exit, KernelHandle, KernelSpawnOptions,
+    Win32Error,
 };
-use tauri::{AppHandle, Manager, RunEvent};
+use serde_json::json;
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tracing::{error, info, warn};
 
 use crate::commands::{
@@ -242,6 +246,9 @@ pub fn run() {
             commands::request_admin_restart,
             commands::restore_all_windows,
             commands::trigger_batch_macro,
+            commands::set_hotkeys_suspended,
+            commands::probe_hotkey_availability,
+            commands::capture_hotkey_conflict_owner,
         ])
         .setup(move |app| {
             if cli_flags.quit {
@@ -320,7 +327,7 @@ pub fn run() {
             }
 
             if initial_config.general.launch_at_startup && is_elevated {
-                maybe_sync_os_autostart(
+                let _ = maybe_sync_os_autostart(
                     initial_config.general.launch_at_startup,
                     initial_config.general.run_as_admin,
                 );
@@ -329,8 +336,42 @@ pub fn run() {
             let initial_config_arc = Arc::new(initial_config);
             let ledger_store =
                 RecoveryLedgerStore::new(data_paths_for_setup.ledger_file.clone());
-            let spawn_options =
+            let overlay_mutation_sink: Arc<OnceLock<(Arc<ConfigCoordinator>, AppHandle)>> =
+                Arc::new(OnceLock::new());
+            let sink_for_kernel = Arc::clone(&overlay_mutation_sink);
+            let mut spawn_options =
                 KernelSpawnOptions::new(Arc::clone(&initial_config_arc), ledger_store);
+            spawn_options.on_overlay_config_mutation = Some(Arc::new(move |mutation| {
+                let Some((coordinator, app_handle)) = sink_for_kernel.get() else {
+                    return;
+                };
+                let patch = match mutation {
+                    OverlayConfigMutation::SetPipHideOriginal(hide) => {
+                        json!({ "pip": { "hideOriginalWindow": hide } })
+                    }
+                    OverlayConfigMutation::SetGlassBlurRadius(radius) => {
+                        json!({ "filters": { "glassBlurRadius": radius } })
+                    }
+                };
+                match coordinator.patch_with_hooks(
+                    &patch,
+                    |_| Ok(()),
+                    |_| coordinator.current_hotkey_statuses(),
+                    |_, _| Vec::new(),
+                ) {
+                    Ok(result) => {
+                        let _ = app_handle.emit(commands::CONFIG_UPDATED_EVENT, &result.config);
+                    }
+                    Err(err) => {
+                        warn!(
+                            module = MODULE_NAME,
+                            action = "overlay_config_mutation_persist_failed",
+                            error = %err.message,
+                            "Failed to persist overlay-originated configuration mutation"
+                        );
+                    }
+                }
+            }));
             let current_pid = std::process::id();
 
             let kernel = KernelHandle::spawn(spawn_options, move |cfg| {
@@ -348,6 +389,14 @@ pub fn run() {
 
             let (hotkey_bridge, initial_hotkey_statuses) =
                 HotkeyBridge::init_on_main_thread(&initial_config_arc.hotkeys, kernel.clone());
+            let startup_conflict_combos: Vec<String> = initial_hotkey_statuses
+                .values()
+                .filter_map(|state| match state {
+                    HotkeyBindState::SystemConflict { canonical, .. } => Some(canonical.clone()),
+                    _ => None,
+                })
+                .collect();
+            let startup_conflict_count = tray::count_hotkey_conflicts(&initial_hotkey_statuses);
 
             let saver = DebouncedConfigSaver::new(config_store, CONFIG_SAVE_DEBOUNCE);
             let coordinator = Arc::new(ConfigCoordinator::new(
@@ -355,6 +404,7 @@ pub fn run() {
                 initial_hotkey_statuses,
                 saver,
             ));
+            let _ = overlay_mutation_sink.set((Arc::clone(&coordinator), app.handle().clone()));
 
             app.manage(AppState::new(
                 data_paths_for_setup,
@@ -371,6 +421,45 @@ pub fn run() {
                     error = %err.message,
                     "System tray initialization returned an error; daemon continuing"
                 );
+            } else if startup_conflict_count > 0 {
+                tray::sync_tray_conflict_state(
+                    app.handle(),
+                    startup_conflict_count,
+                    &initial_config_arc.general.language,
+                );
+            }
+
+            if !startup_conflict_combos.is_empty() && env::var_os(ISOLATED_DATA_DIR_ENV).is_none() {
+                let joined = startup_conflict_combos.join("、");
+                warn!(
+                    module = MODULE_NAME,
+                    action = "startup_hotkey_system_conflicts",
+                    conflict_count = startup_conflict_combos.len(),
+                    conflicts = %joined,
+                    "Startup detected system-occupied hotkeys; notifying user via tray balloon"
+                );
+                let is_en = initial_config_arc
+                    .general
+                    .language
+                    .trim()
+                    .to_ascii_lowercase()
+                    .starts_with("en");
+                if is_en {
+                    show_tray_balloon_notification(
+                        "LumaPane Hotkey Conflicts Detected",
+                        &format!(
+                            "Occupied by another app: {}. Right-click the tray icon to fix with one click.",
+                            startup_conflict_combos.join(", ")
+                        ),
+                    );
+                } else {
+                    show_tray_balloon_notification(
+                        "LumaPane 快捷键冲突提醒",
+                        &format!(
+                            "以下快捷键已被其他软件占用：{joined}。请右键点击托盘图标前往“快捷键与批量宏”一键换绑。"
+                        ),
+                    );
+                }
             }
 
             if cli_flags.open_settings {
