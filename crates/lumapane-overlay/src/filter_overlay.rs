@@ -675,6 +675,15 @@ impl FilterOverlayManager {
         self.sessions.get(&target_hwnd).map(|s| s.kind)
     }
 
+    /// Returns all currently active `(target_hwnd, FilterKind)` filter bindings.
+    #[must_use]
+    pub fn active_filters(&self) -> Vec<(HwndId, FilterKind)> {
+        self.sessions
+            .iter()
+            .map(|(&hwnd, session)| (hwnd, session.kind))
+            .collect()
+    }
+
     /// Returns the owned `LumaPane.FilterOverlay` window [`HwndId`] covering `target_hwnd`, if active.
     #[must_use]
     pub fn filter_overlay_hwnd_for(&self, target_hwnd: HwndId) -> Option<HwndId> {
@@ -1338,7 +1347,10 @@ fn create_no_cull_rasterizer(device: &ID3D11Device) -> Win32Result<ID3D11Rasteri
 
 fn sanitize_blur_radius(radius: f32) -> f32 {
     if radius.is_finite() {
-        radius.clamp(0.0, 60.0)
+        radius.clamp(
+            lumapane_core::GLASS_BLUR_MIN_PX,
+            lumapane_core::GLASS_BLUR_MAX_PX,
+        )
     } else {
         18.0
     }

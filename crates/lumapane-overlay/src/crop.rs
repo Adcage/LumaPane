@@ -39,9 +39,12 @@ use windows::Win32::UI::Accessibility::{
     UIA_TabControlTypeId, UIA_TableControlTypeId, UIA_TitleBarControlTypeId, UIA_TreeControlTypeId,
     UIA_WindowControlTypeId, UIA_CONTROLTYPE_ID,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_ESCAPE, VK_RETURN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetCursorPos, GetWindowRect, IsWindowVisible, HWND_TOPMOST,
+    EnumChildWindows, GetCursorPos, GetWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible,
+    GWL_EXSTYLE, GW_HWNDPREV, HWND_TOPMOST, WS_EX_TOPMOST,
 };
 
 use crate::d2d::{d2d_color_rgba, D2dContext, PixelSize};
@@ -70,6 +73,12 @@ pub const CROP_HANDLE_HIT_RADIUS_DIP: f32 = 10.0;
 
 /// Maximum UI Automation elements inspected during shallow block discovery (`depth <= 2`).
 pub const CROP_UIA_MAX_ELEMENTS: usize = 64;
+
+/// Scoped Win32 `RegisterHotKey` identifier for confirming the active crop selection (`Enter`).
+pub const CROP_HOTKEY_ID_CONFIRM: i32 = 0x4C50_0001;
+
+/// Scoped Win32 `RegisterHotKey` identifier for cancelling the active crop session (`Esc`).
+pub const CROP_HOTKEY_ID_CANCEL: i32 = 0x4C50_0002;
 
 const MAX_ENUM_CHILD_WINDOWS: usize = 256;
 const DEDUP_EDGE_TOLERANCE_PX: i32 = 2;
@@ -871,9 +880,28 @@ struct ActiveCropSession {
     hovered_handle: Option<CropHandle>,
     hovered_button: Option<CropActionButton>,
     gesture: Option<ActivePointerGesture>,
+    registered_enter_hotkey: bool,
+    registered_esc_hotkey: bool,
     return_was_down: bool,
     escape_was_down: bool,
     last_render_key: Option<CropRenderCacheKey>,
+}
+
+impl Drop for ActiveCropSession {
+    fn drop(&mut self) {
+        if self.registered_enter_hotkey {
+            unsafe {
+                let _ = UnregisterHotKey(self.window.hwnd(), CROP_HOTKEY_ID_CONFIRM);
+            }
+            self.registered_enter_hotkey = false;
+        }
+        if self.registered_esc_hotkey {
+            unsafe {
+                let _ = UnregisterHotKey(self.window.hwnd(), CROP_HOTKEY_ID_CANCEL);
+            }
+            self.registered_esc_hotkey = false;
+        }
+    }
 }
 
 impl ActiveCropSession {
@@ -1291,14 +1319,18 @@ impl ActiveCropSession {
 
     fn render_if_needed(&mut self, d2d: &mut D2dContext, raise_topmost: bool) -> Win32Result<()> {
         let next_key = self.render_key();
+        let origin = (self.visible_bounds.left, self.visible_bounds.top);
         if !raise_topmost && self.last_render_key == Some(next_key) {
+            if !is_crop_overlay_above_target(self.window.hwnd_id(), self.target_hwnd) {
+                self.window
+                    .move_without_redraw(origin.0, origin.1, Some(HWND_TOPMOST), true)?;
+            }
             return Ok(());
         }
 
         let width = self.visible_bounds.width().max(1) as u32;
         let height = self.visible_bounds.height().max(1) as u32;
         let size = PixelSize::new_clamped(width, height);
-        let origin = (self.visible_bounds.left, self.visible_bounds.top);
         let dpi = self.dpi;
         let phase = self.phase;
         let selection_opt = next_key.selection;
@@ -1306,11 +1338,7 @@ impl ActiveCropSession {
         let hovered_handle = self.hovered_handle;
         let hovered_button = self.hovered_button;
         let pressed_button = next_key.pressed_button;
-        let insert_after = if raise_topmost {
-            Some(HWND_TOPMOST)
-        } else {
-            None
-        };
+        let insert_after = Some(HWND_TOPMOST);
 
         let badge_font_px = scale_dip_to_px_f32(12.0, dpi).max(10.0);
         let badge_fmt = d2d.create_text_format(UI_FONT_FAMILY, badge_font_px, true)?;
@@ -1385,6 +1413,29 @@ fn draw_centered_text(
             DWRITE_MEASURING_MODE_NATURAL,
         );
     }
+}
+
+fn is_crop_overlay_above_target(overlay_hwnd: HwndId, target_hwnd: HwndId) -> bool {
+    let target_raw = hwnd_from_id(target_hwnd);
+    let overlay_raw = hwnd_from_id(overlay_hwnd);
+    if target_raw.0.is_null() || overlay_raw.0.is_null() {
+        return true;
+    }
+    let target_ex = unsafe { GetWindowLongPtrW(target_raw, GWL_EXSTYLE) } as u32;
+    if (target_ex & WS_EX_TOPMOST.0) == 0 {
+        return true;
+    }
+    let mut cur = target_raw;
+    for _ in 0..64 {
+        cur = match unsafe { GetWindow(cur, GW_HWNDPREV) } {
+            Ok(prev) if !prev.0.is_null() => prev,
+            _ => return false,
+        };
+        if cur == overlay_raw {
+            return true;
+        }
+    }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1805,6 +1856,26 @@ impl CropSelectorOverlay {
                 ActiveCropSession::build_snap_edges(visible_bounds, &candidates);
 
             let window = LayeredSurfaceWindow::create(CROP_WINDOW_OPTIONS)?;
+            // Register scoped non-repeating Enter/Escape hotkeys on the crop overlay HWND so
+            // confirming or cancelling never leaks Enter/Esc into the underlying foreground app.
+            let registered_enter_hotkey = unsafe {
+                RegisterHotKey(
+                    window.hwnd(),
+                    CROP_HOTKEY_ID_CONFIRM,
+                    MOD_NOREPEAT,
+                    u32::from(VK_RETURN.0),
+                )
+            }
+            .is_ok();
+            let registered_esc_hotkey = unsafe {
+                RegisterHotKey(
+                    window.hwnd(),
+                    CROP_HOTKEY_ID_CANCEL,
+                    MOD_NOREPEAT,
+                    u32::from(VK_ESCAPE.0),
+                )
+            }
+            .is_ok();
 
             let (phase, selection) = match initial_crop {
                 Some(crop) => {
@@ -1830,6 +1901,8 @@ impl CropSelectorOverlay {
                 hovered_handle: None,
                 hovered_button: None,
                 gesture: None,
+                registered_enter_hotkey,
+                registered_esc_hotkey,
                 return_was_down: is_vk_down(i32::from(VK_RETURN.0)),
                 escape_was_down: is_vk_down(i32::from(VK_ESCAPE.0)),
                 last_render_key: None,
@@ -1926,6 +1999,7 @@ impl CropSelectorOverlay {
                     LayeredInputEvent::MouseDown { button, x, y } => {
                         saw_pointer_event = true;
                         if button == OverlayMouseButton::Left {
+                            session.window.begin_mouse_capture();
                             let pt = (origin.0.saturating_add(x), origin.1.saturating_add(y));
                             session.on_left_down(pt);
                         }
@@ -1934,10 +2008,12 @@ impl CropSelectorOverlay {
                         saw_pointer_event = true;
                         match button {
                             OverlayMouseButton::Right => {
+                                session.window.end_mouse_capture();
                                 pending_cmd = Some(PendingGestureCommand::Cancel);
                                 break;
                             }
                             OverlayMouseButton::Left => {
+                                session.window.end_mouse_capture();
                                 let pt = (origin.0.saturating_add(x), origin.1.saturating_add(y));
                                 if let Some(cmd) = session.on_left_up(pt) {
                                     pending_cmd = Some(cmd);
@@ -1945,6 +2021,23 @@ impl CropSelectorOverlay {
                                 }
                             }
                             OverlayMouseButton::Middle => {}
+                        }
+                    }
+                    LayeredInputEvent::CaptureLost => {
+                        session.window.end_mouse_capture();
+                        if session.gesture.is_some() {
+                            let _ = session.on_left_up(cursor_screen);
+                        }
+                    }
+                    LayeredInputEvent::HotKey { id } => {
+                        if id == CROP_HOTKEY_ID_CANCEL {
+                            session.window.end_mouse_capture();
+                            pending_cmd = Some(PendingGestureCommand::Cancel);
+                            break;
+                        } else if id == CROP_HOTKEY_ID_CONFIRM {
+                            session.window.end_mouse_capture();
+                            pending_cmd = Some(PendingGestureCommand::Confirm);
+                            break;
                         }
                     }
                     LayeredInputEvent::MouseWheel { .. } | LayeredInputEvent::Timer { .. } => {}
@@ -1955,13 +2048,13 @@ impl CropSelectorOverlay {
                 session.on_pointer_move(cursor_screen);
             }
 
-            // Edge-triggered keyboard shortcuts evaluated strictly while active (zero hooks).
+            // Fallback edge-triggered polling only for keys whose scoped RegisterHotKey failed.
             let esc_down = is_vk_down(i32::from(VK_ESCAPE.0));
             let ret_down = is_vk_down(i32::from(VK_RETURN.0));
             if pending_cmd.is_none() {
-                if !session.escape_was_down && esc_down {
+                if !session.registered_esc_hotkey && !session.escape_was_down && esc_down {
                     pending_cmd = Some(PendingGestureCommand::Cancel);
-                } else if !session.return_was_down && ret_down {
+                } else if !session.registered_enter_hotkey && !session.return_was_down && ret_down {
                     pending_cmd = Some(PendingGestureCommand::Confirm);
                 }
             }

@@ -29,8 +29,9 @@ pub use crop::{
     find_smallest_enclosing_block, normalized_crop_to_screen_rect,
     screen_selection_to_normalized_crop, snap_coordinate_to_edges, CropActionButton, CropHandle,
     CropInteractionPhase, CropOutcome, CropSelectorOverlay, CROP_DRAG_THRESHOLD_DIP,
-    CROP_EDGE_SNAP_THRESHOLD_DIP, CROP_HANDLE_HIT_RADIUS_DIP, CROP_MIN_BLOCK_SIZE_DIP,
-    CROP_OVERLAY_CLASS_SUFFIX, CROP_UIA_MAX_ELEMENTS,
+    CROP_EDGE_SNAP_THRESHOLD_DIP, CROP_HANDLE_HIT_RADIUS_DIP, CROP_HOTKEY_ID_CANCEL,
+    CROP_HOTKEY_ID_CONFIRM, CROP_MIN_BLOCK_SIZE_DIP, CROP_OVERLAY_CLASS_SUFFIX,
+    CROP_UIA_MAX_ELEMENTS,
 };
 pub use d2d::{
     d2d_color_from_hex, d2d_color_rgba, D2dContext, PixelSize, PremultipliedDibSurface,
@@ -55,8 +56,8 @@ pub use interact::{
     MAX_CHILD_RESOLVE_DEPTH,
 };
 pub use layered_hwnd::{
-    LayeredInputEvent, LayeredSurfaceWindow, LayeredWindowOptions, OverlayMouseButton,
-    MAX_INPUT_QUEUE_CAPACITY,
+    LayeredInputEvent, LayeredSurfaceWindow, LayeredWindowOptions, OverlayCursorKind,
+    OverlayMouseButton, MAX_INPUT_QUEUE_CAPACITY,
 };
 pub use manager::{AutoMoveCallback, OverlayManager};
 pub use pip::{
@@ -67,9 +68,9 @@ pub use pip::{
     PIP_HOST_CLASS_NAME, PIP_MINIBAR_CLASS_SUFFIX, PIP_MIN_WIDTH_DIP, PIP_RESCUE_TOP_ZONE_DIP,
 };
 pub use toolbar::{
-    compute_center_arrow_hotzone, compute_trigger_hotzone, HoverToolbarOverlay,
-    OverlayFeatureFlags, PipSubPanelItem, ToolbarCommand, ToolbarSubPanelKind, ToolbarTargetState,
-    TOOLBAR_GRACE_PERIOD_MS,
+    compute_center_arrow_hotzone, compute_top_edge_hotzone, compute_trigger_hotzone,
+    HoverToolbarOverlay, OverlayFeatureFlags, PipSubPanelItem, ToolbarCommand,
+    ToolbarSubPanelKind, ToolbarTargetState, TOOLBAR_GRACE_PERIOD_MS, TOP_EDGE_OUTER_RESIZE_DIP,
 };
 
 /// Returns the crate semantic version compiled into this binary.

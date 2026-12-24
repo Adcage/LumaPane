@@ -250,6 +250,7 @@ impl LiveKernelHarness {
             ledger_store,
             excluded_pid: Some(current_pid),
             reconcile_crash_ledger: false,
+            on_overlay_config_mutation: None,
         };
 
         let kernel = KernelHandle::spawn(opts, move |cfg| {
@@ -998,7 +999,30 @@ fn scenario_06_top_hover_toolbar_popup_and_zero_focus_theft_real_click() {
         hotzone.left + hotzone.width() / 2,
         hotzone.top + hotzone.height() / 2,
     )
-    .expect("move cursor into top-center arrow trigger hotzone");
+    .expect("move cursor into top-center adaptive band trigger hotzone");
+
+    let cue_rect = wait_until(Duration::from_secs(2), Duration::from_millis(35), || {
+        harness.eval_overlay(|mgr, _, _| mgr.toolbar().collapsed_indicator_screen_rect())
+    })
+    .expect("LumaPane.HoverToolbarCue must appear when hovering CenterArrow adaptive band");
+
+    let cue_shot_path = screenshots_dir.join("06-hover-toolbar-cue.png");
+    capture_and_save_desktop_png(
+        expand_rect_clamped(union_rects(ext_a, cue_rect), 20),
+        &cue_shot_path,
+    )
+    .expect("save 06-hover-toolbar-cue.png");
+    log_e2e_line(&format!(
+        "Scenario 6 geometry: ext_a={:?} center_hotzone={:?} cue_rect={:?}",
+        ext_a, hotzone, cue_rect
+    ));
+
+    let cue_center = (
+        cue_rect.left + cue_rect.width() / 2,
+        cue_rect.top + cue_rect.height() / 2,
+    );
+    send_physical_mouse_click(cue_center.0, cue_center.1, PhysicalMouseButton::Left)
+        .expect("click pull-down cue to expand toolbar");
 
     let (toolbar_hwnd, topmost_btn_rect) = wait_until(
         Duration::from_secs(2),
@@ -1015,7 +1039,7 @@ fn scenario_06_top_hover_toolbar_popup_and_zero_focus_theft_real_click() {
             is_window_visible(tb).then_some((tb, btn))
         },
     )
-    .expect("LumaPane.HoverToolbar must expand and become visible after hovering hotzone");
+    .expect("LumaPane.HoverToolbar must expand and become visible after clicking pull-down cue");
 
     assert_eq!(
         get_window_class_name(toolbar_hwnd),

@@ -12,10 +12,12 @@
 //! 8. [`AutoMoveEngine`]
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use lumapane_core::{
     AppConfig, BatchMacroAction, CompiledAppRules, CoreError, GpuAdapterInfo, HwndId, KernelStats,
-    WindowAction,
+    ManagedWindowProfileSnapshot, OverlayConfigMutation, WindowAction, GLASS_BLUR_MAX_PX,
+    GLASS_BLUR_MIN_PX,
 };
 use lumapane_win32::{
     get_dpi_for_hwnd, get_monitor_bounds_for_hwnd, get_virtual_screen_bounds,
@@ -60,6 +62,8 @@ pub struct OverlayManager {
     interact: PipInteractController,
     d3d_filters: Option<(D3d11Context, FilterOverlayManager)>,
     d3d_init_attempted: bool,
+    pending_glass_blur_override: Option<f32>,
+    pending_config_mutations: Vec<OverlayConfigMutation>,
     cached_gpu_info: RefCell<Option<GpuAdapterInfo>>,
     foreground_hwnd: Option<HwndId>,
     fullscreen_paused: bool,
@@ -88,18 +92,23 @@ impl OverlayManager {
             "Initialized unified STA OverlayManager with lazy D3D11 shader pipeline"
         );
 
+        let mut toolbar = HoverToolbarOverlay::new();
+        toolbar.set_rules_filter(excluded_pid, Some(compiled_rules.clone()));
+
         Ok(Self {
             excluded_pid,
             compiled_rules,
             d2d,
             borders: BorderOverlayManager::new(),
-            toolbar: HoverToolbarOverlay::new(),
+            toolbar,
             anchors: AnchorOverlayManager::new(),
             pip: PipManager::new(),
             crop: CropSelectorOverlay::new(),
             interact: PipInteractController::new(),
             d3d_filters: None,
             d3d_init_attempted: false,
+            pending_glass_blur_override: None,
+            pending_config_mutations: Vec::new(),
             cached_gpu_info: RefCell::new(None),
             foreground_hwnd: None,
             fullscreen_paused: false,
@@ -116,7 +125,10 @@ impl OverlayManager {
                 Ok(d3d_ctx) => {
                     *self.cached_gpu_info.borrow_mut() = Some(d3d_ctx.adapter_info().clone());
                     match FilterOverlayManager::new(&d3d_ctx) {
-                        Ok(filter_mgr) => {
+                        Ok(mut filter_mgr) => {
+                            if let Some(pending_blur) = self.pending_glass_blur_override {
+                                filter_mgr.set_glass_blur_override(Some(pending_blur));
+                            }
                             debug!(
                                 module = MODULE_NAME,
                                 action = "lazy_init_d3d_filters_ok",
@@ -270,7 +282,13 @@ impl OverlayManager {
     }
 
     fn compute_overlay_flags_for(&self, hwnd: HwndId) -> OverlayFeatureFlags {
-        compute_feature_flags_from_parts(&self.pip, &self.d3d_filters, &self.anchors, hwnd)
+        compute_feature_flags_from_parts(
+            &self.pip,
+            &self.d3d_filters,
+            &self.anchors,
+            self.pending_glass_blur_override,
+            hwnd,
+        )
     }
 
     fn resolve_effective_foreground(&mut self, config: &AppConfig) -> (Option<HwndId>, bool) {
@@ -344,12 +362,17 @@ fn compute_feature_flags_from_parts(
     pip: &PipManager,
     d3d_filters: &Option<(D3d11Context, FilterOverlayManager)>,
     anchors: &AnchorOverlayManager,
+    pending_glass_blur_override: Option<f32>,
     hwnd: HwndId,
 ) -> OverlayFeatureFlags {
     let pip_snap = pip.pip_session_snapshot(hwnd);
     let active_filter = d3d_filters
         .as_ref()
         .and_then(|(_, filters)| filters.active_filter_for(hwnd));
+    let glass_blur_override = d3d_filters
+        .as_ref()
+        .and_then(|(_, filters)| filters.glass_blur_override())
+        .or(pending_glass_blur_override);
 
     OverlayFeatureFlags {
         pip_active: pip_snap.is_some(),
@@ -358,6 +381,8 @@ fn compute_feature_flags_from_parts(
         glass_active: active_filter == Some(FilterKind::Glass),
         anchor_active: anchors.is_manually_anchored(hwnd)
             || anchors.anchor_hwnd_for(hwnd).is_some(),
+        pip_hide_original_override: pip.hide_original_override(),
+        glass_blur_override,
     }
 }
 
@@ -365,6 +390,8 @@ impl OverlayController for OverlayManager {
     fn on_config_updated(&mut self, config: &AppConfig, registry: &mut WindowStateRegistry) {
         if let Ok(compiled) = CompiledAppRules::compile(&config.app_rules) {
             self.compiled_rules = compiled;
+            self.toolbar
+                .set_rules_filter(self.excluded_pid, Some(self.compiled_rules.clone()));
         }
 
         let active_topmost: Vec<HwndId> = registry
@@ -387,6 +414,7 @@ impl OverlayController for OverlayManager {
             self.auto_move.cancel_all_anchors();
         }
 
+        self.pending_glass_blur_override = None;
         if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
             filters.set_glass_blur_override(None);
             if filters.active_filter_count() > 0 {
@@ -559,6 +587,10 @@ impl OverlayController for OverlayManager {
             || auto_move_needs_tick
     }
 
+    fn needs_high_freq_ui_tick(&self) -> bool {
+        self.toolbar.needs_high_freq_tick()
+    }
+
     fn on_periodic_ui_tick(
         &mut self,
         now_ms: u64,
@@ -574,6 +606,7 @@ impl OverlayController for OverlayManager {
             let pip_ref = &self.pip;
             let filters_ref = &self.d3d_filters;
             let anchors_ref = &self.anchors;
+            let pending_blur = self.pending_glass_blur_override;
 
             if let Ok(toolbar_cmds) = self.toolbar.tick(
                 &mut self.d2d,
@@ -583,7 +616,13 @@ impl OverlayController for OverlayManager {
                 config,
                 registry,
                 |cand_hwnd| {
-                    compute_feature_flags_from_parts(pip_ref, filters_ref, anchors_ref, cand_hwnd)
+                    compute_feature_flags_from_parts(
+                        pip_ref,
+                        filters_ref,
+                        anchors_ref,
+                        pending_blur,
+                        cand_hwnd,
+                    )
                 },
             ) {
                 for cmd in toolbar_cmds {
@@ -593,12 +632,22 @@ impl OverlayController for OverlayManager {
                         }
                         ToolbarCommand::SetPipHideOriginal(hide) => {
                             let _ = self.pip.set_hide_original_override(hide, registry);
+                            self.pending_config_mutations
+                                .push(OverlayConfigMutation::SetPipHideOriginal(hide));
                             self.sync_all_managed_borders(config, registry);
                             self.sync_all_active_filters(config, registry);
                         }
                         ToolbarCommand::SetGlassBlurRadius(radius) => {
+                            let clamped = if radius.is_finite() {
+                                radius.clamp(GLASS_BLUR_MIN_PX, GLASS_BLUR_MAX_PX)
+                            } else {
+                                18.0
+                            };
+                            self.pending_glass_blur_override = Some(clamped);
+                            self.pending_config_mutations
+                                .push(OverlayConfigMutation::SetGlassBlurRadius(clamped));
                             if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
-                                filters.set_glass_blur_override(Some(radius));
+                                filters.set_glass_blur_override(Some(clamped));
                                 let _ = filters.tick(d3d_ctx, now_ms, config, registry);
                             }
                         }
@@ -759,6 +808,67 @@ impl OverlayController for OverlayManager {
         }
 
         queued_actions
+    }
+
+    fn drain_config_mutations(&mut self) -> Vec<OverlayConfigMutation> {
+        std::mem::take(&mut self.pending_config_mutations)
+    }
+
+    fn resolve_hotkey_target_override(
+        &self,
+        action: lumapane_core::ForegroundAction,
+        cursor: (i32, i32),
+    ) -> Option<HwndId> {
+        match action {
+            lumapane_core::ForegroundAction::TogglePip
+            | lumapane_core::ForegroundAction::StartPipCrop => {
+                self.pip.target_hwnd_at_point(cursor)
+            }
+            lumapane_core::ForegroundAction::TogglePipInteract => self
+                .pip
+                .target_hwnd_at_point(cursor)
+                .or_else(|| self.pip.most_recent_active_target_hwnd()),
+            _ => None,
+        }
+    }
+
+    fn opacity_hover_suppressed_hwnd(&self) -> Option<HwndId> {
+        if self.toolbar.active_subpanel_kind() == Some(crate::toolbar::ToolbarSubPanelKind::Opacity)
+        {
+            self.toolbar.active_target_hwnd()
+        } else {
+            None
+        }
+    }
+
+    fn fill_managed_profile_snapshots(
+        &self,
+        snapshots: &mut HashMap<HwndId, ManagedWindowProfileSnapshot>,
+    ) {
+        if let Some((_, ref filters)) = self.d3d_filters {
+            for (hwnd, kind) in filters.active_filters() {
+                let entry = snapshots.entry(hwnd).or_default();
+                match kind {
+                    FilterKind::Dark => {
+                        entry.dark_mode = true;
+                        entry.glass_mode = false;
+                    }
+                    FilterKind::Glass => {
+                        entry.glass_mode = true;
+                        entry.dark_mode = false;
+                    }
+                }
+            }
+        }
+
+        for target_hwnd in self.pip.active_target_hwnds() {
+            if let Some(snap) = self.pip.pip_session_snapshot(target_hwnd) {
+                if snap.crop_rect.is_some() {
+                    let entry = snapshots.entry(target_hwnd).or_default();
+                    entry.pip_crop_norm = snap.crop_rect;
+                }
+            }
+        }
     }
 
     fn handle_pip_action(

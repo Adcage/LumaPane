@@ -1071,6 +1071,9 @@ impl AnchorOverlayManager {
                             let dx = (cursor_screen_x - drag.press_screen_x) as f32;
                             let dy = (cursor_screen_y - drag.press_screen_y) as f32;
                             if drag.dragging || (dx * dx + dy * dy) >= drag_threshold_sq {
+                                if !drag.dragging {
+                                    entry.window.begin_mouse_capture();
+                                }
                                 drag.dragging = true;
                                 drag.latest_pos = Some((
                                     cursor_screen_x.saturating_sub(drag.grab_client_x),
@@ -1111,6 +1114,7 @@ impl AnchorOverlayManager {
                     }
                     LayeredInputEvent::MouseUp { button, x, y } => {
                         if button == OverlayMouseButton::Left {
+                            entry.window.end_mouse_capture();
                             if let Some(drag) = entry.drag_session.take() {
                                 if drag.dragging {
                                     let cursor_screen_x = batch_origin.0.saturating_add(x);
@@ -1186,6 +1190,18 @@ impl AnchorOverlayManager {
                             saw_hover_timer = true;
                         }
                     }
+                    LayeredInputEvent::CaptureLost => {
+                        entry.window.end_mouse_capture();
+                        if let Some(drag) = entry.drag_session.take() {
+                            if drag.dragging {
+                                if let Some((nx, ny)) = drag.latest_pos {
+                                    drag_moves.push((target_hwnd, nx, ny));
+                                }
+                                entry.pressed_button = None;
+                            }
+                        }
+                    }
+                    LayeredInputEvent::HotKey { .. } => {}
                 }
             }
 

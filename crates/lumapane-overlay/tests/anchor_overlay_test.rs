@@ -37,10 +37,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, IsWindow, PeekMessageW, RegisterClassW, SendMessageW, SetWindowPos,
     ShowWindow, TranslateMessage, UnregisterClassW, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOP,
     MA_NOACTIVATE, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
-    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_CLOSE, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
+    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
 };
 
 static DPI_INIT: Once = Once::new();
@@ -1027,4 +1027,67 @@ fn real_ole_idrop_target_300ms_hover_wakeup_dragleave_cancel_and_clean_teardown(
         user_after <= user_baseline + 2,
         "USER handles leaked across 20 AnchorOverlayManager cycles: baseline={user_baseline}, after={user_after}"
     );
+}
+
+#[test]
+fn anchor_drag_clears_on_capture_lost_without_sticking_to_cursor() {
+    let _guard = ANCHOR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let bounds = RectI32::new(200, 160, 680, 480);
+    let win_a = TestTargetWindow::create(bounds, "Anchor Capture Target A");
+    let win_b = TestTargetWindow::create(bounds, "Anchor Capture Target B");
+    let mut d2d = D2dContext::new().expect("D2dContext");
+    let mut config = AppConfig::default();
+    config.anchors.auto_enabled = true;
+    let rules = CompiledAppRules::compile(&config.app_rules).expect("rules");
+    let mut manager = AnchorOverlayManager::new();
+
+    let candidates = [win_b.id(), win_a.id()];
+    manager
+        .refresh_layout(&mut d2d, Some(&candidates), None, &config, &rules)
+        .expect("refresh manual anchor");
+
+    let anc_hwnd = hwnd_from_id(manager.anchor_hwnd_for(win_a.id()).expect("anchor hwnd"));
+    let rect_before = manager.anchor_screen_rect(win_a.id()).expect("anchor rect");
+    let cx = (rect_before.width() / 2) as i16;
+    let cy = (rect_before.height() / 2) as i16;
+
+    // Begin drag, move > drag threshold, then lose capture without WM_LBUTTONUP.
+    unsafe {
+        let _ = SendMessageW(anc_hwnd, WM_LBUTTONDOWN, WPARAM(0), pack_signed_lparam_xy(cx, cy));
+        let _ = SendMessageW(
+            anc_hwnd,
+            WM_MOUSEMOVE,
+            WPARAM(0),
+            pack_signed_lparam_xy(cx - 30, cy + 30),
+        );
+        let _ = SendMessageW(anc_hwnd, WM_CAPTURECHANGED, WPARAM(0), LPARAM(0));
+    }
+    manager
+        .tick(&mut d2d, 50, Some(&candidates), None, &config, &rules)
+        .expect("tick after capture lost");
+    let rect_after_lost = manager.anchor_screen_rect(win_a.id()).expect("rect after lost");
+
+    // Subsequent plain MouseMove without button held must NOT drag the anchor!
+    unsafe {
+        let _ = SendMessageW(
+            anc_hwnd,
+            WM_MOUSEMOVE,
+            WPARAM(0),
+            pack_signed_lparam_xy(cx + 80, cy + 80),
+        );
+    }
+    manager
+        .tick(&mut d2d, 100, Some(&candidates), None, &config, &rules)
+        .expect("tick plain mouse move");
+    let rect_after_hover = manager
+        .anchor_screen_rect(win_a.id())
+        .expect("rect after hover");
+    assert_eq!(
+        rect_after_hover, rect_after_lost,
+        "anchor must not stay glued to cursor after WM_CAPTURECHANGED"
+    );
+
+    manager.shutdown_all();
 }

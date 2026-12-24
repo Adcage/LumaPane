@@ -790,6 +790,7 @@ fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle
             ledger_store: temp_dir.ledger_store(),
             excluded_pid: None,
             reconcile_crash_ledger: false,
+            on_overlay_config_mutation: None,
         };
 
         let kernel = KernelHandle::spawn(spawn_opts, |cfg| OverlayManager::new(None, cfg))

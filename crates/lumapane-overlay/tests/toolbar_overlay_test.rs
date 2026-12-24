@@ -6,8 +6,9 @@ use lumapane_core::{
     ToolbarTriggerMode, WindowAction,
 };
 use lumapane_overlay::{
-    compute_trigger_hotzone, D2dContext, HoverToolbarOverlay, OverlayFeatureFlags, PipSubPanelItem,
-    ToolbarCommand, ToolbarSubPanelKind, ToolbarTargetState, TOOLBAR_GRACE_PERIOD_MS,
+    compute_trigger_hotzone, BorderOverlayManager, D2dContext, HoverToolbarOverlay,
+    OverlayCursorKind, OverlayFeatureFlags, PipSubPanelItem, ToolbarCommand, ToolbarSubPanelKind,
+    ToolbarTargetState, TOOLBAR_GRACE_PERIOD_MS, TOP_EDGE_OUTER_RESIZE_DIP,
 };
 use lumapane_win32::{
     alpha_to_percent, get_caption_minimize_rect, get_dpi_for_hwnd, get_extended_frame_bounds,
@@ -16,18 +17,22 @@ use lumapane_win32::{
 };
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetStockObject, UpdateWindow, HBRUSH, WHITE_BRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-    GetWindowLongPtrW, IsWindow, IsWindowVisible, PeekMessageW, RegisterClassW, SendMessageW,
-    SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW, CS_HREDRAW,
-    CS_VREDRAW, GWL_EXSTYLE, MA_NOACTIVATE, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_SHOW, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
+    GetWindow, GetWindowLongPtrW, IsWindow, IsWindowVisible, PeekMessageW, RegisterClassW,
+    SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowPos, ShowWindow,
+    TranslateMessage, UnregisterClassW, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, GW_HWNDPREV,
+    HTCLIENT, LWA_ALPHA, MA_NOACTIVATE, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SW_SHOW, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SETCURSOR, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 
 static DPI_INIT: Once = Once::new();
@@ -90,6 +95,26 @@ struct TestTargetWindow {
 
 impl TestTargetWindow {
     fn create(bounds: RectI32, title: &str, activate: bool) -> Self {
+        Self::create_with_ex_style(bounds, title, activate, WS_EX_TOPMOST)
+    }
+
+    fn create_with_ex_style(
+        bounds: RectI32,
+        title: &str,
+        activate: bool,
+        ex_style: WINDOW_EX_STYLE,
+    ) -> Self {
+        Self::create_with_styles(bounds, title, activate, WS_OVERLAPPEDWINDOW, ex_style, None)
+    }
+
+    fn create_with_styles(
+        bounds: RectI32,
+        title: &str,
+        activate: bool,
+        style: WINDOW_STYLE,
+        ex_style: WINDOW_EX_STYLE,
+        owner: Option<HWND>,
+    ) -> Self {
         ensure_dpi_aware();
         let seq = TEST_CLASS_SEQ.fetch_add(1, Ordering::Relaxed);
         let class_name = format!("ToolbarTargetTest_{}_{}", std::process::id(), seq);
@@ -105,6 +130,7 @@ impl TestTargetWindow {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(test_target_wnd_proc),
             hInstance: hinstance,
+            hbrBackground: HBRUSH(unsafe { GetStockObject(WHITE_BRUSH) }.0),
             lpszClassName: PCWSTR(class_wide.as_ptr()),
             ..Default::default()
         };
@@ -114,15 +140,15 @@ impl TestTargetWindow {
 
         let hwnd = unsafe {
             CreateWindowExW(
-                WINDOW_EX_STYLE(0),
+                ex_style,
                 PCWSTR(class_wide.as_ptr()),
                 PCWSTR(title_wide.as_ptr()),
-                WS_OVERLAPPEDWINDOW,
+                style,
                 bounds.left,
                 bounds.top,
                 bounds.width(),
                 bounds.height(),
-                HWND::default(),
+                owner.unwrap_or_default(),
                 None,
                 hinstance,
                 None,
@@ -130,8 +156,20 @@ impl TestTargetWindow {
             .expect("CreateWindowExW")
         };
 
+        if (ex_style & WS_EX_LAYERED) != WINDOW_EX_STYLE(0) {
+            unsafe {
+                let _ = SetLayeredWindowAttributes(
+                    hwnd,
+                    windows::Win32::Foundation::COLORREF(0),
+                    255,
+                    LWA_ALPHA,
+                );
+            }
+        }
+
         unsafe {
             let _ = ShowWindow(hwnd, if activate { SW_SHOW } else { SW_SHOWNOACTIVATE });
+            let _ = UpdateWindow(hwnd);
             if activate {
                 let _ = SetForegroundWindow(hwnd);
             }
@@ -176,6 +214,49 @@ fn send_left_click_client(hwnd: HWND, client_x: i32, client_y: i32) {
         SendMessageW(hwnd, WM_LBUTTONDOWN, WPARAM(1), lparam);
         SendMessageW(hwnd, WM_LBUTTONUP, WPARAM(0), lparam);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expand_via_cue_click(
+    toolbar: &mut HoverToolbarOverlay,
+    d2d: &mut D2dContext,
+    now_ms: u64,
+    trigger_pt: (i32, i32),
+    foreground_hwnd: Option<HwndId>,
+    config: &AppConfig,
+    registry: &WindowStateRegistry,
+    extra_state_fn: impl FnMut(HwndId) -> OverlayFeatureFlags,
+) -> Vec<ToolbarCommand> {
+    let mut extra = extra_state_fn;
+    toolbar
+        .tick_with_cursor(
+            d2d,
+            now_ms,
+            trigger_pt,
+            foreground_hwnd,
+            false,
+            config,
+            registry,
+            &mut extra,
+        )
+        .expect("hover to reveal clickable cue");
+    let cue_hwnd = hwnd_from_id(toolbar.cue_hwnd().expect("cue hwnd must be created"));
+    let cue_rect = toolbar
+        .collapsed_indicator_screen_rect()
+        .expect("clickable pull-down cue must be visible before clicking");
+    send_left_click_client(cue_hwnd, cue_rect.width() / 2, cue_rect.height() / 2);
+    toolbar
+        .tick_with_cursor(
+            d2d,
+            now_ms.saturating_add(20),
+            rect_center(cue_rect),
+            foreground_hwnd,
+            false,
+            config,
+            registry,
+            &mut extra,
+        )
+        .expect("click cue to expand toolbar")
 }
 
 #[test]
@@ -231,23 +312,32 @@ fn dual_trigger_hotzones_dwell_expansion_and_custom_button_layout() {
     let center_hotzone =
         compute_trigger_hotzone(target.id(), ToolbarTriggerMode::CenterArrow).expect("hotzone");
     let expected_cx = bounds.left + bounds.width() / 2;
+    let expected_half_w = (bounds.width() / 5).max(scale_dip_to_px(80.0, dpi));
     assert_eq!(
         center_hotzone.left,
-        (expected_cx - scale_dip_to_px(64.0, dpi)).max(bounds.left)
+        (expected_cx - expected_half_w).max(bounds.left + scale_dip_to_px(8.0, dpi))
     );
-    assert_eq!(
-        center_hotzone.right,
-        (expected_cx + scale_dip_to_px(64.0, dpi)).min(bounds.right)
+    assert!(
+        center_hotzone.right <= (expected_cx + expected_half_w).min(bounds.right)
+            && center_hotzone.right > expected_cx,
+        "CenterArrow adaptive band right ({}) must cover right side of central zone around {expected_cx}",
+        center_hotzone.right
     );
-    assert_eq!(center_hotzone.top, bounds.top);
+    assert!(
+        center_hotzone.top <= bounds.top - scale_dip_to_px(TOP_EDGE_OUTER_RESIZE_DIP, dpi).max(6),
+        "CenterArrow hotzone top ({}) must include top resize-border outer tolerance above bounds.top ({})",
+        center_hotzone.top,
+        bounds.top
+    );
     assert_eq!(
         center_hotzone.bottom,
-        (bounds.top + scale_dip_to_px(20.0, dpi)).min(bounds.bottom)
+        (bounds.top + scale_dip_to_px(12.0, dpi)).min(bounds.bottom)
     );
 
     let trigger_pt = rect_center(center_hotzone);
 
-    // Cursor enters trigger zone at t = 100ms -> not yet expanded.
+    // Cursor enters CenterArrow adaptive band at t = 100ms -> reveals clickable pull-down cue
+    // immediately without auto-expanding the full toolbar until clicked.
     let cmds_100 = toolbar
         .tick_with_cursor(
             &mut d2d,
@@ -261,14 +351,15 @@ fn dual_trigger_hotzones_dwell_expansion_and_custom_button_layout() {
         )
         .expect("tick t=100");
     assert!(cmds_100.is_empty());
+    assert!(toolbar.is_clickable_cue_visible());
     assert!(!toolbar.is_expanded());
     assert_eq!(toolbar.active_target_hwnd(), None);
 
-    // At t = 200ms (elapsed 100ms < 180ms hoverDelayMs) -> still dwelling, not expanded.
-    let cmds_200 = toolbar
+    // Dwelling at t = 320ms without clicking keeps full toolbar collapsed.
+    let cmds_320 = toolbar
         .tick_with_cursor(
             &mut d2d,
-            200,
+            320,
             trigger_pt,
             Some(target.id()),
             false,
@@ -276,24 +367,30 @@ fn dual_trigger_hotzones_dwell_expansion_and_custom_button_layout() {
             &registry,
             |_| OverlayFeatureFlags::default(),
         )
-        .expect("tick t=200");
-    assert!(cmds_200.is_empty());
+        .expect("tick t=320");
+    assert!(cmds_320.is_empty());
+    assert!(toolbar.is_clickable_cue_visible());
     assert!(!toolbar.is_expanded());
 
-    // At t = 290ms (elapsed 190ms >= 180ms) -> expands cleanly!
-    let cmds_290 = toolbar
+    // Clicking the pull-down cue expands the toolbar cleanly.
+    let cue_hwnd = hwnd_from_id(toolbar.cue_hwnd().expect("cue hwnd"));
+    let cue_rect = toolbar
+        .collapsed_indicator_screen_rect()
+        .expect("cue rect");
+    send_left_click_client(cue_hwnd, cue_rect.width() / 2, cue_rect.height() / 2);
+    let cmds_340 = toolbar
         .tick_with_cursor(
             &mut d2d,
-            290,
-            trigger_pt,
+            340,
+            rect_center(cue_rect),
             Some(target.id()),
             false,
             &config,
             &registry,
             |_| OverlayFeatureFlags::default(),
         )
-        .expect("tick t=290");
-    assert!(cmds_290.is_empty());
+        .expect("click cue to expand");
+    assert!(cmds_340.is_empty());
     assert!(toolbar.is_expanded());
     assert_eq!(toolbar.active_target_hwnd(), Some(target.id()));
 
@@ -442,13 +539,33 @@ fn main_button_click_dispatch_themes_and_zero_foreground_focus_theft() {
     .enumerate()
     {
         config.hover_toolbar.theme = theme;
-        toolbar
-            .tick_with_cursor(
+        if toolbar.is_expanded() {
+            toolbar
+                .tick_with_cursor(
+                    &mut d2d,
+                    100 + (idx as u64) * 50,
+                    trigger_pt,
+                    Some(target_a.id()),
+                    false,
+                    &config,
+                    &registry,
+                    |_| OverlayFeatureFlags {
+                        pip_active: true,
+                        dark_active: false,
+                        glass_active: false,
+                        anchor_active: false,
+                        pip_interact: false,
+                        ..OverlayFeatureFlags::default()
+                    },
+                )
+                .expect("refresh toolbar for theme");
+        } else {
+            expand_via_cue_click(
+                &mut toolbar,
                 &mut d2d,
                 100 + (idx as u64) * 50,
                 trigger_pt,
                 Some(target_a.id()),
-                false,
                 &config,
                 &registry,
                 |_| OverlayFeatureFlags {
@@ -457,9 +574,10 @@ fn main_button_click_dispatch_themes_and_zero_foreground_focus_theft() {
                     glass_active: false,
                     anchor_active: false,
                     pip_interact: false,
+                    ..OverlayFeatureFlags::default()
                 },
-            )
-            .expect("expand toolbar for theme");
+            );
+        }
         assert!(toolbar.is_expanded());
 
         let tb_id = toolbar.toolbar_hwnd().expect("toolbar hwnd");
@@ -586,6 +704,7 @@ fn opacity_subpanel_slider_drag_wheel_and_click_through_ghost_window_rescue() {
     assert_eq!(live_state.opacity_percent, 75);
 
     let mut config = AppConfig::default();
+    config.hover_toolbar.trigger_mode = ToolbarTriggerMode::CenterArrow;
     config.hover_toolbar.hover_delay_ms = 0;
     let mut toolbar = HoverToolbarOverlay::new();
 
@@ -593,18 +712,16 @@ fn opacity_subpanel_slider_drag_wheel_and_click_through_ghost_window_rescue() {
     let trigger_pt = rect_center(
         compute_trigger_hotzone(target_a.id(), ToolbarTriggerMode::CenterArrow).expect("hotzone"),
     );
-    toolbar
-        .tick_with_cursor(
-            &mut d2d,
-            100,
-            trigger_pt,
-            None,
-            false,
-            &config,
-            &registry,
-            |_| OverlayFeatureFlags::default(),
-        )
-        .expect("expand toolbar on click-through ghost window");
+    expand_via_cue_click(
+        &mut toolbar,
+        &mut d2d,
+        100,
+        trigger_pt,
+        None,
+        &config,
+        &registry,
+        |_| OverlayFeatureFlags::default(),
+    );
     assert!(
         toolbar.is_expanded(),
         "HoverToolbarOverlay must rescue click-through windows even when foreground_hwnd is None"
@@ -842,6 +959,7 @@ fn pip_and_glass_subpanels_location_follow_and_auto_collapse() {
     let mut d2d = D2dContext::new().expect("D2dContext::new");
     let registry = WindowStateRegistry::with_in_memory_ledger();
     let mut config = AppConfig::default();
+    config.hover_toolbar.trigger_mode = ToolbarTriggerMode::CenterArrow;
     config.hover_toolbar.hover_delay_ms = 0;
     config.pip.hide_original_window = true;
     config.filters.glass_blur_radius = 18.0;
@@ -852,22 +970,20 @@ fn pip_and_glass_subpanels_location_follow_and_auto_collapse() {
     );
 
     // Expand main capsule.
-    toolbar
-        .tick_with_cursor(
-            &mut d2d,
-            100,
-            trigger_pt,
-            Some(target_a.id()),
-            false,
-            &config,
-            &registry,
-            |_| OverlayFeatureFlags {
-                pip_active: true,
-                pip_interact: true,
-                ..OverlayFeatureFlags::default()
-            },
-        )
-        .expect("expand toolbar");
+    expand_via_cue_click(
+        &mut toolbar,
+        &mut d2d,
+        100,
+        trigger_pt,
+        Some(target_a.id()),
+        &config,
+        &registry,
+        |_| OverlayFeatureFlags {
+            pip_active: true,
+            pip_interact: true,
+            ..OverlayFeatureFlags::default()
+        },
+    );
     assert!(toolbar.is_expanded());
 
     // Hover Pip button -> open Pip sub-panel and click all 3 controls.
@@ -1026,18 +1142,18 @@ fn pip_and_glass_subpanels_location_follow_and_auto_collapse() {
         .expect("drag Glass blur slider");
 
     assert_eq!(glass_cmds.len(), 3);
-    assert_eq!(glass_cmds[0], ToolbarCommand::SetGlassBlurRadius(0.0));
+    assert_eq!(glass_cmds[0], ToolbarCommand::SetGlassBlurRadius(2.0));
     match glass_cmds[1] {
         ToolbarCommand::SetGlassBlurRadius(r) => {
             assert!(
-                (28.0..=32.0).contains(&r),
-                "expected midpoint blur ~30.0px, got {r}"
+                (23.0..=27.0).contains(&r),
+                "expected midpoint blur ~25.0px, got {r}"
             );
         }
         ref other => panic!("unexpected midpoint glass command: {other:?}"),
     }
-    assert_eq!(glass_cmds[2], ToolbarCommand::SetGlassBlurRadius(60.0));
-    config.filters.glass_blur_radius = 60.0;
+    assert_eq!(glass_cmds[2], ToolbarCommand::SetGlassBlurRadius(48.0));
+    config.filters.glass_blur_radius = 48.0;
 
     // Verify on_target_location_changed translates both capsule & sub-panel with 0-pixel redraw!
     let capsule_before = toolbar.capsule_screen_rect().expect("capsule before move");
@@ -1134,18 +1250,16 @@ fn pip_and_glass_subpanels_location_follow_and_auto_collapse() {
         compute_trigger_hotzone(target_a.id(), ToolbarTriggerMode::CenterArrow)
             .expect("moved hotzone"),
     );
-    toolbar
-        .tick_with_cursor(
-            &mut d2d,
-            2_000,
-            moved_trigger_pt,
-            Some(target_a.id()),
-            false,
-            &config,
-            &registry,
-            |_| OverlayFeatureFlags::default(),
-        )
-        .expect("re-expand before fullscreen pause");
+    expand_via_cue_click(
+        &mut toolbar,
+        &mut d2d,
+        2_000,
+        moved_trigger_pt,
+        Some(target_a.id()),
+        &config,
+        &registry,
+        |_| OverlayFeatureFlags::default(),
+    );
     assert!(toolbar.is_expanded());
 
     toolbar
@@ -1164,18 +1278,16 @@ fn pip_and_glass_subpanels_location_follow_and_auto_collapse() {
     assert!(!unsafe { IsWindowVisible(tb_raw).as_bool() });
 
     // Re-expand and verify disabling all visible buttons collapses immediately and stops periodic tick.
-    toolbar
-        .tick_with_cursor(
-            &mut d2d,
-            2_070,
-            moved_trigger_pt,
-            Some(target_a.id()),
-            false,
-            &config,
-            &registry,
-            |_| OverlayFeatureFlags::default(),
-        )
-        .expect("re-expand before hiding all buttons");
+    expand_via_cue_click(
+        &mut toolbar,
+        &mut d2d,
+        2_070,
+        moved_trigger_pt,
+        Some(target_a.id()),
+        &config,
+        &registry,
+        |_| OverlayFeatureFlags::default(),
+    );
     assert!(toolbar.is_expanded());
 
     let mut all_hidden_cfg = config.clone();
@@ -1198,18 +1310,16 @@ fn pip_and_glass_subpanels_location_follow_and_auto_collapse() {
     assert!(!unsafe { IsWindowVisible(tb_raw).as_bool() });
 
     // Re-expand and verify target destruction cleans up active target & hides windows.
-    toolbar
-        .tick_with_cursor(
-            &mut d2d,
-            2_100,
-            moved_trigger_pt,
-            Some(target_a.id()),
-            false,
-            &config,
-            &registry,
-            |_| OverlayFeatureFlags::default(),
-        )
-        .expect("re-expand before destroy");
+    expand_via_cue_click(
+        &mut toolbar,
+        &mut d2d,
+        2_100,
+        moved_trigger_pt,
+        Some(target_a.id()),
+        &config,
+        &registry,
+        |_| OverlayFeatureFlags::default(),
+    );
     assert!(toolbar.is_expanded());
 
     let destroyed_id = target_a.id();
@@ -1238,6 +1348,7 @@ fn slider_drag_pins_active_subpanel_across_other_buttons_and_resets_state_on_swi
     let mut d2d = D2dContext::new().expect("D2dContext::new");
     let registry = WindowStateRegistry::with_in_memory_ledger();
     let mut config = AppConfig::default();
+    config.hover_toolbar.trigger_mode = ToolbarTriggerMode::CenterArrow;
     config.hover_toolbar.hover_delay_ms = 0;
 
     let mut toolbar = HoverToolbarOverlay::new();
@@ -1246,18 +1357,16 @@ fn slider_drag_pins_active_subpanel_across_other_buttons_and_resets_state_on_swi
     );
 
     // Expand toolbar and hover Opacity button to open Opacity sub-panel.
-    toolbar
-        .tick_with_cursor(
-            &mut d2d,
-            100,
-            trigger_pt,
-            Some(target.id()),
-            false,
-            &config,
-            &registry,
-            |_| OverlayFeatureFlags::default(),
-        )
-        .expect("expand toolbar");
+    expand_via_cue_click(
+        &mut toolbar,
+        &mut d2d,
+        100,
+        trigger_pt,
+        Some(target.id()),
+        &config,
+        &registry,
+        |_| OverlayFeatureFlags::default(),
+    );
 
     let opacity_pt = rect_center(
         toolbar
@@ -1530,6 +1639,7 @@ fn location_change_invalidates_stale_bitmap_on_state_mutation_while_preserving_z
     let mut d2d = D2dContext::new().expect("D2dContext::new");
     let mut registry = WindowStateRegistry::with_in_memory_ledger();
     let mut config = AppConfig::default();
+    config.hover_toolbar.trigger_mode = ToolbarTriggerMode::CenterArrow;
     config.hover_toolbar.hover_delay_ms = 0;
 
     let mut toolbar = HoverToolbarOverlay::new();
@@ -1539,23 +1649,22 @@ fn location_change_invalidates_stale_bitmap_on_state_mutation_while_preserving_z
         dark_active: true,
         glass_active: false,
         anchor_active: true,
+        ..OverlayFeatureFlags::default()
     };
 
     let trigger_pt = rect_center(
         compute_trigger_hotzone(target.id(), ToolbarTriggerMode::CenterArrow).expect("hotzone"),
     );
-    toolbar
-        .tick_with_cursor(
-            &mut d2d,
-            100,
-            trigger_pt,
-            Some(target.id()),
-            false,
-            &config,
-            &registry,
-            |_| active_flags,
-        )
-        .expect("expand toolbar with active OverlayFeatureFlags");
+    expand_via_cue_click(
+        &mut toolbar,
+        &mut d2d,
+        100,
+        trigger_pt,
+        Some(target.id()),
+        &config,
+        &registry,
+        |_| active_flags,
+    );
 
     let opacity_pt = rect_center(
         toolbar
@@ -1690,5 +1799,1146 @@ fn location_change_invalidates_stale_bitmap_on_state_mutation_while_preserving_z
     );
 
     let _ = registry.restore_window(target.id());
+    toolbar.shutdown_all();
+}
+
+#[test]
+fn opacity_slider_drag_survives_mouse_leave_and_clears_on_capture_lost() {
+    let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let target = TestTargetWindow::create(
+        RectI32::new(180, 140, 800, 540),
+        "LumaPane Slider Capture Target",
+        false,
+    );
+    let mut d2d = D2dContext::new().expect("D2dContext");
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let mut config = AppConfig::default();
+    config.hover_toolbar.trigger_mode = ToolbarTriggerMode::CenterArrow;
+    config.hover_toolbar.hover_delay_ms = 50;
+
+    let mut toolbar = HoverToolbarOverlay::new();
+    let trigger = compute_trigger_hotzone(target.id(), ToolbarTriggerMode::CenterArrow)
+        .expect("trigger hotzone");
+    let tc = rect_center(trigger);
+
+    expand_via_cue_click(
+        &mut toolbar,
+        &mut d2d,
+        0,
+        tc,
+        Some(target.id()),
+        &config,
+        &registry,
+        |_| OverlayFeatureFlags::default(),
+    );
+
+    let op_btn = toolbar
+        .button_screen_rect(ToolbarButtonId::Opacity)
+        .expect("opacity button");
+    let op_center = rect_center(op_btn);
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            80,
+            op_center,
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("open opacity subpanel");
+
+    let sub_hwnd = hwnd_from_id(toolbar.subpanel_hwnd().expect("subpanel hwnd"));
+    let sub_rect = toolbar.subpanel_screen_rect().expect("subpanel rect");
+    let track_rect = toolbar
+        .subpanel_slider_track_screen_rect()
+        .expect("slider track");
+    let start_client_x = (track_rect.left + track_rect.width() / 2 - sub_rect.left) as i16;
+    let start_client_y = (track_rect.top + track_rect.height() / 2 - sub_rect.top) as i16;
+
+    // Press slider, emit WM_MOUSELEAVE (cursor drifts vertically outside subpanel), then drag left!
+    unsafe {
+        let _ = SendMessageW(
+            sub_hwnd,
+            WM_LBUTTONDOWN,
+            WPARAM(0),
+            pack_signed_lparam_xy(start_client_x, start_client_y),
+        );
+        let _ = SendMessageW(sub_hwnd, WM_MOUSELEAVE, WPARAM(0), LPARAM(0));
+        let _ = SendMessageW(
+            sub_hwnd,
+            WM_MOUSEMOVE,
+            WPARAM(0),
+            pack_signed_lparam_xy(0, start_client_y + 40),
+        );
+    }
+
+    let cmds = toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            100,
+            (sub_rect.left, sub_rect.bottom + 40),
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("drag across leave");
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            ToolbarCommand::Window {
+                action: WindowAction::SetOpacityAlpha(a),
+                ..
+            } if alpha_to_percent(*a) == 10
+        )),
+        "slider drag must survive WM_MOUSELEAVE and clamp cleanly to 10%, got {cmds:?}"
+    );
+
+    // WM_CAPTURECHANGED clears active drag so later MouseMove emits nothing.
+    unsafe {
+        let _ = SendMessageW(sub_hwnd, WM_CAPTURECHANGED, WPARAM(0), LPARAM(0));
+        let _ = SendMessageW(
+            sub_hwnd,
+            WM_MOUSEMOVE,
+            WPARAM(0),
+            pack_signed_lparam_xy(
+                (track_rect.right - sub_rect.left) as i16,
+                start_client_y,
+            ),
+        );
+    }
+    let after_lost = toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            120,
+            op_center,
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("after capture lost");
+    assert!(
+        after_lost.is_empty(),
+        "slider drag must stop after WM_CAPTURECHANGED, got {after_lost:?}"
+    );
+
+    toolbar.shutdown_all();
+}
+
+#[test]
+fn subpanel_override_flags_prevent_50ms_snapback_before_config_roundtrip() {
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let config = AppConfig::default(); // hide_original=true, glass_blur_radius=18.0
+    let fake_hwnd = HwndId::from_raw(0x1234);
+
+    let flags = OverlayFeatureFlags {
+        pip_hide_original_override: Some(false),
+        glass_blur_override: Some(36.0),
+        ..OverlayFeatureFlags::default()
+    };
+    let state = ToolbarTargetState::from_registry_and_overlays(fake_hwnd, &config, &registry, flags);
+    assert!(
+        !state.pip_hide_original,
+        "pip_hide_original_override must take precedence over stale config.pip.hide_original_window"
+    );
+    assert!(
+        (state.glass_blur_radius - 36.0).abs() < 1e-4,
+        "glass_blur_override must take precedence over stale config.filters.glass_blur_radius"
+    );
+
+    // Out-of-range overrides clamp strictly to unified 2.0..=48.0 px range.
+    let extreme_low = ToolbarTargetState::from_registry_and_overlays(
+        fake_hwnd,
+        &config,
+        &registry,
+        OverlayFeatureFlags {
+            glass_blur_override: Some(0.0),
+            ..OverlayFeatureFlags::default()
+        },
+    );
+    let extreme_high = ToolbarTargetState::from_registry_and_overlays(
+        fake_hwnd,
+        &config,
+        &registry,
+        OverlayFeatureFlags {
+            glass_blur_override: Some(99.0),
+            ..OverlayFeatureFlags::default()
+        },
+    );
+    assert!((extreme_low.glass_blur_radius - 2.0).abs() < 1e-4);
+    assert!((extreme_high.glass_blur_radius - 48.0).abs() < 1e-4);
+}
+
+#[test]
+fn hover_toolbar_triggers_on_unfocused_visible_window_under_cursor() {
+    let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let fg_target =
+        TestTargetWindow::create(RectI32::new(60, 80, 420, 380), "Foreground Target", true);
+    let unfocused_target = TestTargetWindow::create(
+        RectI32::new(480, 120, 960, 460),
+        "Unfocused Hover Target",
+        false,
+    );
+    // Keep unfocused_target above unrelated desktop windows without stealing foreground focus.
+    unsafe {
+        let _ = SetWindowPos(
+            unfocused_target.hwnd,
+            windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+    pump_messages();
+
+    let fg_before = unsafe { GetForegroundWindow() };
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let mut toolbar = HoverToolbarOverlay::new();
+    let mut config = AppConfig::default();
+    config.hover_toolbar.hover_delay_ms = 0;
+    config.hover_toolbar.trigger_mode = ToolbarTriggerMode::CenterArrow;
+
+    let unfocused_hotzone =
+        compute_trigger_hotzone(unfocused_target.id(), ToolbarTriggerMode::CenterArrow)
+            .expect("unfocused hotzone");
+    let trigger_pt = rect_center(unfocused_hotzone);
+
+    expand_via_cue_click(
+        &mut toolbar,
+        &mut d2d,
+        100,
+        trigger_pt,
+        Some(fg_target.id()),
+        &config,
+        &registry,
+        |_| OverlayFeatureFlags::default(),
+    );
+
+    assert!(
+        toolbar.is_expanded(),
+        "toolbar should expand when clicking the pull-down cue on an unfocused visible window"
+    );
+    assert_eq!(toolbar.active_target_hwnd(), Some(unfocused_target.id()));
+    assert_eq!(
+        unsafe { GetForegroundWindow() },
+        fg_before,
+        "expanding toolbar on unfocused window must never steal foreground focus"
+    );
+
+    toolbar.shutdown_all();
+}
+
+#[test]
+fn center_arrow_shows_collapsed_indicator_before_expand_and_positions_capsule_below_titlebar() {
+    let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let target = TestTargetWindow::create(
+        RectI32::new(140, 120, 1040, 560),
+        "CenterArrow Adaptive Central Band Target",
+        false,
+    );
+    let bounds = get_extended_frame_bounds(target.id()).expect("bounds");
+    let dpi = get_dpi_for_hwnd(target.id());
+
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let mut toolbar = HoverToolbarOverlay::new();
+    let mut config = AppConfig::default();
+    config.hover_toolbar.trigger_mode = ToolbarTriggerMode::CenterArrow;
+    config.hover_toolbar.hover_delay_ms = 180;
+
+    let hotzone =
+        compute_trigger_hotzone(target.id(), ToolbarTriggerMode::CenterArrow).expect("hotzone");
+    let window_cx = bounds.left + bounds.width() / 2;
+    assert!(
+        hotzone.width() >= bounds.width() * 35 / 100,
+        "CenterArrow band width ({}) should scale proportionally with window width ({})",
+        hotzone.width(),
+        bounds.width()
+    );
+
+    // 1) Hovering far-left outside the adaptive central band must NOT trigger CenterArrow.
+    let far_left_pt = (bounds.left + scale_dip_to_px(24.0, dpi), bounds.top + 2);
+    assert!(!hotzone.contains_point(far_left_pt.0, far_left_pt.1));
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            50,
+            far_left_pt,
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("far left tick");
+    assert!(!toolbar.is_clickable_cue_visible());
+    assert!(!toolbar.is_expanded());
+
+    // 2) Hovering off-center inside the adaptive central band immediately shows clickable cue
+    //    (with IDC_HAND cursor) and does NOT auto-expand even past hoverDelayMs.
+    let left_of_center_pt = (hotzone.left + scale_dip_to_px(32.0, dpi), bounds.top - 2);
+    assert!(hotzone.contains_point(left_of_center_pt.0, left_of_center_pt.1));
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            100,
+            left_of_center_pt,
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("center band hover");
+    assert!(toolbar.is_clickable_cue_visible());
+    assert!(!toolbar.is_expanded());
+    assert_eq!(toolbar.cue_cursor_kind(), Some(OverlayCursorKind::Hand));
+
+    // Even after 300ms (>= 180ms), hovering alone does not auto-expand; it awaits a click.
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            400,
+            left_of_center_pt,
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("center band dwell");
+    assert!(toolbar.is_clickable_cue_visible());
+    assert!(!toolbar.is_expanded());
+
+    // 3) Gliding smoothly rightward inside the adaptive central band moves the cue off-center.
+    let right_of_center_pt = (hotzone.right - scale_dip_to_px(32.0, dpi), bounds.top - 2);
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            550,
+            right_of_center_pt,
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("glide inside central band");
+    let cue_rect = toolbar
+        .collapsed_indicator_screen_rect()
+        .expect("clickable cue inside central band");
+    let cue_cx = cue_rect.left + cue_rect.width() / 2;
+    assert!(
+        cue_cx > window_cx + scale_dip_to_px(50.0, dpi),
+        "CenterArrow cue ({cue_cx}) should follow hovered right-of-center spot inside adaptive band instead of locking to center ({window_cx})"
+    );
+
+    // 4) Clicking the cue expands the full toolbar directly beneath the clicked cue position.
+    let cue_hwnd = hwnd_from_id(toolbar.cue_hwnd().expect("cue hwnd"));
+    send_left_click_client(cue_hwnd, cue_rect.width() / 2, cue_rect.height() / 2);
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            580,
+            rect_center(cue_rect),
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("click cue to expand");
+    assert!(toolbar.is_expanded());
+    assert_eq!(toolbar.collapsed_indicator_screen_rect(), None);
+
+    let capsule = toolbar.capsule_screen_rect().expect("capsule rect");
+    let capsule_cx = capsule.left + capsule.width() / 2;
+    assert!(
+        capsule.top >= cue_rect.bottom,
+        "CenterArrow expanded capsule top ({}) must appear beneath clicked cue bottom ({})",
+        capsule.top,
+        cue_rect.bottom
+    );
+    assert!(
+        capsule_cx > window_cx + scale_dip_to_px(40.0, dpi),
+        "CenterArrow expanded capsule ({capsule_cx}) must align with clicked spot rather than locking to center ({window_cx})"
+    );
+
+    toolbar.shutdown_all();
+}
+
+#[test]
+fn minimize_mode_positions_capsule_below_caption_buttons_without_overlap() {
+    let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let target = TestTargetWindow::create(
+        RectI32::new(160, 120, 760, 520),
+        "MinimizeButton Non-Overlap Target",
+        false,
+    );
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let mut toolbar = HoverToolbarOverlay::new();
+    let mut config = AppConfig::default();
+    config.hover_toolbar.trigger_mode = ToolbarTriggerMode::MinimizeButton;
+    config.hover_toolbar.hover_delay_ms = 0;
+
+    let min_zone =
+        compute_trigger_hotzone(target.id(), ToolbarTriggerMode::MinimizeButton).expect("min zone");
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            100,
+            rect_center(min_zone),
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("expand minimize mode");
+
+    assert!(toolbar.is_expanded());
+    let capsule = toolbar.capsule_screen_rect().expect("capsule rect");
+    assert!(
+        capsule.top >= min_zone.bottom,
+        "MinimizeButton capsule top ({}) must sit below caption minimize zone bottom ({}) without overlapping caption buttons",
+        capsule.top,
+        min_zone.bottom
+    );
+
+    toolbar.shutdown_all();
+}
+
+#[test]
+fn hovering_toolbar_button_displays_chinese_tooltip_after_delay() {
+    let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let target = TestTargetWindow::create(
+        RectI32::new(160, 120, 760, 520),
+        "Tooltip Hover Target",
+        false,
+    );
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let mut toolbar = HoverToolbarOverlay::new();
+    let mut config = AppConfig::default();
+    config.hover_toolbar.trigger_mode = ToolbarTriggerMode::CenterArrow;
+    config.hover_toolbar.hover_delay_ms = 0;
+
+    let hotzone =
+        compute_trigger_hotzone(target.id(), ToolbarTriggerMode::CenterArrow).expect("hotzone");
+    expand_via_cue_click(
+        &mut toolbar,
+        &mut d2d,
+        100,
+        rect_center(hotzone),
+        Some(target.id()),
+        &config,
+        &registry,
+        |_| OverlayFeatureFlags::default(),
+    );
+
+    let topmost_btn = toolbar
+        .button_screen_rect(ToolbarButtonId::Topmost)
+        .expect("topmost button");
+    let btn_pt = rect_center(topmost_btn);
+
+    // At t=200 (0ms on button) -> tooltip not visible yet.
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            200,
+            btn_pt,
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("hover start");
+    assert_eq!(toolbar.active_tooltip_text(), None);
+
+    // At t=500 (300ms >= 260ms delay) -> Chinese tooltip is visible.
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            500,
+            btn_pt,
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("hover after delay");
+    assert_eq!(toolbar.active_tooltip_text(), Some("置顶窗口"));
+    assert!(toolbar.tooltip_screen_rect().is_some());
+
+    // Moving cursor off the button hides tooltip immediately.
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            550,
+            rect_center(hotzone),
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("hover leave button");
+    assert_eq!(toolbar.active_tooltip_text(), None);
+
+    toolbar.shutdown_all();
+}
+
+#[test]
+fn top_edge_click_default_mode_triggers_across_top_edge_and_resize_border_with_hand_cursor_and_click_expand() {
+    let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let target = TestTargetWindow::create(
+        RectI32::new(140, 120, 860, 560),
+        "TopEdgeClick Default Target",
+        false,
+    );
+    let bounds = get_extended_frame_bounds(target.id()).expect("bounds");
+    let dpi = get_dpi_for_hwnd(target.id());
+
+    let config = AppConfig::default();
+    assert_eq!(
+        config.hover_toolbar.trigger_mode,
+        ToolbarTriggerMode::TopEdgeClick,
+        "TopEdgeClick must be the default trigger mode"
+    );
+
+    let hotzone =
+        compute_trigger_hotzone(target.id(), ToolbarTriggerMode::TopEdgeClick).expect("hotzone");
+    assert!(
+        hotzone.top <= bounds.top - scale_dip_to_px(TOP_EDGE_OUTER_RESIZE_DIP, dpi).max(6),
+        "TopEdgeClick hotzone must cover top resize border above bounds.top"
+    );
+    assert!(
+        hotzone.width() > scale_dip_to_px(240.0, dpi),
+        "TopEdgeClick hotzone must span broadly across the top edge, got width={}",
+        hotzone.width()
+    );
+
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let mut toolbar = HoverToolbarOverlay::new();
+
+    // Hover off-center on the LEFT side right on the outer top resize border (bounds.top - 4).
+    let left_resize_pt = (hotzone.left + scale_dip_to_px(40.0, dpi), bounds.top - 4);
+    assert!(hotzone.contains_point(left_resize_pt.0, left_resize_pt.1));
+
+    // TopEdgeClick reveals the clickable pull-down cue immediately (0ms delay) and activates
+    // 60 FPS high-frequency gliding while leaving the 3px top resize line unobstructed.
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            100,
+            left_resize_pt,
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("immediate reveal clickable cue");
+    assert!(toolbar.is_clickable_cue_visible());
+    assert!(toolbar.needs_high_freq_tick());
+    assert!(!toolbar.is_expanded());
+    assert_eq!(toolbar.cue_target_hwnd(), Some(target.id()));
+    assert_eq!(toolbar.cue_cursor_kind(), Some(OverlayCursorKind::Hand));
+
+    let cue_rect = toolbar
+        .collapsed_indicator_screen_rect()
+        .expect("clickable cue rect");
+    assert!(
+        cue_rect.top >= bounds.top + scale_dip_to_px(3.0, dpi).max(3),
+        "floating-window pull-down cue top ({}) must leave >= 3px top resize clearance below bounds.top ({})",
+        cue_rect.top,
+        bounds.top
+    );
+    let cue_cx = cue_rect.left + cue_rect.width() / 2;
+    let window_cx = bounds.left + bounds.width() / 2;
+    assert!(
+        (cue_cx - left_resize_pt.0).abs() <= scale_dip_to_px(24.0, dpi),
+        "cue center ({cue_cx}) should follow hovered left X ({}) instead of staying centered ({window_cx})",
+        left_resize_pt.0
+    );
+    assert!(
+        cue_cx < window_cx - scale_dip_to_px(80.0, dpi),
+        "cue center ({cue_cx}) must be clearly off-center to the left of window center ({window_cx})"
+    );
+
+    // Slide smoothly rightward at 16ms intervals -> cue glides continuously without collapsing.
+    let right_slide_x = hotzone.right - scale_dip_to_px(48.0, dpi);
+    let mut prev_cx = cue_cx;
+    for step in 1..=8 {
+        toolbar
+            .tick_with_cursor(
+                &mut d2d,
+                100 + step * 16,
+                (right_slide_x, bounds.top - 2),
+                Some(target.id()),
+                false,
+                &config,
+                &registry,
+                |_| OverlayFeatureFlags::default(),
+            )
+            .expect("smooth glide step");
+        assert!(
+            toolbar.is_clickable_cue_visible(),
+            "cue must stay continuously visible while gliding horizontally along top edge"
+        );
+        let cur_rect = toolbar
+            .collapsed_indicator_screen_rect()
+            .expect("gliding cue rect");
+        let cur_cx = cur_rect.left + cur_rect.width() / 2;
+        assert!(
+            cur_cx >= prev_cx,
+            "cue X must advance monotonically rightward ({cur_cx} >= {prev_cx})"
+        );
+        prev_cx = cur_cx;
+    }
+    assert!(
+        (prev_cx - right_slide_x).abs() <= scale_dip_to_px(10.0, dpi),
+        "after smooth 60 FPS gliding, cue center ({prev_cx}) should converge smoothly to cursor X ({right_slide_x})"
+    );
+
+    // Glide back to the left side to test clicking and off-center capsule alignment.
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            400,
+            left_resize_pt,
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("snap back left");
+    let cue_rect = toolbar
+        .collapsed_indicator_screen_rect()
+        .expect("left cue rect");
+
+    // Verify cue window is interactive (non-click-through), non-activating, and returns Hand cursor.
+    let cue_hwnd = hwnd_from_id(toolbar.cue_hwnd().expect("cue hwnd"));
+    let cue_ex = unsafe { GetWindowLongPtrW(cue_hwnd, GWL_EXSTYLE) } as u32;
+    assert_ne!(cue_ex & WS_EX_NOACTIVATE.0, 0);
+    assert_ne!(cue_ex & WS_EX_TOOLWINDOW.0, 0);
+    assert_ne!(cue_ex & WS_EX_LAYERED.0, 0);
+    assert_ne!(cue_ex & WS_EX_TOPMOST.0, 0);
+    assert_eq!(
+        cue_ex & WS_EX_TRANSPARENT.0,
+        0,
+        "TopEdgeClick pull-down cue must be clickable (non-WS_EX_TRANSPARENT)"
+    );
+    let ma = unsafe { SendMessageW(cue_hwnd, WM_MOUSEACTIVATE, WPARAM(0), LPARAM(0)) };
+    assert_eq!(ma.0, MA_NOACTIVATE as isize);
+    let set_cursor_res = unsafe {
+        SendMessageW(
+            cue_hwnd,
+            WM_SETCURSOR,
+            WPARAM(cue_hwnd.0 as usize),
+            LPARAM(HTCLIENT as isize),
+        )
+    };
+    assert_eq!(
+        set_cursor_res.0, 1,
+        "WM_SETCURSOR on clickable cue must handle HTCLIENT with IDC_HAND"
+    );
+
+    // Click the pull-down cue -> expands the full toolbar directly beneath the clicked cue without stealing focus.
+    let fg_before = unsafe { GetForegroundWindow() };
+    send_left_click_client(cue_hwnd, cue_rect.width() / 2, cue_rect.height() / 2);
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            370,
+            rect_center(cue_rect),
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("click cue to expand");
+
+    assert!(toolbar.is_expanded());
+    assert!(!toolbar.is_clickable_cue_visible());
+    assert_eq!(toolbar.active_target_hwnd(), Some(target.id()));
+    assert_eq!(
+        unsafe { GetForegroundWindow() },
+        fg_before,
+        "clicking pull-down cue must never steal foreground focus"
+    );
+
+    let capsule = toolbar.capsule_screen_rect().expect("expanded capsule");
+    let capsule_cx = capsule.left + capsule.width() / 2;
+    assert!(
+        capsule.top >= cue_rect.bottom,
+        "expanded capsule top ({}) must appear beneath clicked cue bottom ({})",
+        capsule.top,
+        cue_rect.bottom
+    );
+    assert!(
+        capsule_cx < window_cx - scale_dip_to_px(40.0, dpi),
+        "expanded capsule ({capsule_cx}) must follow clicked left cue position instead of centering at {window_cx}"
+    );
+
+    // Move away past grace period -> collapses cleanly.
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            500,
+            (bounds.left + 20, bounds.bottom - 20),
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("leave start");
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            500 + TOOLBAR_GRACE_PERIOD_MS + 20,
+            (bounds.left + 20, bounds.bottom - 20),
+            Some(target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("collapse past grace");
+    assert!(!toolbar.is_expanded());
+
+    toolbar.shutdown_all();
+}
+
+#[test]
+fn top_edge_click_suppresses_cue_while_resizing_and_probes_unfocused_window_under_topmost_border() {
+    let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let target = TestTargetWindow::create_with_ex_style(
+        RectI32::new(180, 140, 820, 520),
+        "Resize & Border Probe Target",
+        false,
+        WS_EX_TOPMOST,
+    );
+    let bounds = get_extended_frame_bounds(target.id()).expect("bounds");
+    let dpi = get_dpi_for_hwnd(target.id());
+    let hotzone =
+        compute_trigger_hotzone(target.id(), ToolbarTriggerMode::TopEdgeClick).expect("hotzone");
+
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let mut borders = BorderOverlayManager::new();
+    let mut config = AppConfig::default();
+    config.hover_toolbar.hover_delay_ms = 0;
+
+    // Mount a live TopmostBorder around the target window right along its top edge.
+    borders
+        .sync_window_border(&mut d2d, target.id(), true, &config.topmost)
+        .expect("show topmost border");
+
+    let mut toolbar = HoverToolbarOverlay::new();
+    let resize_edge_pt = (hotzone.right - scale_dip_to_px(32.0, dpi), bounds.top - 2);
+    assert!(hotzone.contains_point(resize_edge_pt.0, resize_edge_pt.1));
+
+    // Holding left mouse button (actively dragging/resizing) must suppress the pull-down cue.
+    toolbar
+        .tick_with_cursor_and_buttons(
+            &mut d2d,
+            100,
+            resize_edge_pt,
+            true,
+            None,
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("suppressed while dragging");
+    assert!(!toolbar.is_clickable_cue_visible());
+    assert!(!toolbar.is_expanded());
+
+    // Releasing mouse button on the outer top resize border (with foreground_hwnd = None and
+    // LumaPane.TopmostBorder present) must still probe the target window via Z-order and show cue.
+    toolbar
+        .tick_with_cursor_and_buttons(
+            &mut d2d,
+            160,
+            resize_edge_pt,
+            false,
+            None,
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("probe unfocused resize edge");
+    assert!(
+        toolbar.is_clickable_cue_visible(),
+        "Z-order top-edge probe must detect unfocused topmost target on outer top resize border even with TopmostBorder"
+    );
+    assert_eq!(toolbar.cue_target_hwnd(), Some(target.id()));
+
+    borders.shutdown_all();
+    toolbar.shutdown_all();
+}
+
+fn is_hwnd_strictly_above(upper: HWND, lower: HWND) -> bool {
+    let mut cur = lower;
+    for _ in 0..128 {
+        cur = match unsafe { GetWindow(cur, GW_HWNDPREV) } {
+            Ok(prev) if !prev.0.is_null() => prev,
+            _ => return false,
+        };
+        if cur == upper {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn pinned_topmost_target_keeps_pull_down_cue_toolbar_and_subpanel_strictly_above_target() {
+    let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let initial_target = TestTargetWindow::create(
+        RectI32::new(140, 120, 740, 500),
+        "Initial Non-Topmost Target",
+        false,
+    );
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let config = AppConfig::default();
+    let mut toolbar = HoverToolbarOverlay::new();
+
+    // First materialize cue, main toolbar, and sub-panel HWNDs on a normal window.
+    let init_zone =
+        compute_trigger_hotzone(initial_target.id(), ToolbarTriggerMode::TopEdgeClick).expect("hz");
+    let init_pt = rect_center(init_zone);
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            100,
+            init_pt,
+            Some(initial_target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("materialize cue");
+    let cue_hwnd = hwnd_from_id(toolbar.cue_hwnd().expect("cue hwnd"));
+    let cue_rect = toolbar.collapsed_indicator_screen_rect().expect("cue rect");
+    send_left_click_client(cue_hwnd, cue_rect.width() / 2, cue_rect.height() / 2);
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            140,
+            rect_center(cue_rect),
+            Some(initial_target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("materialize toolbar");
+    let opacity_btn = toolbar
+        .button_screen_rect(ToolbarButtonId::Opacity)
+        .expect("opacity btn");
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            180,
+            rect_center(opacity_btn),
+            Some(initial_target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("materialize subpanel");
+    toolbar.hide_all().expect("hide before pinned target");
+
+    // Now create a pinned WS_EX_TOPMOST target AFTER the overlay HWNDs already exist so the
+    // pinned target initially sits strictly ABOVE the previously created overlay HWNDs.
+    let pinned_target = TestTargetWindow::create_with_ex_style(
+        RectI32::new(200, 150, 860, 560),
+        "Pinned Topmost Target",
+        false,
+        WS_EX_TOPMOST,
+    );
+    let pinned_zone =
+        compute_trigger_hotzone(pinned_target.id(), ToolbarTriggerMode::TopEdgeClick).expect("hz");
+    let pinned_pt = rect_center(pinned_zone);
+
+    // 1) Hover pinned target -> pull-down cue must raise strictly ABOVE pinned_target.
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            300,
+            pinned_pt,
+            Some(pinned_target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("show cue on pinned target");
+    assert!(toolbar.is_clickable_cue_visible());
+    let cue_hwnd = hwnd_from_id(toolbar.cue_hwnd().expect("cue hwnd"));
+    assert!(
+        is_hwnd_strictly_above(cue_hwnd, pinned_target.hwnd),
+        "HoverToolbarCue must stay strictly above pinned WS_EX_TOPMOST target window"
+    );
+
+    // 2) Click cue -> expanded toolbar must raise strictly ABOVE pinned_target.
+    let pinned_cue_rect = toolbar
+        .collapsed_indicator_screen_rect()
+        .expect("pinned cue rect");
+    send_left_click_client(
+        cue_hwnd,
+        pinned_cue_rect.width() / 2,
+        pinned_cue_rect.height() / 2,
+    );
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            340,
+            rect_center(pinned_cue_rect),
+            Some(pinned_target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("expand toolbar on pinned target");
+    assert!(toolbar.is_expanded());
+    let tb_hwnd = hwnd_from_id(toolbar.toolbar_hwnd().expect("toolbar hwnd"));
+    assert!(
+        is_hwnd_strictly_above(tb_hwnd, pinned_target.hwnd),
+        "HoverToolbar capsule must stay strictly above pinned WS_EX_TOPMOST target window"
+    );
+
+    // 3) Hover Opacity button -> secondary sub-panel must raise strictly ABOVE pinned_target.
+    let pinned_opacity = toolbar
+        .button_screen_rect(ToolbarButtonId::Opacity)
+        .expect("pinned opacity btn");
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            380,
+            rect_center(pinned_opacity),
+            Some(pinned_target.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("open subpanel on pinned target");
+    let sub_hwnd = hwnd_from_id(toolbar.subpanel_hwnd().expect("subpanel hwnd"));
+    assert!(
+        is_hwnd_strictly_above(sub_hwnd, pinned_target.hwnd),
+        "HoverToolbarSubPanel must stay strictly above pinned WS_EX_TOPMOST target window"
+    );
+
+    toolbar.shutdown_all();
+}
+
+#[test]
+fn topmost_tool_window_and_layered_sticker_block_underlying_foreground_toolbar_trigger() {
+    let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let underlying_fg = TestTargetWindow::create(
+        RectI32::new(140, 140, 900, 620),
+        "Underlying Foreground Target",
+        true,
+    );
+    let fg_zone =
+        compute_trigger_hotzone(underlying_fg.id(), ToolbarTriggerMode::TopEdgeClick).expect("hz");
+
+    // Simulate a topmost screenshot sticker (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED)
+    // straddling the center portion of the underlying foreground window's top edge.
+    let sticker_left = (fg_zone.left + fg_zone.right) / 2 - 170;
+    let sticker = TestTargetWindow::create_with_styles(
+        RectI32::new(
+            sticker_left,
+            fg_zone.top - 16,
+            sticker_left + 343,
+            fg_zone.top + 29,
+        ),
+        "Topmost Pinned Sticker",
+        false,
+        WS_POPUP,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
+        None,
+    );
+    let sticker_bounds = get_extended_frame_bounds(sticker.id()).expect("sticker bounds");
+
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let config = AppConfig::default();
+    let mut toolbar = HoverToolbarOverlay::new();
+
+    // 1) Hovering inside the sticker over the occluded portion of underlying_fg's top edge
+    //    must NOT trigger the sticker itself and must NOT bleed through to underlying_fg.
+    let occluded_pt = (
+        (sticker_bounds.left + sticker_bounds.right) / 2,
+        (fg_zone.top + fg_zone.bottom) / 2,
+    );
+    assert!(sticker_bounds.contains_point(occluded_pt.0, occluded_pt.1));
+    assert!(fg_zone.contains_point(occluded_pt.0, occluded_pt.1));
+
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            100,
+            occluded_pt,
+            Some(underlying_fg.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("tick on occluded sticker area");
+    assert!(
+        !toolbar.is_clickable_cue_visible(),
+        "pull-down cue must NOT bleed through a topmost opaque sticker onto underlying foreground window"
+    );
+    assert!(!toolbar.is_expanded());
+
+    // 2) Hovering the unoccluded left portion of underlying_fg's top edge shows the cue normally.
+    let unoccluded_pt = (fg_zone.left + 24, (fg_zone.top + fg_zone.bottom) / 2);
+    assert!(!sticker_bounds.contains_point(unoccluded_pt.0, unoccluded_pt.1));
+    assert!(fg_zone.contains_point(unoccluded_pt.0, unoccluded_pt.1));
+
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            150,
+            unoccluded_pt,
+            Some(underlying_fg.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("tick on unoccluded top edge");
+    assert!(toolbar.is_clickable_cue_visible());
+    assert_eq!(toolbar.cue_target_hwnd(), Some(underlying_fg.id()));
+
+    // 3) Gliding horizontally from the unoccluded top edge directly onto the topmost sticker
+    //    must collapse the cue immediately rather than sliding it onto the sticker.
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            190,
+            occluded_pt,
+            Some(underlying_fg.id()),
+            false,
+            &config,
+            &registry,
+            |_| OverlayFeatureFlags::default(),
+        )
+        .expect("glide onto topmost sticker");
+    assert!(
+        !toolbar.is_clickable_cue_visible(),
+        "gliding onto an occluding topmost sticker must immediately hide the pull-down cue"
+    );
+
+    toolbar.shutdown_all();
+}
+
+#[test]
+fn borderless_topmost_mini_sticker_without_toolwindow_flag_is_ignored_and_blocks_underneath() {
+    let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let underlying_fg = TestTargetWindow::create(
+        RectI32::new(160, 160, 880, 620),
+        "Underlying Window Behind Frameless Sticker",
+        true,
+    );
+    let fg_zone =
+        compute_trigger_hotzone(underlying_fg.id(), ToolbarTriggerMode::TopEdgeClick).expect("hz");
+
+    // Simulate a Qt/frameless topmost sticker that omits WS_EX_TOOLWINDOW and GW_OWNER.
+    let sticker = TestTargetWindow::create_with_styles(
+        RectI32::new(
+            fg_zone.left + 80,
+            fg_zone.top - 10,
+            fg_zone.left + 80 + 343,
+            fg_zone.top + 35,
+        ),
+        "Frameless Topmost Pin",
+        false,
+        WS_POPUP,
+        WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+        None,
+    );
+    let sticker_bounds = get_extended_frame_bounds(sticker.id()).expect("sticker bounds");
+    let sticker_top_pt = (
+        (sticker_bounds.left + sticker_bounds.right) / 2,
+        sticker_bounds.top + 4,
+    );
+    let bleed_pt = (
+        (sticker_bounds.left + sticker_bounds.right) / 2,
+        (fg_zone.top + fg_zone.bottom) / 2,
+    );
+    assert!(fg_zone.contains_point(bleed_pt.0, bleed_pt.1));
+
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let registry = WindowStateRegistry::with_in_memory_ledger();
+    let config = AppConfig::default();
+    let mut toolbar = HoverToolbarOverlay::new();
+
+    for (now_ms, pt) in [(100, sticker_top_pt), (160, bleed_pt)] {
+        toolbar
+            .tick_with_cursor(
+                &mut d2d,
+                now_ms,
+                pt,
+                Some(underlying_fg.id()),
+                false,
+                &config,
+                &registry,
+                |_| OverlayFeatureFlags::default(),
+            )
+            .expect("tick on frameless topmost sticker");
+        assert!(
+            !toolbar.is_clickable_cue_visible(),
+            "frameless topmost sticker must neither trigger for itself nor bleed through to underlying window"
+        );
+        assert!(!toolbar.is_expanded());
+    }
+
     toolbar.shutdown_all();
 }

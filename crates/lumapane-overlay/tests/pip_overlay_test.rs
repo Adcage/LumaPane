@@ -28,11 +28,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowDisplayAffinity, GetWindowLongPtrW, IsWindow, IsWindowVisible, PeekMessageW,
     RegisterClassW, SendMessageW, SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW,
     CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOP, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
-    MA_NOACTIVATE, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
-    WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
+    MA_ACTIVATE, MA_NOACTIVATE, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CHAR,
+    WM_IME_CHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_OVERLAPPEDWINDOW,
 };
 
 static DPI_INIT: Once = Once::new();
@@ -1047,4 +1048,162 @@ fn batch_macros_shrink_all_minimize_to_anchors_restore_and_exit_all() {
         rect_b
     );
     assert!(registry.is_empty());
+}
+
+#[test]
+fn pip_interact_mode_enables_keyboard_activation_ime_char_and_hover_zoom_corner_resize_uses_base_rect() {
+    let _guard = PIP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let target = TestTargetWindow::create(
+        RectI32::new(160, 120, 760, 520),
+        "PiP Interact Keyboard & Zoom Resize",
+    );
+    let mut d2d = D2dContext::new().expect("D2dContext");
+    let mut registry = WindowStateRegistry::with_in_memory_ledger();
+    let mut config = AppConfig::default();
+    config.pip.hover_zoom_scale = 1.5;
+
+    let mut pip_mgr = PipManager::new();
+    let active = pip_mgr
+        .toggle_pip(&mut d2d, target.id(), None, &config, &mut registry)
+        .expect("enter PiP");
+    assert!(active);
+
+    let snap = pip_mgr.pip_session_snapshot(target.id()).expect("snap");
+    let pip_raw = hwnd_from_id(snap.pip_hwnd);
+    let base_rect = snap.base_rect;
+
+    // 1. Read-only mode must remain strictly MA_NOACTIVATE.
+    let ma_readonly = unsafe { SendMessageW(pip_raw, WM_MOUSEACTIVATE, WPARAM(0), LPARAM(0)) };
+    assert_eq!(ma_readonly.0, MA_NOACTIVATE as isize);
+
+    // 2. Hover-zoom to 1.5x, then grab bottom-right corner to resize -> base_rect must NOT jump to 1.5x!
+    pip_mgr
+        .tick_with_cursor(&mut d2d, 20, rect_center(base_rect), &config, &mut registry)
+        .expect("hover zoom tick");
+    let zoomed = pip_mgr.pip_session_snapshot(target.id()).expect("zoomed snap");
+    assert!(zoomed.hover_zoomed);
+    assert!(zoomed.displayed_rect.width() > base_rect.width() + 20);
+
+    let corner_cx = (zoomed.displayed_rect.width() - 3) as i16;
+    let corner_cy = (zoomed.displayed_rect.height() - 3) as i16;
+    unsafe {
+        let _ = SendMessageW(
+            pip_raw,
+            WM_LBUTTONDOWN,
+            WPARAM(0),
+            pack_signed_lparam_xy(corner_cx, corner_cy),
+        );
+        // Lose capture before moving: base_rect must stay at unzoomed base_rect, never 1.5x!
+        let _ = SendMessageW(pip_raw, WM_CAPTURECHANGED, WPARAM(0), LPARAM(0));
+    }
+    pip_mgr
+        .tick_with_cursor(&mut d2d, 40, (10, 10), &config, &mut registry)
+        .expect("after corner press & capture lost");
+    let after_corner = pip_mgr.pip_session_snapshot(target.id()).expect("after corner");
+    assert!(!after_corner.hover_zoomed);
+    assert_eq!(
+        after_corner.base_rect, base_rect,
+        "starting a corner resize from hover-zoomed PiP must anchor to base_rect, not 1.5x zoomed rect"
+    );
+
+    // 3. Enabling Interact mode allows on-demand keyboard activation and forwards WM_IME_CHAR.
+    pip_mgr
+        .set_interact(target.id(), true)
+        .expect("enable interact");
+    let ma_interact = unsafe { SendMessageW(pip_raw, WM_MOUSEACTIVATE, WPARAM(0), LPARAM(0)) };
+    assert_eq!(
+        ma_interact.0, MA_ACTIVATE as isize,
+        "Interact mode must return MA_ACTIVATE on non-corner clicks so real keyboard input reaches PipHost"
+    );
+
+    // WM_KILLFOCUS restores WS_EX_NOACTIVATE cleanly.
+    unsafe {
+        let _ = SendMessageW(pip_raw, WM_KILLFOCUS, WPARAM(0), LPARAM(0));
+    }
+    let ex_after_blur = unsafe { GetWindowLongPtrW(pip_raw, GWL_EXSTYLE) } as u32;
+    assert_ne!(
+        ex_after_blur & WS_EX_NOACTIVATE.0,
+        0,
+        "WM_KILLFOCUS must restore WS_EX_NOACTIVATE on PipHost"
+    );
+
+    // WM_IME_CHAR enqueues a PipHostInputEvent::Char with the Chinese UTF-16 code unit ('中' = 0x4E2D).
+    unsafe {
+        let _ = SendMessageW(pip_raw, WM_IME_CHAR, WPARAM(0x4E2D), LPARAM(1));
+    }
+    pip_mgr
+        .tick_with_cursor(&mut d2d, 60, (10, 10), &config, &mut registry)
+        .expect("tick IME char");
+    let interact_events = pip_mgr.drain_interact_events(target.id());
+    assert!(
+        interact_events.iter().any(|ev| matches!(
+            ev,
+            PipHostInputEvent::Char { ch_utf16: 0x4E2D, .. }
+        )),
+        "WM_IME_CHAR must be queued for interact forwarding, got {interact_events:?}"
+    );
+
+    // Disabling Interact mode restores MA_NOACTIVATE and WS_EX_NOACTIVATE.
+    pip_mgr
+        .set_interact(target.id(), false)
+        .expect("disable interact");
+    let ma_after_disable = unsafe { SendMessageW(pip_raw, WM_MOUSEACTIVATE, WPARAM(0), LPARAM(0)) };
+    assert_eq!(ma_after_disable.0, MA_NOACTIVATE as isize);
+
+    pip_mgr.shutdown_all(&mut registry);
+}
+
+#[test]
+fn hovering_pip_minibar_ghost_button_displays_left_right_click_tooltip() {
+    let _guard = PIP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let target = TestTargetWindow::create(
+        RectI32::new(160, 120, 760, 520),
+        "PiP MiniBar Tooltip Target",
+    );
+    let mut d2d = D2dContext::new().expect("D2dContext");
+    let mut registry = WindowStateRegistry::with_in_memory_ledger();
+    let config = AppConfig::default();
+
+    let mut pip_mgr = PipManager::new();
+    pip_mgr
+        .toggle_pip(&mut d2d, target.id(), None, &config, &mut registry)
+        .expect("enter PiP");
+    let snap = pip_mgr.pip_session_snapshot(target.id()).expect("snap");
+
+    // First hover over PiP body so mini-bar appears.
+    pip_mgr
+        .tick_with_cursor(&mut d2d, 100, rect_center(snap.base_rect), &config, &mut registry)
+        .expect("reveal minibar");
+    let ghost_btn = pip_mgr
+        .minibar_button_screen_rect(target.id(), PipMiniBarButton::GhostOpacity)
+        .expect("GhostOpacity button rect");
+    let ghost_pt = rect_center(ghost_btn);
+
+    // At t=200 (0ms hover on GhostOpacity) -> tooltip not visible yet.
+    pip_mgr
+        .tick_with_cursor(&mut d2d, 200, ghost_pt, &config, &mut registry)
+        .expect("hover ghost start");
+    assert_eq!(pip_mgr.active_tooltip_text(), None);
+
+    // At t=500 (300ms >= 260ms) -> tooltip explains both left-click and right-click actions!
+    pip_mgr
+        .tick_with_cursor(&mut d2d, 500, ghost_pt, &config, &mut registry)
+        .expect("hover ghost tooltip");
+    assert_eq!(
+        pip_mgr.active_tooltip_text(),
+        Some("左键半透明 · 右键点击穿透")
+    );
+    assert!(pip_mgr.tooltip_screen_rect().is_some());
+
+    // Moving away hides tooltip immediately.
+    pip_mgr
+        .tick_with_cursor(&mut d2d, 550, (10, 10), &config, &mut registry)
+        .expect("leave minibar");
+    assert_eq!(pip_mgr.active_tooltip_text(), None);
+
+    pip_mgr.shutdown_all(&mut registry);
 }

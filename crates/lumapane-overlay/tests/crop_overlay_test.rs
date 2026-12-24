@@ -7,6 +7,7 @@ use lumapane_overlay::{
     find_smallest_enclosing_block, normalized_crop_to_screen_rect,
     screen_selection_to_normalized_crop, snap_coordinate_to_edges, CropActionButton, CropHandle,
     CropInteractionPhase, CropOutcome, CropSelectorOverlay, D2dContext, PipManager,
+    CROP_HOTKEY_ID_CANCEL, CROP_HOTKEY_ID_CONFIRM,
 };
 use lumapane_win32::{
     get_extended_frame_bounds, get_virtual_screen_bounds, get_window_class_name,
@@ -21,15 +22,18 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_ESCAPE, VK_RETURN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
     GetWindowDisplayAffinity, GetWindowLongPtrW, IsWindow, IsWindowVisible, PeekMessageW,
     RegisterClassW, SendMessageW, SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW,
     CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOP, MA_NOACTIVATE, MSG, PM_REMOVE, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WNDCLASSW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    WM_CAPTURECHANGED, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 static DPI_INIT: Once = Once::new();
@@ -1101,5 +1105,194 @@ fn recrop_confirm_updates_existing_pip_and_lifecycle_cleanup_on_destroy_or_shutd
     assert!(!unsafe { IsWindow(overlay_b_raw).as_bool() });
 
     target_a.destroy_now();
+    pip_mgr.shutdown_all(&mut registry);
+}
+
+#[test]
+fn crop_drag_releases_cleanly_on_capture_lost_outside_bounds() {
+    let _guard = CROP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let target = TestCompositeWindow::create(
+        RectI32::new(180, 140, 740, 520),
+        "Crop Capture Target",
+    );
+    let mut d2d = D2dContext::new().expect("D2dContext");
+    let config = AppConfig::default();
+    let mut registry = WindowStateRegistry::with_in_memory_ledger();
+    let mut pip_mgr = PipManager::new();
+    let mut crop = CropSelectorOverlay::new();
+
+    crop.start_for_window(&mut d2d, target.id(), None, &mut registry)
+        .expect("start crop");
+    let overlay_hwnd = hwnd_from_id(crop.overlay_hwnd().expect("overlay hwnd"));
+    let bounds = get_extended_frame_bounds(target.id()).expect("bounds");
+
+    // Drag inside, then receive WM_CAPTURECHANGED (as if mouse-up happened outside window).
+    unsafe {
+        let _ = SendMessageW(
+            overlay_hwnd,
+            WM_LBUTTONDOWN,
+            WPARAM(0),
+            pack_signed_lparam_xy(60, 60),
+        );
+        let _ = SendMessageW(
+            overlay_hwnd,
+            WM_MOUSEMOVE,
+            WPARAM(0),
+            pack_signed_lparam_xy(220, 180),
+        );
+        let _ = SendMessageW(overlay_hwnd, WM_CAPTURECHANGED, WPARAM(0), LPARAM(0));
+    }
+    crop.tick_with_cursor(
+        &mut d2d,
+        (bounds.left + 220, bounds.top + 180),
+        &config,
+        &mut pip_mgr,
+        &mut registry,
+    )
+    .expect("tick after capture lost");
+    assert_eq!(crop.phase(), Some(CropInteractionPhase::FineTune));
+    let sel_after_lost = crop
+        .current_selection_screen_rect()
+        .expect("selection locked");
+
+    // Moving cursor afterwards must NOT keep resizing the selection!
+    crop.tick_with_cursor(
+        &mut d2d,
+        (bounds.left + 400, bounds.top + 300),
+        &config,
+        &mut pip_mgr,
+        &mut registry,
+    )
+    .expect("tick plain cursor move");
+    assert_eq!(
+        crop.current_selection_screen_rect(),
+        Some(sel_after_lost),
+        "crop selection must not stay glued to cursor after WM_CAPTURECHANGED"
+    );
+
+    crop.shutdown_all(&mut registry);
+    pip_mgr.shutdown_all(&mut registry);
+}
+
+#[test]
+fn crop_session_registers_and_cleans_up_enter_escape_hotkeys_on_confirm_and_cancel() {
+    let _guard = CROP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_dpi_aware();
+
+    let target = TestCompositeWindow::create(
+        RectI32::new(180, 140, 740, 520),
+        "Crop Scoped Hotkey Target",
+    );
+    let mut d2d = D2dContext::new().expect("D2dContext");
+    let config = AppConfig::default();
+    let mut registry = WindowStateRegistry::with_in_memory_ledger();
+    let mut pip_mgr = PipManager::new();
+    let mut crop = CropSelectorOverlay::new();
+
+    // 1. Start crop -> WM_HOTKEY(CANCEL) cancels cleanly and unregisters Enter/Escape.
+    crop.start_for_window(&mut d2d, target.id(), None, &mut registry)
+        .expect("start crop for cancel");
+    let overlay_hwnd = hwnd_from_id(crop.overlay_hwnd().expect("overlay hwnd"));
+    let bounds = get_extended_frame_bounds(target.id()).expect("bounds");
+
+    unsafe {
+        let _ = SendMessageW(
+            overlay_hwnd,
+            WM_HOTKEY,
+            WPARAM(CROP_HOTKEY_ID_CANCEL as usize),
+            LPARAM(0),
+        );
+    }
+    let cancel_out = crop
+        .tick_with_cursor(
+            &mut d2d,
+            (bounds.left + 100, bounds.top + 100),
+            &config,
+            &mut pip_mgr,
+            &mut registry,
+        )
+        .expect("tick after cancel hotkey");
+    assert_eq!(
+        cancel_out,
+        Some(CropOutcome::Cancelled {
+            target_hwnd: target.id()
+        })
+    );
+    assert!(!crop.is_active());
+
+    // After cancel cleanup, another caller must be able to register VK_RETURN and VK_ESCAPE cleanly.
+    let probe_ret = unsafe {
+        RegisterHotKey(
+            HWND::default(),
+            0x7101,
+            MOD_NOREPEAT,
+            u32::from(VK_RETURN.0),
+        )
+    };
+    let probe_esc = unsafe {
+        RegisterHotKey(
+            HWND::default(),
+            0x7102,
+            MOD_NOREPEAT,
+            u32::from(VK_ESCAPE.0),
+        )
+    };
+    assert!(probe_ret.is_ok(), "Enter hotkey must be unregistered after crop cancel");
+    assert!(probe_esc.is_ok(), "Escape hotkey must be unregistered after crop cancel");
+    unsafe {
+        let _ = UnregisterHotKey(HWND::default(), 0x7101);
+        let _ = UnregisterHotKey(HWND::default(), 0x7102);
+    }
+
+    // 2. Start crop with selection -> WM_HOTKEY(CONFIRM) confirms cleanly and cleans up hotkeys.
+    crop.start_for_window(
+        &mut d2d,
+        target.id(),
+        Some(NormalizedCropRect {
+            x: 0.1,
+            y: 0.1,
+            width: 0.5,
+            height: 0.5,
+        }),
+        &mut registry,
+    )
+    .expect("start crop for confirm");
+    let overlay_hwnd_2 = hwnd_from_id(crop.overlay_hwnd().expect("overlay hwnd 2"));
+
+    unsafe {
+        let _ = SendMessageW(
+            overlay_hwnd_2,
+            WM_HOTKEY,
+            WPARAM(CROP_HOTKEY_ID_CONFIRM as usize),
+            LPARAM(0),
+        );
+    }
+    let confirm_out = crop
+        .tick_with_cursor(
+            &mut d2d,
+            (bounds.left + 100, bounds.top + 100),
+            &config,
+            &mut pip_mgr,
+            &mut registry,
+        )
+        .expect("tick after confirm hotkey");
+    assert!(matches!(confirm_out, Some(CropOutcome::Confirmed { .. })));
+    assert!(!crop.is_active());
+
+    let probe_ret_2 = unsafe {
+        RegisterHotKey(
+            HWND::default(),
+            0x7103,
+            MOD_NOREPEAT,
+            u32::from(VK_RETURN.0),
+        )
+    };
+    assert!(probe_ret_2.is_ok(), "Enter hotkey must be unregistered after crop confirm");
+    unsafe {
+        let _ = UnregisterHotKey(HWND::default(), 0x7103);
+    }
+
     pip_mgr.shutdown_all(&mut registry);
 }

@@ -892,6 +892,9 @@ impl PipInteractController {
                     PipHostInputEvent::MouseLeave => {
                         saw_leave_without_subsequent_move = true;
                     }
+                    PipHostInputEvent::CaptureLost => {
+                        self.active_left_gestures.remove(&target_hwnd);
+                    }
                     PipHostInputEvent::MouseDown { button, x, y, .. } => {
                         saw_leave_without_subsequent_move = false;
                         let mapped =

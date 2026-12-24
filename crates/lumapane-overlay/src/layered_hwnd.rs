@@ -29,15 +29,18 @@ use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, HDC};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, LoadCursorW, RegisterClassW,
-    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, UpdateLayeredWindow, GWL_EXSTYLE,
-    IDC_ARROW, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-    WINDOW_EX_STYLE, WM_ACTIVATE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCDESTROY,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    SetCursor, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, UpdateLayeredWindow,
+    GWL_EXSTYLE, HTCLIENT, IDC_ARROW, IDC_HAND, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, ULW_ALPHA,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_CAPTURECHANGED,
+    WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCDESTROY, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -86,6 +89,16 @@ pub enum OverlayMouseButton {
     Middle,
 }
 
+/// Cursor shape displayed when the pointer hovers over an interactive [`LayeredSurfaceWindow`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum OverlayCursorKind {
+    /// Standard system arrow cursor (`IDC_ARROW`).
+    #[default]
+    Arrow,
+    /// Clickable pointing-hand cursor (`IDC_HAND`).
+    Hand,
+}
+
 /// Non-activating input or timer event captured by a [`LayeredSurfaceWindow`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayeredInputEvent {
@@ -130,12 +143,20 @@ pub enum LayeredInputEvent {
         /// Timer identifier (`WPARAM`).
         timer_id: usize,
     },
+    /// Win32 mouse capture was lost (`WM_CAPTURECHANGED`).
+    CaptureLost,
+    /// Scoped Win32 hotkey fired (`WM_HOTKEY`).
+    HotKey {
+        /// Registered hotkey identifier from `wParam`.
+        id: i32,
+    },
 }
 
 #[derive(Default)]
 struct WindowInputState {
     events: VecDeque<LayeredInputEvent>,
     tracking_mouse_leave: bool,
+    cursor: OverlayCursorKind,
 }
 
 impl WindowInputState {
@@ -296,6 +317,44 @@ impl LayeredSurfaceWindow {
             }
         });
         drained
+    }
+
+    /// Captures Win32 mouse input to this overlay `HWND` so fast drags outside window bounds continue receiving `WM_MOUSEMOVE` and `WM_LBUTTONUP`.
+    pub fn begin_mouse_capture(&self) {
+        if !self.hwnd.is_invalid() && !self.hwnd.0.is_null() {
+            unsafe {
+                let _ = SetCapture(self.hwnd);
+            }
+        }
+    }
+
+    /// Releases Win32 mouse capture if this overlay `HWND` currently owns capture.
+    pub fn end_mouse_capture(&self) {
+        if !self.hwnd.is_invalid() && !self.hwnd.0.is_null() {
+            unsafe {
+                if GetCapture() == self.hwnd {
+                    let _ = ReleaseCapture();
+                }
+            }
+        }
+    }
+
+    /// Updates the Win32 cursor shape shown by `WM_SETCURSOR` while the pointer hovers this surface.
+    pub fn set_cursor(&self, cursor: OverlayCursorKind) {
+        let key = self.hwnd.0 as isize;
+        let _ = OVERLAY_INPUT_STATES.try_with(|cell| {
+            if let Ok(mut map) = cell.try_borrow_mut() {
+                if let Some(state) = map.get_mut(&key) {
+                    state.cursor = cursor;
+                }
+            }
+        });
+    }
+
+    /// Returns the configured [`OverlayCursorKind`] for this surface.
+    #[must_use]
+    pub fn cursor(&self) -> OverlayCursorKind {
+        query_window_cursor(self.hwnd)
     }
 
     /// Toggles `WS_EX_TRANSPARENT` on **this owned overlay `HWND`** while preserving
@@ -682,6 +741,18 @@ fn record_input_event(hwnd: HWND, event: LayeredInputEvent) {
     });
 }
 
+fn query_window_cursor(hwnd: HWND) -> OverlayCursorKind {
+    let key = hwnd.0 as isize;
+    OVERLAY_INPUT_STATES
+        .try_with(|cell| {
+            cell.try_borrow()
+                .ok()
+                .and_then(|map| map.get(&key).map(|state| state.cursor))
+                .unwrap_or_default()
+        })
+        .unwrap_or_default()
+}
+
 fn handle_mouse_move(hwnd: HWND, lparam: LPARAM) {
     let (x, y) = unpack_signed_lparam_xy(lparam);
     let key = hwnd.0 as isize;
@@ -758,6 +829,22 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         WM_NCACTIVATE => LRESULT(1),
         WM_ACTIVATE => LRESULT(0),
         WM_ERASEBKGND => LRESULT(1),
+        WM_SETCURSOR => {
+            let hit_test = (lparam.0 & 0xFFFF) as u32;
+            if hit_test == HTCLIENT {
+                let cursor_id = match query_window_cursor(hwnd) {
+                    OverlayCursorKind::Arrow => IDC_ARROW,
+                    OverlayCursorKind::Hand => IDC_HAND,
+                };
+                if let Ok(hcursor) = unsafe { LoadCursorW(None, cursor_id) } {
+                    unsafe {
+                        SetCursor(hcursor);
+                    }
+                    return LRESULT(1);
+                }
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_MOUSEMOVE => {
             handle_mouse_move(hwnd, lparam);
             LRESULT(0)
@@ -853,6 +940,19 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         }
         WM_TIMER => {
             record_input_event(hwnd, LayeredInputEvent::Timer { timer_id: wparam.0 });
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            record_input_event(hwnd, LayeredInputEvent::CaptureLost);
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            record_input_event(
+                hwnd,
+                LayeredInputEvent::HotKey {
+                    id: wparam.0 as i32,
+                },
+            );
             LRESULT(0)
         }
         WM_NCDESTROY => {

@@ -15,7 +15,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 
 use lumapane_core::{
-    AppConfig, CompiledAppRules, HwndId, NormalizedCropRect, RectI32, WindowMatchTarget,
+    AppConfig, CompiledAppRules, HwndId, NormalizedCropRect, RectI32, ToolbarTheme,
+    WindowMatchTarget,
 };
 use lumapane_win32::{
     enumerate_visible_top_level_windows, get_dpi_for_hwnd, get_extended_frame_bounds,
@@ -51,19 +52,21 @@ use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos,
     GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, LoadCursorW, RegisterClassW,
     SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HTCLIENT, HWND_TOP, HWND_TOPMOST,
-    IDC_ARROW, IDC_SIZENESW, IDC_SIZENWSE, LWA_ALPHA, MA_NOACTIVATE, SWP_FRAMECHANGED,
+    IDC_ARROW, IDC_SIZENESW, IDC_SIZENWSE, LWA_ALPHA, MA_ACTIVATE, MA_NOACTIVATE, SWP_FRAMECHANGED,
     SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_RESTORE, WDA_EXCLUDEFROMCAPTURE, WM_ACTIVATE, WM_CHAR, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SW_RESTORE, WDA_EXCLUDEFROMCAPTURE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_ERASEBKGND,
+    WM_IME_CHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCDESTROY,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::anchors::AnchorOverlayManager;
@@ -252,6 +255,8 @@ pub enum PipHostInputEvent {
         /// Raw Win32 scan-code and key-state payload (`LPARAM`).
         scan_and_flags: isize,
     },
+    /// Win32 mouse capture was lost (`WM_CAPTURECHANGED`).
+    CaptureLost,
 }
 
 /// Diagnostic snapshot of a live (or anchor-minimized) Picture-in-Picture session.
@@ -594,6 +599,7 @@ struct PipHostTlsEntry {
     frozen: bool,
     crop_rect: Option<NormalizedCropRect>,
     frozen_surface: Option<Rc<PremultipliedDibSurface>>,
+    allow_keyboard_activate: bool,
 }
 
 impl PipHostTlsEntry {
@@ -735,6 +741,26 @@ impl PipHostWindow {
             }
         });
         drained
+    }
+
+    /// Captures Win32 mouse input to this PiP host window so fast drags/resizes never drop outside bounds.
+    pub fn begin_mouse_capture(&self) {
+        if !self.hwnd.is_invalid() && !self.hwnd.0.is_null() {
+            unsafe {
+                let _ = SetCapture(self.hwnd);
+            }
+        }
+    }
+
+    /// Releases Win32 mouse capture if this PiP host window currently owns capture.
+    pub fn end_mouse_capture(&self) {
+        if !self.hwnd.is_invalid() && !self.hwnd.0.is_null() {
+            unsafe {
+                if GetCapture() == self.hwnd {
+                    let _ = ReleaseCapture();
+                }
+            }
+        }
     }
 
     /// Updates position, size, and visibility of this owned `PipHostWindow` without stealing focus.
@@ -888,7 +914,26 @@ impl PipHostWindow {
         }
 
         self.click_through = click_through;
+        if click_through {
+            self.set_keyboard_activation_allowed(false);
+        }
         Ok(())
+    }
+
+    /// Controls whether clicking non-corner client pixels on this owned `PipHostWindow` may acquire
+    /// keyboard focus so physical `WM_KEYDOWN`/`WM_CHAR`/`WM_IME_CHAR` reach `PipInteractController`.
+    pub fn set_keyboard_activation_allowed(&mut self, allow: bool) {
+        let key = self.hwnd.0 as isize;
+        let _ = PIP_HOST_STATES.try_with(|cell| {
+            if let Ok(mut map) = cell.try_borrow_mut() {
+                if let Some(entry) = map.get_mut(&key) {
+                    entry.allow_keyboard_activate = allow;
+                }
+            }
+        });
+        if !allow && !self.hwnd.is_invalid() && !self.hwnd.0.is_null() {
+            set_pip_host_noactivate_flag(self.hwnd, true);
+        }
     }
 
     fn set_paint_state(
@@ -1127,6 +1172,9 @@ impl PipSession {
     }
 
     fn teardown_windows(&mut self) {
+        self.host.set_keyboard_activation_allowed(false);
+        self.host.end_mouse_capture();
+        self.minibar.end_mouse_capture();
         // Explicitly unregister DWM thumbnail before windows are destroyed.
         let _ = self.thumbnail.take();
         let _ = self.minibar.hide();
@@ -1152,10 +1200,34 @@ enum PendingMiniBarAction {
 
 /// Manages all active hardware Picture-in-Picture windows (`LumaPane.PipHost`), their top
 /// mini-control bars (`LumaPane.PipMiniBar`), non-`SW_HIDE` keep-alive source hiding, and batch macros.
+const PIP_MINIBAR_TOOLTIP_WINDOW_OPTIONS: LayeredWindowOptions = LayeredWindowOptions {
+    class_suffix: "PipMiniBarTooltip",
+    click_through: true,
+    topmost: true,
+    exclude_from_capture: false,
+};
+
+const fn pip_minibar_tooltip_label(btn: PipMiniBarButton) -> &'static str {
+    match btn {
+        PipMiniBarButton::Restore => "还原窗口",
+        PipMiniBarButton::Interact => "穿透交互模式",
+        PipMiniBarButton::Crop => "区域裁剪",
+        PipMiniBarButton::Freeze => "冻结画面",
+        PipMiniBarButton::GhostOpacity => "左键半透明 · 右键点击穿透",
+        PipMiniBarButton::Close => "关闭画中画",
+    }
+}
+
 #[derive(Default)]
 pub struct PipManager {
     sessions: HashMap<HwndId, PipSession>,
+    session_order: Vec<HwndId>,
     hide_original_override: Option<bool>,
+    tooltip_window: Option<LayeredSurfaceWindow>,
+    tooltip_hover_target: Option<(HwndId, PipMiniBarButton)>,
+    tooltip_hover_started_ms: Option<u64>,
+    tooltip_visible_text: Option<String>,
+    tooltip_screen_rect: Option<RectI32>,
 }
 
 impl PipManager {
@@ -1204,6 +1276,49 @@ impl PipManager {
         self.sessions.keys().copied().collect()
     }
 
+    /// Returns the source window handle whose visible PiP host or mini-bar covers `cursor`,
+    /// searching most recently created/interacted sessions first.
+    #[must_use]
+    pub fn target_hwnd_at_point(&self, cursor: (i32, i32)) -> Option<HwndId> {
+        for &target_hwnd in self.session_order.iter().rev() {
+            let Some(session) = self.sessions.get(&target_hwnd) else {
+                continue;
+            };
+            if session.minimized_to_anchor {
+                continue;
+            }
+            if session.displayed_rect.contains_point(cursor.0, cursor.1) {
+                return Some(target_hwnd);
+            }
+            if session.minibar_visible
+                && session
+                    .minibar_layout
+                    .is_some_and(|layout| layout.screen_rect.contains_point(cursor.0, cursor.1))
+            {
+                return Some(target_hwnd);
+            }
+        }
+        None
+    }
+
+    /// Returns the most recently created/restored visible PiP session's source window handle,
+    /// falling back to any active PiP session when all sessions are anchor-minimized.
+    #[must_use]
+    pub fn most_recent_active_target_hwnd(&self) -> Option<HwndId> {
+        for &target_hwnd in self.session_order.iter().rev() {
+            if let Some(session) = self.sessions.get(&target_hwnd) {
+                if !session.minimized_to_anchor {
+                    return Some(target_hwnd);
+                }
+            }
+        }
+        self.session_order
+            .iter()
+            .rev()
+            .copied()
+            .find(|hwnd| self.sessions.contains_key(hwnd))
+    }
+
     /// Returns `true` if `target_hwnd`'s PiP window is actively being dragged or corner-resized.
     #[must_use]
     pub fn is_user_interacting(&self, target_hwnd: HwndId) -> bool {
@@ -1216,6 +1331,28 @@ impl PipManager {
     #[must_use]
     pub fn hide_original_override(&self) -> Option<bool> {
         self.hide_original_override
+    }
+
+    /// Returns the currently displayed native tooltip text for a hovered `PipMiniBar` button, if any.
+    #[must_use]
+    pub fn active_tooltip_text(&self) -> Option<&str> {
+        self.tooltip_visible_text.as_deref()
+    }
+
+    /// Returns the screen-space bounding rectangle of the currently visible `PipMiniBar` tooltip, if any.
+    #[must_use]
+    pub fn tooltip_screen_rect(&self) -> Option<RectI32> {
+        self.tooltip_screen_rect
+    }
+
+    fn hide_minibar_tooltip(&mut self) {
+        self.tooltip_hover_target = None;
+        self.tooltip_hover_started_ms = None;
+        self.tooltip_visible_text = None;
+        self.tooltip_screen_rect = None;
+        if let Some(tip) = self.tooltip_window.as_mut() {
+            let _ = tip.hide();
+        }
     }
 
     /// Returns the screen-space bounding box of `btn` on `target_hwnd`'s top mini-control bar,
@@ -1413,6 +1550,7 @@ impl PipManager {
 
         session.interact_enabled = enabled;
         session.drag_session = None;
+        session.host.set_keyboard_activation_allowed(enabled && !session.pip_click_through);
         if !enabled {
             session.interact_events.clear();
         } else if session.hover_zoomed {
@@ -1748,6 +1886,7 @@ impl PipManager {
     ) -> Win32Result<bool> {
         if !is_valid_window(target_hwnd) {
             self.sessions.remove(&target_hwnd);
+            self.session_order.retain(|&id| id != target_hwnd);
             anchors.set_pip_anchor_state(target_hwnd, false, false);
             return Ok(false);
         }
@@ -1770,6 +1909,8 @@ impl PipManager {
         if session.frozen {
             session.host.invalidate();
         }
+        self.session_order.retain(|&id| id != target_hwnd);
+        self.session_order.push(target_hwnd);
         anchors.set_pip_anchor_state(target_hwnd, false, false);
 
         info!(
@@ -1831,7 +1972,7 @@ impl PipManager {
     pub fn tick_with_cursor(
         &mut self,
         d2d: &mut D2dContext,
-        _now_ms: u64,
+        now_ms: u64,
         cursor_screen: (i32, i32),
         config: &AppConfig,
         registry: &mut WindowStateRegistry,
@@ -1839,6 +1980,8 @@ impl PipManager {
         let mut commands: Vec<PipCommand> = Vec::new();
         let mut quick_restore_exits: Vec<HwndId> = Vec::new();
         let mut minibar_actions: Vec<PendingMiniBarAction> = Vec::new();
+        let mut hovered_tooltip_candidate: Option<(HwndId, PipMiniBarButton, RectI32, RectI32, u32)> =
+            None;
 
         let active_targets: Vec<HwndId> = self.sessions.keys().copied().collect();
 
@@ -1962,12 +2105,30 @@ impl PipManager {
                         if let Some(corner) =
                             hit_test_pip_corner(batch_rect.width(), batch_rect.height(), x, y, dpi)
                         {
-                            let (corner_x, corner_y) = corner_point_of_rect(batch_rect, corner);
+                            session.host.begin_mouse_capture();
+                            let start_rect = if session.hover_zoomed {
+                                session.hover_zoomed = false;
+                                session.displayed_rect = session.base_rect;
+                                let _ = session.host.set_bounds(session.base_rect, true);
+                                let _ = session.sync_dwm_thumbnail();
+                                session.base_rect
+                            } else {
+                                batch_rect
+                            };
+                            let (corner_x, corner_y) = corner_point_of_rect(start_rect, corner);
+                            let (offset_x, offset_y) = if start_rect == batch_rect {
+                                (
+                                    corner_x.saturating_sub(screen_x),
+                                    corner_y.saturating_sub(screen_y),
+                                )
+                            } else {
+                                (0, 0)
+                            };
                             session.resize_session = Some(PipResizeSession {
                                 corner,
-                                start_rect: batch_rect,
-                                corner_offset_x: corner_x.saturating_sub(screen_x),
-                                corner_offset_y: corner_y.saturating_sub(screen_y),
+                                start_rect,
+                                corner_offset_x: offset_x,
+                                corner_offset_y: offset_y,
                                 latest_rect: None,
                             });
                             session.drag_session = None;
@@ -1977,6 +2138,7 @@ impl PipManager {
                         if session.interact_enabled {
                             session.push_interact_event(ev);
                         } else {
+                            session.host.begin_mouse_capture();
                             let (grab_ox, grab_oy) = if session.hover_zoomed
                                 && batch_rect.width() > 0
                                 && batch_rect.height() > 0
@@ -2046,6 +2208,7 @@ impl PipManager {
                         y,
                         ..
                     } => {
+                        session.host.end_mouse_capture();
                         let screen_x = batch_rect.left.saturating_add(x);
                         let screen_y = batch_rect.top.saturating_add(y);
 
@@ -2085,6 +2248,26 @@ impl PipManager {
                             }
                         } else {
                             session.push_interact_event(ev);
+                        }
+                    }
+                    PipHostInputEvent::CaptureLost => {
+                        session.host.end_mouse_capture();
+                        if let Some(resize) = session.resize_session.take() {
+                            if let Some(final_rect) = resize.latest_rect {
+                                pending_resized_rect = Some(final_rect);
+                                just_finished_frame_gesture = true;
+                            }
+                        }
+                        if let Some(drag) = session.drag_session.take() {
+                            if drag.dragging {
+                                if let Some(final_origin) = drag.latest_origin {
+                                    pending_drag_origin = Some(final_origin);
+                                    just_finished_frame_gesture = true;
+                                }
+                            }
+                        }
+                        if session.interact_enabled {
+                            session.push_interact_event(PipHostInputEvent::CaptureLost);
                         }
                     }
                     other => {
@@ -2220,6 +2403,66 @@ impl PipManager {
             }
 
             session.refresh_minibar(d2d, should_show_minibar)?;
+
+            if should_show_minibar
+                && session.minibar_pressed_btn.is_none()
+                && hovered_tooltip_candidate.is_none()
+            {
+                if let (Some(btn), Some(layout)) =
+                    (session.minibar_hovered_btn, session.minibar_layout)
+                {
+                    let client_rc = layout.button_client_rects[btn.index()];
+                    let ox = layout.screen_rect.left;
+                    let oy = layout.screen_rect.top;
+                    let btn_screen_rect = RectI32::new(
+                        ox.saturating_add(client_rc.left),
+                        oy.saturating_add(client_rc.top),
+                        ox.saturating_add(client_rc.right),
+                        oy.saturating_add(client_rc.bottom),
+                    );
+                    hovered_tooltip_candidate = Some((target_hwnd, btn, btn_screen_rect, work_rect, dpi));
+                }
+            }
+        }
+
+        if !quick_restore_exits.is_empty() || !minibar_actions.is_empty() {
+            self.hide_minibar_tooltip();
+        } else if let Some((target_hwnd, btn, anchor_rect, work_rect, dpi)) =
+            hovered_tooltip_candidate
+        {
+            let hover_key = (target_hwnd, btn);
+            let started_ms = if self.tooltip_hover_target == Some(hover_key) {
+                *self.tooltip_hover_started_ms.get_or_insert(now_ms)
+            } else {
+                self.tooltip_hover_target = Some(hover_key);
+                self.tooltip_hover_started_ms = Some(now_ms);
+                self.tooltip_visible_text = None;
+                self.tooltip_screen_rect = None;
+                if let Some(tip) = self.tooltip_window.as_mut() {
+                    let _ = tip.hide();
+                }
+                now_ms
+            };
+
+            if now_ms.saturating_sub(started_ms) >= crate::toolbar::TOOLTIP_HOVER_DELAY_MS {
+                let label = pip_minibar_tooltip_label(btn);
+                let rect = crate::toolbar::render_tooltip_pill(
+                    &mut self.tooltip_window,
+                    PIP_MINIBAR_TOOLTIP_WINDOW_OPTIONS,
+                    d2d,
+                    label,
+                    anchor_rect,
+                    work_rect,
+                    dpi,
+                    ToolbarTheme::Dark,
+                    self.tooltip_visible_text.as_deref(),
+                    self.tooltip_screen_rect,
+                )?;
+                self.tooltip_visible_text = Some(label.to_string());
+                self.tooltip_screen_rect = Some(rect);
+            }
+        } else {
+            self.hide_minibar_tooltip();
         }
 
         // Execute deferred quick-restore exits (`!interact_enabled` single left click).
@@ -2289,6 +2532,7 @@ impl PipManager {
 
     /// Tears down any active PiP session when `target_hwnd` is destroyed externally (`EVENT_OBJECT_DESTROY`).
     pub fn on_target_destroyed(&mut self, target_hwnd: HwndId, registry: &mut WindowStateRegistry) {
+        self.session_order.retain(|&id| id != target_hwnd);
         if let Some(mut session) = self.sessions.remove(&target_hwnd) {
             session.teardown_windows();
             debug!(
@@ -2304,6 +2548,8 @@ impl PipManager {
     /// Destroys all active PiP windows (unregistering DWM thumbnails first) and restores every
     /// valid PiP-hidden source window back to its pre-PiP screen placement.
     pub fn shutdown_all(&mut self, registry: &mut WindowStateRegistry) {
+        self.hide_minibar_tooltip();
+        self.tooltip_window = None;
         let targets: Vec<HwndId> = self.sessions.keys().copied().collect();
         for target_hwnd in targets {
             let _ = self.exit_pip_internal(target_hwnd, false, registry);
@@ -2407,6 +2653,8 @@ impl PipManager {
         );
 
         self.sessions.insert(target_hwnd, session);
+        self.session_order.retain(|&id| id != target_hwnd);
+        self.session_order.push(target_hwnd);
         Ok(())
     }
 
@@ -2417,8 +2665,10 @@ impl PipManager {
         registry: &mut WindowStateRegistry,
     ) -> Win32Result<bool> {
         let Some(mut session) = self.sessions.remove(&target_hwnd) else {
+            self.session_order.retain(|&id| id != target_hwnd);
             return Ok(false);
         };
+        self.session_order.retain(|&id| id != target_hwnd);
 
         let was_hidden = session.hide_original_active;
         // Unregister DWM thumbnail FIRST, then drop PipMiniBar and PipHostWindow.
@@ -3322,9 +3572,63 @@ unsafe extern "system" fn pip_host_wnd_proc(
     }
 }
 
+fn pip_host_allows_keyboard_activate(hwnd: HWND) -> bool {
+    let key = hwnd.0 as isize;
+    PIP_HOST_STATES
+        .try_with(|cell| {
+            cell.try_borrow()
+                .ok()
+                .and_then(|map| map.get(&key).map(|e| e.allow_keyboard_activate))
+                .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
+fn is_cursor_in_pip_corner_now(hwnd: HWND) -> bool {
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_err() {
+        return false;
+    }
+    let Ok(win_rc) = get_window_rect_raw(id_from_hwnd(hwnd)) else {
+        return false;
+    };
+    let cx = pt.x.saturating_sub(win_rc.left);
+    let cy = pt.y.saturating_sub(win_rc.top);
+    let dpi = get_dpi_for_hwnd(id_from_hwnd(hwnd));
+    hit_test_pip_corner(win_rc.width(), win_rc.height(), cx, cy, dpi).is_some()
+}
+
+fn set_pip_host_noactivate_flag(hwnd: HWND, noactivate: bool) {
+    let current_bits = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as usize;
+    let mandatory_bits = (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST).0 as usize;
+    let noactivate_bit = WS_EX_NOACTIVATE.0 as usize;
+    let mut next_bits = current_bits | mandatory_bits;
+    if noactivate {
+        next_bits |= noactivate_bit;
+    } else {
+        next_bits &= !noactivate_bit;
+    }
+    if next_bits != current_bits {
+        unsafe {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_bits as isize);
+        }
+    }
+}
+
 fn pip_host_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE => {
+            if pip_host_allows_keyboard_activate(hwnd) && !is_cursor_in_pip_corner_now(hwnd) {
+                set_pip_host_noactivate_flag(hwnd, false);
+                LRESULT(MA_ACTIVATE as isize)
+            } else {
+                LRESULT(MA_NOACTIVATE as isize)
+            }
+        }
+        WM_KILLFOCUS => {
+            set_pip_host_noactivate_flag(hwnd, true);
+            LRESULT(0)
+        }
         WM_NCACTIVATE => LRESULT(1),
         WM_ACTIVATE => LRESULT(0),
         WM_ERASEBKGND => LRESULT(1),
@@ -3346,6 +3650,25 @@ fn pip_host_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_LBUTTONDOWN => {
             let (x, y) = unpack_signed_lparam_xy(lparam);
+            if pip_host_allows_keyboard_activate(hwnd) {
+                let mut client_rc = RECT::default();
+                let _ = unsafe { GetClientRect(hwnd, &mut client_rc) };
+                let dpi = get_dpi_for_hwnd(id_from_hwnd(hwnd));
+                let on_corner = hit_test_pip_corner(
+                    client_rc.right.saturating_sub(client_rc.left),
+                    client_rc.bottom.saturating_sub(client_rc.top),
+                    x,
+                    y,
+                    dpi,
+                )
+                .is_some();
+                if !on_corner {
+                    set_pip_host_noactivate_flag(hwnd, false);
+                    unsafe {
+                        let _ = SetFocus(hwnd);
+                    }
+                }
+            }
             record_pip_host_event(
                 hwnd,
                 PipHostInputEvent::MouseDown {
@@ -3437,7 +3760,7 @@ fn pip_host_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             );
             LRESULT(0)
         }
-        WM_CHAR => {
+        WM_CHAR | WM_IME_CHAR => {
             record_pip_host_event(
                 hwnd,
                 PipHostInputEvent::Char {
@@ -3465,6 +3788,10 @@ fn pip_host_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     scan_and_flags: lparam.0,
                 },
             );
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            record_pip_host_event(hwnd, PipHostInputEvent::CaptureLost);
             LRESULT(0)
         }
         WM_NCDESTROY => {
