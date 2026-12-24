@@ -41,13 +41,15 @@ docs/
 
 - [2026-12-23 · Phase 1 核心架构与基础窗口控制技术设计方案](<../design/2026-12-23-phase1-core-architecture-design.md>) — 锁定 Cargo Workspace 单向分层、双线程零锁通信、`WindowStateRegistry` 与崩溃恢复账本、Direct2D 圆角高亮边框防切菜单 Z 序、JSON 配置 50ms/300ms 双层防抖同步与计划任务静默提权自启方案。
 - [2026-12-23 · Phase 2~4 高阶特性与全量真实 E2E 测试技术设计方案](<../design/2026-12-23-phase2-4-advanced-features-and-e2e-design.md>) — 锁定八大模块完整 JSON Schema、顶部无抢焦点悬浮工具栏、桌面 Z-Order 分级悬浮锚点与 COM 拖放唤起、DWM Thumbnail (`rcSource`) + WGC 画中画与非 `SW_HIDE` 原窗保活隐藏、磁吸裁剪与 Smart Drag、D3D11 智能暗黑/三层语义毛玻璃 HLSL 着色器、`WDA_EXCLUDEFROMCAPTURE` 自动避让，以及 `/tests/browser/` + `crates/lumapane-e2e` 双轨真机点击 E2E 测试架构。
+- [2026-12-23 · LumaPane 操作体验加固与交互漏洞全量修复技术设计方案](<../design/2026-12-23-ux-hardening-and-interaction-fixes-design.md>) — 针对实机日志、Playwright 实操与全链路源码审计收敛的 17 项体验漏洞（P0×6、P1×6、P2×5），给出 `SetCapture` 指针捕获底座、PiP 交互按需键盘焦点与 IME 转发、工具栏子面板双向配置回写、智能热键靶向/录制期暂停/启动冲突提醒、非前台悬停与防遮挡布局、裁剪器 `Enter`/`Esc` 防透传及设置中心 Mica/双语/Toast/应用规则闭环方案。
 
 ### 进行中计划（`docs/plans/active/`）
 
-- *(当前无进行中计划：本期全量实施计划已全部达成并归档至下方 `completed/` 与 `reports/`。)*
+- （暂无进行中计划）
 
 ### 已归档计划与报告（`docs/plans/completed/` & `docs/plans/reports/`）
 
 | 日期 | 计划文档 | 验收报告 | 主题摘要 |
 | --- | --- | --- | --- |
 | 2026-12-23 | [LumaPane 全量功能与真实 E2E 交付完整实施计划](<completed/2026-12-23-lumapane-full-project-plan.md>) | [LumaPane 全量项目交付与真实 E2E 验收报告](<reports/2026-12-23-lumapane-full-project-report.md>) | 7 大阶段 24 项原子任务全部落地（十大核心功能域、八大 Fluent Mica 设置模块、7.8 MB Release 优化构建与 15.82 MB 冷启动私有工作集、208 项自动化测试含真实浏览器/WebView2 CDP 与 10 大真机桌面/`notepad.exe` 点击 E2E 全绿） |
+| 2026-12-23 | [LumaPane 操作体验加固与交互漏洞修复实施计划](<completed/2026-12-23-ux-hardening-and-interaction-fixes-plan.md>) | [LumaPane 操作体验加固与交互漏洞修复验收报告](<reports/2026-12-23-ux-hardening-and-interaction-fixes-report.md>) | 3 批次 12 项原子 TDD 任务全面根治 17 项实机操作体验漏洞（UX-01 ~ UX-17）：统一原生浮层 `SetCapture`、PiP 按需键盘焦点与 `WM_IME_CHAR`、子面板双向配置回写、智能热键靶向/录制期暂停/启动冲突一键换绑、悬停不透明三大豁免、非前台工具栏与原生 Direct2D 中文 Tooltip、裁剪器 `RegisterHotKey(Enter/Esc)`、设置中心 `NonBlockingPointerSensor`/悬浮自动消失 Toast/切页回顶/Win11 Mica 真透明/双语 i18n 与应用规则完整捕获闭环；242 项自动化与真机桌面 E2E 全绿 |

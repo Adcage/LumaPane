@@ -1,4 +1,8 @@
-# LumaPane
+<p align="center">
+  <img src="src/assets/lumapane-logo.png" alt="LumaPane Logo" width="84" height="84" />
+</p>
+
+<h1 align="center">LumaPane</h1>
 
 **LumaPane** 是一款面向 Windows 10/11 的原生级轻量桌面窗口增强与多任务空间编排工具：底层采用 **纯 Rust + Win32 / DWM / Direct2D / Direct3D 11** 实现后台常驻内核与零焦点抢占原生浮层（无界面常驻内存目标 **8~15 MB**，静止 CPU **0.00%**），配置端采用 **Tauri v2 + React 19 + Tailwind CSS v4 + `shadcn/ui` + Zustand** 实现按需创建、即关即毁的现代云母（Mica）设置中心。
 

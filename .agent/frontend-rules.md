@@ -17,8 +17,9 @@
 ## 二、 分层封装、全局 Token 与共享组件登记表（写页面必读）
 
 1. **设计 Token 与 Win11 云母主题单一来源（`src/styles/`）**：
-   * 背景透明度（适配 Tauri `window-vibrancy` Mica 云母侧边栏）、卡片表面色、文字层级、主题强调色、细滚动条样式与圆角阴影统一在 `src/styles/globals.css` 语义变量中定义，自动响应系统浅色/深色主题切换；
+   * 背景透明度（适配 Tauri `window-vibrancy` Mica 云母侧边栏：Tauri 运行时由 `src/main.tsx` 写入 `data-tauri-mica="true"` 放通 `html/body/#root` 透明底色，纯浏览器模式保持实体底色）、卡片表面色、文字层级、主题强调色、细滚动条样式与圆角阴影统一在 `src/styles/globals.css` 语义变量中定义，自动响应系统浅色/深色主题切换；
    * **严禁**在业务页面或业务组件中硬编码十六进制色值（用户自定义拾色器预设数据除外）或私造零散动画。
+   * **零依赖中英双语（`src/lib/i18n.ts`）**：设置中心全部页面、侧边栏与业务组件的用户可见文案统一接入 `useI18n()` / `translate(...)`（保持 `zh-CN` 与 `en-US` 词典键 100% 对称、非空，由 `src/lib/i18n.test.ts` 守卫）。
 2. **覆盖层与微交互动效统一收口**：
    * 弹窗（`Dialog`）、弹出面板（`Popover`，如取色器）、下拉菜单（`Select`）、气泡提示（`Tooltip`，如热键冲突红色预警）统一在 `src/components/ui/` 收口平滑进出场过渡动效，并尊重系统 `prefers-reduced-motion`。
 3. **三层组件严格分工与单向依赖（`@radix-ui/* → components/ui/ → components/business/ → pages/`）**：
@@ -46,7 +47,7 @@
 | 业务层 | `SettingCard` | `src/components/business/SettingCard.tsx` | Win11 Fluent 标准横向设置行卡片（左图标+标题+徽标+描述、右交互控件、可选底部扩展槽） | 禁止各设置页各自手写标题+描述+右侧控件的三栏卡片 DOM |
 | 业务层 | `HotkeyRecorder` | `src/components/business/HotkeyRecorder.tsx` | 点击即录制全局快捷键（规范化 `Ctrl+Alt+Shift+Win+<Key>`、`Esc` 取消、一键清空）与红框冲突气泡展示 | 禁止使用普通文本输入框手填快捷键或忽略冲突状态提示 |
 | 业务层 | `ColorSwatchPicker` | `src/components/business/ColorSwatchPicker.tsx` | Win11 8 色预设色块、`#RRGGBB` 实时校验输入框、颜色预览点与色板 Popover | 禁止各页手写零散颜色按钮或 `<input type="color">` 裸控件 |
-| 业务层 | `ToolbarPreviewMock` | `src/components/business/ToolbarPreviewMock.tsx` | 顶边悬浮工具栏实时窗口模拟器（双触发模式+三主题预览）与 `@dnd-kit/sortable` 拖拽/上下移/显隐编辑器 | 禁止在页面中复制工具栏排序逻辑或脱离 `@dnd-kit` 手写拖拽 |
+| 业务层 | `ToolbarPreviewMock` | `src/components/business/ToolbarPreviewMock.tsx` | 顶边悬浮工具栏实时窗口模拟器（双触发模式+三主题预览）与 `@dnd-kit/sortable` + `NonBlockingPointerSensor`（消除拖拽松手后 50ms `document` 捕获吞击）拖拽/上下移/显隐编辑器 | 禁止在页面中复制工具栏排序逻辑或脱离 `@dnd-kit` 手写拖拽 |
 | 业务层 | `RunningAppPicker` | `src/components/business/RunningAppPicker.tsx` | 运行中桌面应用搜索、真实 32×32 图标展示、列表刷新与一键加入黑白名单选择器 | 禁止业务页手动拼接 `RunningAppInfo` 列表与重复去重判断 |
 | 业务层 | `AdminStatusBadge` | `src/components/business/AdminStatusBadge.tsx` | 实时 UIPI 提权状态徽标（管理员/标准用户双态）与可选「立即以管理员重启」操作按钮 | 禁止各页散落手写权限状态文案与提权按钮 |
 | 业务层 | `ConfirmDialog` | `src/components/business/ConfirmDialog.tsx` | 基于 `ui/dialog` + `ui/button` 的高风险/破坏性操作统一二次确认弹窗 | 禁止使用 `window.confirm` 或各页重复拼装确认弹窗 DOM |
@@ -68,8 +69,8 @@
 
 ## 四、 交互防呆与异常处理底线
 
-1. **可读中文报错与日志收口（`LOG001` 守护）**：
-   * 当热键注册冲突（已被系统或其他软件占用）、管理员提权被用户在 UAC 弹窗取消、或配置文件导入校验失败时，必须以清晰的中文气泡/Toast 告知具体原因与处理建议；严禁静默无反应或直接抛原始 JSON 错误串；
+1. **可读报错、悬浮自动消失 Toast 与日志收口（`LOG001` 守护）**：
+   * 当热键注册冲突（已被系统或其他软件占用）、管理员提权被用户在 UAC 弹窗取消、自启降级/失败或配置文件导入校验失败时，必须以清晰气泡/Toast 告知具体原因与处理建议；Toast 统一位于右上角 `fixed` 悬浮不占位层（`success`/`info` `3200ms` 自动关闭、`warning` `5500ms` 自动关闭、`error` 保留手动关闭），切页时 `<main>` 滚动条必须归零；
    * 前端诊断日志统一走 `src/lib/logger.ts`，**严禁**在业务组件与 Store 中遗留 `console.log`。
 2. **高风险操作二次确认**：
    * “一键重置全部配置为默认值”、“清空已保存的单应用规则”等破坏性操作，必须经统一的 `ConfirmDialog` 说明影响范围并二次确认；“点击即录制快捷键”须支持按 `Esc` 取消录制、一键清空绑定，并实时标红冲突热键。
