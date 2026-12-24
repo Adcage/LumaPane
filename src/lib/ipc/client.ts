@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
+import { resolveLocale, translate, type I18nKey } from '../i18n-dictionaries';
 import { createLogger } from '../logger';
 import { getBrowserMockBackend } from './mock';
 import {
@@ -8,6 +9,7 @@ import {
   type AppConfig,
   type AppConfigPatch,
   type BatchMacroAction,
+  type HotkeyAction,
   type HotkeyOwnerCaptureResult,
   type HotkeyProbeResult,
   type IpcErrorPayload,
@@ -29,17 +31,20 @@ function generateClientTraceId(): string {
   return `lp-fe-${Date.now().toString(16)}-${seq.toString(16).padStart(4, '0')}`;
 }
 
-const DEFAULT_ERROR_MESSAGES: Record<string, string> = {
-  UAC_CANCELLED: '已取消管理员权限提升请求',
-  VALIDATION_ERROR: '配置参数校验失败，请检查输入项后重试',
-  IO_ERROR: '配置文件读写失败，请检查目录读写权限',
-  JSON_ERROR: 'JSON 配置格式错误，请核对文件内容',
-  IPC_ERROR: '与后台服务通信失败，请重试',
-  IPC_UNKNOWN_ERROR: '发生未知通信错误，请查看诊断日志',
+const DEFAULT_ERROR_KEYS: Record<string, I18nKey> = {
+  UAC_CANCELLED: 'ipc.error.UAC_CANCELLED',
+  VALIDATION_ERROR: 'ipc.error.VALIDATION_ERROR',
+  IO_ERROR: 'ipc.error.IO_ERROR',
+  JSON_ERROR: 'ipc.error.JSON_ERROR',
+  IPC_ERROR: 'ipc.error.IPC_ERROR',
+  IPC_UNKNOWN_ERROR: 'ipc.error.IPC_UNKNOWN_ERROR',
 };
 
 function defaultMessageForCode(code: string): string {
-  return DEFAULT_ERROR_MESSAGES[code] ?? '后台操作执行失败，请查看诊断日志';
+  const locale = resolveLocale(
+    typeof document !== 'undefined' ? document.documentElement.lang : undefined,
+  );
+  return translate(locale, DEFAULT_ERROR_KEYS[code] ?? 'ipc.error.DEFAULT');
 }
 
 function extractPayloadFromRecord(
@@ -193,7 +198,7 @@ export interface LumaPaneIpcClient {
   restoreAllWindows(): Promise<RestoreWindowsResult>;
   triggerBatchMacro(action: BatchMacroAction): Promise<void>;
   setHotkeysSuspended(suspended: boolean): Promise<void>;
-  probeHotkeyAvailability(combo: string): Promise<HotkeyProbeResult>;
+  probeHotkeyAvailability(combo: string, action?: HotkeyAction): Promise<HotkeyProbeResult>;
   captureHotkeyConflictOwner(timeoutMs?: number): Promise<HotkeyOwnerCaptureResult>;
   onConfigUpdated(handler: (config: AppConfig) => void): Promise<() => void>;
   onNavigateSection(handler: (section: string) => void): Promise<() => void>;
@@ -276,9 +281,11 @@ export const ipcClient: LumaPaneIpcClient = {
     );
   },
 
-  probeHotkeyAvailability(combo: string): Promise<HotkeyProbeResult> {
-    return callCommand('probe_hotkey_availability', { combo }, () =>
-      getBrowserMockBackend().probeHotkeyAvailability(combo),
+  probeHotkeyAvailability(combo: string, action?: HotkeyAction): Promise<HotkeyProbeResult> {
+    return callCommand(
+      'probe_hotkey_availability',
+      action === undefined ? { combo } : { combo, action },
+      () => getBrowserMockBackend().probeHotkeyAvailability(combo, action),
     );
   },
 
@@ -361,8 +368,10 @@ export const triggerBatchMacro = (action: BatchMacroAction): Promise<void> =>
   ipcClient.triggerBatchMacro(action);
 export const setHotkeysSuspended = (suspended: boolean): Promise<void> =>
   ipcClient.setHotkeysSuspended(suspended);
-export const probeHotkeyAvailability = (combo: string): Promise<HotkeyProbeResult> =>
-  ipcClient.probeHotkeyAvailability(combo);
+export const probeHotkeyAvailability = (
+  combo: string,
+  action?: HotkeyAction,
+): Promise<HotkeyProbeResult> => ipcClient.probeHotkeyAvailability(combo, action);
 export const captureHotkeyConflictOwner = (
   timeoutMs?: number,
 ): Promise<HotkeyOwnerCaptureResult> => ipcClient.captureHotkeyConflictOwner(timeoutMs);

@@ -6,14 +6,17 @@ import {
   Crosshair,
   Keyboard,
   Loader2,
+  Mouse,
   Play,
   RefreshCw,
+  Search,
   Sparkles,
   Zap,
 } from 'lucide-react';
 
 import { HotkeyRecorder } from '@/components/business/HotkeyRecorder';
 import { SettingSection } from '@/components/business/SettingSection';
+import type { SettingsNavKey } from '@/components/business/SettingsSidebar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -24,10 +27,26 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useI18n } from '@/lib/i18n';
+import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Slider } from '@/components/ui/slider';
+import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import {
   HOTKEY_ACTIONS,
+  WHEEL_ADJUST_TARGETS,
+  WHEEL_TOGGLE_IDLE_MAX_MS,
+  WHEEL_TOGGLE_IDLE_MIN_MS,
   ipcClient,
+  isWheelHotkeyAction,
   parseAndNormalizeHotkey,
   type BatchMacroAction,
   type HotkeyAction,
@@ -35,7 +54,11 @@ import {
   type HotkeyConflictCandidate,
   type HotkeyOwnerCaptureResult,
   type HotkeysConfig,
+  type WheelAdjustItemConfig,
+  type WheelAdjustTarget,
+  type WheelTriggerMode,
 } from '@/lib/ipc';
+import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 
 interface PendingInternalConflict {
@@ -56,10 +79,13 @@ interface PendingExternalConflict {
 
 const OWNER_CAPTURE_TIMEOUT_MS = 5000;
 
-function normalizeComboForCompare(raw: string | undefined): string {
+function normalizeComboForCompare(
+  raw: string | undefined,
+  allowModifierOnly = false,
+): string {
   if (!raw || raw.trim().length === 0) return '';
   try {
-    return parseAndNormalizeHotkey(raw) ?? raw.trim();
+    return parseAndNormalizeHotkey(raw, allowModifierOnly) ?? raw.trim();
   } catch {
     return raw.trim();
   }
@@ -74,7 +100,10 @@ function findInternalConflictAction(
   if (!targetUpper) return null;
   for (const candidateAction of HOTKEY_ACTIONS) {
     if (candidateAction === currentAction) continue;
-    const existing = normalizeComboForCompare(hotkeys[candidateAction]);
+    const existing = normalizeComboForCompare(
+      hotkeys[candidateAction],
+      isWheelHotkeyAction(candidateAction),
+    );
     if (existing.toUpperCase() === targetUpper) {
       return candidateAction;
     }
@@ -85,13 +114,38 @@ function findInternalConflictAction(
 const RECOMMENDED_HOTKEY_CANDIDATES: Record<HotkeyAction, readonly string[]> = {
   toggleTopmost: ['Ctrl+Alt+Z', 'Ctrl+Alt+T', 'Ctrl+Shift+Alt+Z'],
   toggleOpacity: ['Ctrl+Alt+A', 'Ctrl+Alt+O', 'Ctrl+Shift+Alt+A'],
+  opacityCoarseUp: ['Ctrl+Alt+Up', 'Ctrl+Shift+Alt+Equal'],
+  opacityCoarseDown: ['Ctrl+Alt+Down', 'Ctrl+Shift+Alt+Minus'],
+  opacityFineUp: ['Ctrl+Shift+Alt+Up', 'Ctrl+Alt+Period'],
+  opacityFineDown: ['Ctrl+Shift+Alt+Down', 'Ctrl+Alt+Comma'],
+  opacityReset: ['Ctrl+Alt+0', 'Ctrl+Shift+Alt+0'],
   toggleClickThrough: ['Ctrl+Alt+X', 'Ctrl+Alt+K', 'Ctrl+Shift+Alt+X'],
   togglePip: ['Ctrl+Alt+P', 'Ctrl+Alt+V', 'Ctrl+Shift+Alt+P'],
   togglePipInteract: ['Ctrl+Alt+I', 'Ctrl+Alt+E', 'Ctrl+Shift+Alt+I'],
   startPipCrop: ['Ctrl+Alt+C', 'Ctrl+Alt+R', 'Ctrl+Shift+Alt+C'],
   toggleDark: ['Ctrl+Alt+D', 'Ctrl+Alt+N', 'Ctrl+Shift+Alt+D'],
-  toggleGlass: ['Ctrl+Alt+G', 'Ctrl+Alt+B', 'Ctrl+Shift+Alt+G'],
+  togglePaper: ['Ctrl+Alt+G', 'Ctrl+Alt+B', 'Ctrl+Shift+Alt+G'],
+  toggleMonochrome: ['Ctrl+Alt+K', 'Ctrl+Shift+Alt+K'],
+  toggleDimmer: ['Ctrl+Alt+J', 'Ctrl+Shift+Alt+J'],
+  toggleAcrylic: ['Ctrl+Alt+Y', 'Ctrl+Shift+Alt+Y'],
+  toggleSpotlight: ['Ctrl+Alt+F', 'Ctrl+Alt+L', 'Ctrl+Shift+Alt+F'],
+  toggleDesktopSpotlight: ['Ctrl+Alt+Shift+G', 'Ctrl+Alt+Shift+L', 'Ctrl+Alt+Y'],
+  triggerSpotlightPulse: ['Ctrl+Alt+Space', 'Ctrl+Alt+U', 'Ctrl+Alt+Shift+U'],
+  toggleAutoDimInactive: ['Ctrl+Shift+Alt+F', 'Ctrl+Alt+H'],
   toggleAnchor: ['Ctrl+Alt+M', 'Ctrl+Alt+H', 'Ctrl+Shift+Alt+M'],
+  applyRememberedState: ['Ctrl+Alt+R', 'Ctrl+Shift+Alt+R'],
+  wheelOpacityCoarse: ['Ctrl+Alt+W', 'Alt+Shift+O'],
+  wheelOpacityFine: ['Ctrl+Shift+Alt+W', 'Ctrl+Alt+O'],
+  wheelSpotlightSizeCoarse: ['Ctrl+Alt+F1', 'Ctrl+Shift+Alt+F1'],
+  wheelSpotlightSizeFine: ['Ctrl+Alt+F2', 'Ctrl+Shift+Alt+F2'],
+  wheelSpotlightDimCoarse: ['Ctrl+Alt+F3', 'Ctrl+Shift+Alt+F3'],
+  wheelSpotlightDimFine: ['Ctrl+Alt+F4', 'Ctrl+Shift+Alt+F4'],
+  wheelPaperWarmthCoarse: ['Ctrl+Alt+F5', 'Ctrl+Shift+Alt+F5'],
+  wheelPaperWarmthFine: ['Ctrl+Alt+F6', 'Ctrl+Shift+Alt+F6'],
+  wheelDimmerLevelCoarse: ['Ctrl+Alt+F7', 'Ctrl+Shift+Alt+F7'],
+  wheelDimmerLevelFine: ['Ctrl+Alt+F8', 'Ctrl+Shift+Alt+F8'],
+  wheelAcrylicOpacityCoarse: ['Ctrl+Alt+F9', 'Ctrl+Shift+Alt+F9'],
+  wheelAcrylicOpacityFine: ['Ctrl+Alt+F10', 'Ctrl+Shift+Alt+F10'],
   batchShrinkAll: ['Ctrl+Alt+1', 'Ctrl+Shift+Alt+1'],
   batchMinimizeAllPip: ['Ctrl+Alt+2', 'Ctrl+Shift+Alt+2'],
   batchExitAllPip: ['Ctrl+Alt+3', 'Ctrl+Shift+Alt+3'],
@@ -160,107 +214,359 @@ export function buildRecommendedHotkeyPatch(
   return patch;
 }
 
-interface SingleWindowHotkeyMeta {
-  action: HotkeyAction;
-  label: string;
-  description: string;
+type HotkeyGroupKey = 'all' | 'topmost' | 'pip' | 'anchors' | 'filters' | 'batch';
+
+interface WheelStepBindingMeta {
+  target: WheelAdjustTarget;
+  precision: 'coarse' | 'fine';
+  unit: '%' | 'px';
+  stepOptions: readonly number[];
 }
 
-const SINGLE_WINDOW_HOTKEYS: readonly SingleWindowHotkeyMeta[] = [
+const WHEEL_ACTION_STEP_META: Partial<Record<HotkeyAction, WheelStepBindingMeta>> = {
+  wheelOpacityCoarse: { target: 'opacity', precision: 'coarse', unit: '%', stepOptions: [5, 8, 10, 15, 20, 25] },
+  wheelOpacityFine: { target: 'opacity', precision: 'fine', unit: '%', stepOptions: [1, 2, 3, 5] },
+  wheelSpotlightSizeCoarse: { target: 'spotlightSize', precision: 'coarse', unit: 'px', stepOptions: [12, 16, 24, 32, 48] },
+  wheelSpotlightSizeFine: { target: 'spotlightSize', precision: 'fine', unit: 'px', stepOptions: [2, 4, 6, 8, 12] },
+  wheelSpotlightDimCoarse: { target: 'spotlightDim', precision: 'coarse', unit: '%', stepOptions: [5, 8, 10, 15, 20] },
+  wheelSpotlightDimFine: { target: 'spotlightDim', precision: 'fine', unit: '%', stepOptions: [1, 2, 3, 5] },
+  wheelPaperWarmthCoarse: { target: 'paperWarmth', precision: 'coarse', unit: '%', stepOptions: [5, 8, 10, 15, 20] },
+  wheelPaperWarmthFine: { target: 'paperWarmth', precision: 'fine', unit: '%', stepOptions: [1, 2, 3, 5] },
+  wheelDimmerLevelCoarse: { target: 'dimmerLevel', precision: 'coarse', unit: '%', stepOptions: [4, 6, 8, 10, 15] },
+  wheelDimmerLevelFine: { target: 'dimmerLevel', precision: 'fine', unit: '%', stepOptions: [1, 2, 3, 5] },
+  wheelAcrylicOpacityCoarse: { target: 'acrylicOpacity', precision: 'coarse', unit: '%', stepOptions: [4, 6, 8, 10, 15] },
+  wheelAcrylicOpacityFine: { target: 'acrylicOpacity', precision: 'fine', unit: '%', stepOptions: [1, 2, 3, 5] },
+};
+
+const VALID_HOTKEY_GROUPS: readonly HotkeyGroupKey[] = [
+  'all',
+  'topmost',
+  'pip',
+  'anchors',
+  'filters',
+  'batch',
+];
+
+interface HotkeyEntryMeta {
+  action: HotkeyAction;
+  group: Exclude<HotkeyGroupKey, 'all'>;
+  labelKey: I18nKey;
+  descriptionKey: I18nKey;
+  stepKind?: 'coarse' | 'fine';
+  macroAction?: BatchMacroAction;
+}
+
+const HOTKEY_ENTRIES: readonly HotkeyEntryMeta[] = [
+  // Topmost & Opacity
   {
     action: 'toggleTopmost',
-    label: '切换窗口置顶',
-    description: '将当前前台焦点窗口固定在所有窗口最前端，并同步渲染抗锯齿外扩描边。',
+    group: 'topmost',
+    labelKey: 'hotkeys.action.toggleTopmost.label',
+    descriptionKey: 'hotkeys.action.toggleTopmost.desc',
   },
   {
     action: 'toggleOpacity',
-    label: '切换窗口半透明',
-    description: '在 100% 不透明与设定的默认半透明比例之间一键切换当前窗口。',
+    group: 'topmost',
+    labelKey: 'hotkeys.action.toggleOpacity.label',
+    descriptionKey: 'hotkeys.action.toggleOpacity.desc',
+  },
+  {
+    action: 'wheelOpacityCoarse',
+    group: 'topmost',
+    labelKey: 'hotkeys.action.wheelOpacityCoarse.label',
+    descriptionKey: 'hotkeys.action.wheelOpacityCoarse.desc',
+  },
+  {
+    action: 'wheelOpacityFine',
+    group: 'topmost',
+    labelKey: 'hotkeys.action.wheelOpacityFine.label',
+    descriptionKey: 'hotkeys.action.wheelOpacityFine.desc',
+  },
+  {
+    action: 'opacityCoarseUp',
+    group: 'topmost',
+    labelKey: 'hotkeys.action.opacityCoarseUp.label',
+    descriptionKey: 'hotkeys.action.opacityCoarseUp.desc',
+    stepKind: 'coarse',
+  },
+  {
+    action: 'opacityCoarseDown',
+    group: 'topmost',
+    labelKey: 'hotkeys.action.opacityCoarseDown.label',
+    descriptionKey: 'hotkeys.action.opacityCoarseDown.desc',
+    stepKind: 'coarse',
+  },
+  {
+    action: 'opacityFineUp',
+    group: 'topmost',
+    labelKey: 'hotkeys.action.opacityFineUp.label',
+    descriptionKey: 'hotkeys.action.opacityFineUp.desc',
+    stepKind: 'fine',
+  },
+  {
+    action: 'opacityFineDown',
+    group: 'topmost',
+    labelKey: 'hotkeys.action.opacityFineDown.label',
+    descriptionKey: 'hotkeys.action.opacityFineDown.desc',
+    stepKind: 'fine',
+  },
+  {
+    action: 'opacityReset',
+    group: 'topmost',
+    labelKey: 'hotkeys.action.opacityReset.label',
+    descriptionKey: 'hotkeys.action.opacityReset.desc',
   },
   {
     action: 'toggleClickThrough',
-    label: '切换点击穿透',
-    description: '开启或关闭当前窗口的鼠标点击穿透（WS_EX_TRANSPARENT），可隔窗操作底层应用。',
+    group: 'topmost',
+    labelKey: 'hotkeys.action.toggleClickThrough.label',
+    descriptionKey: 'hotkeys.action.toggleClickThrough.desc',
   },
+  // PiP & Crop
   {
     action: 'togglePip',
-    label: '切换画中画 (PiP)',
-    description: '将当前窗口转为可缩放的零拷贝实时画中画浮窗，再次按下还原原窗。',
+    group: 'pip',
+    labelKey: 'hotkeys.action.togglePip.label',
+    descriptionKey: 'hotkeys.action.togglePip.desc',
   },
   {
     action: 'togglePipInteract',
-    label: '切换画中画穿透交互',
-    description: '在画中画只读观察态与穿透交互态（点击/滚轮/键入/智能拖拽）之间切换。',
+    group: 'pip',
+    labelKey: 'hotkeys.action.togglePipInteract.label',
+    descriptionKey: 'hotkeys.action.togglePipInteract.desc',
   },
   {
     action: 'startPipCrop',
-    label: '启动画中画区域裁剪',
-    description: '唤起全屏智能磁吸区块裁剪器，框选当前窗口的局部区域生成专属小窗。',
+    group: 'pip',
+    labelKey: 'hotkeys.action.startPipCrop.label',
+    descriptionKey: 'hotkeys.action.startPipCrop.desc',
   },
-  {
-    action: 'toggleDark',
-    label: '切换智能暗黑模式',
-    description: '为当前浅色窗口实时叠加 D3D11 智能暗黑反转护眼滤镜。',
-  },
-  {
-    action: 'toggleGlass',
-    label: '切换毛玻璃滤镜',
-    description: '为当前窗口启用三层语义分割实时毛玻璃透视效果。',
-  },
+  // Floating Anchors
   {
     action: 'toggleAnchor',
-    label: '切换窗口悬浮锚点',
-    description: '将当前窗口收起为桌面侧边悬浮锚点气泡，或立即取消锚点固定。',
+    group: 'anchors',
+    labelKey: 'hotkeys.action.toggleAnchor.label',
+    descriptionKey: 'hotkeys.action.toggleAnchor.desc',
+  },
+  // Eye-Care Filters & Focus Spotlight
+  {
+    action: 'toggleDark',
+    group: 'filters',
+    labelKey: 'hotkeys.action.toggleDark.label',
+    descriptionKey: 'hotkeys.action.toggleDark.desc',
+  },
+  {
+    action: 'togglePaper',
+    group: 'filters',
+    labelKey: 'hotkeys.action.togglePaper.label',
+    descriptionKey: 'hotkeys.action.togglePaper.desc',
+  },
+  {
+    action: 'wheelPaperWarmthCoarse',
+    group: 'filters',
+    labelKey: 'hotkeys.action.wheelPaperWarmthCoarse.label',
+    descriptionKey: 'hotkeys.action.wheelPaperWarmthCoarse.desc',
+  },
+  {
+    action: 'wheelPaperWarmthFine',
+    group: 'filters',
+    labelKey: 'hotkeys.action.wheelPaperWarmthFine.label',
+    descriptionKey: 'hotkeys.action.wheelPaperWarmthFine.desc',
+  },
+  {
+    action: 'toggleMonochrome',
+    group: 'filters',
+    labelKey: 'hotkeys.action.toggleMonochrome.label',
+    descriptionKey: 'hotkeys.action.toggleMonochrome.desc',
+  },
+  {
+    action: 'toggleDimmer',
+    group: 'filters',
+    labelKey: 'hotkeys.action.toggleDimmer.label',
+    descriptionKey: 'hotkeys.action.toggleDimmer.desc',
+  },
+  {
+    action: 'wheelDimmerLevelCoarse',
+    group: 'filters',
+    labelKey: 'hotkeys.action.wheelDimmerLevelCoarse.label',
+    descriptionKey: 'hotkeys.action.wheelDimmerLevelCoarse.desc',
+  },
+  {
+    action: 'wheelDimmerLevelFine',
+    group: 'filters',
+    labelKey: 'hotkeys.action.wheelDimmerLevelFine.label',
+    descriptionKey: 'hotkeys.action.wheelDimmerLevelFine.desc',
+  },
+  {
+    action: 'toggleAcrylic',
+    group: 'filters',
+    labelKey: 'hotkeys.action.toggleAcrylic.label',
+    descriptionKey: 'hotkeys.action.toggleAcrylic.desc',
+  },
+  {
+    action: 'wheelAcrylicOpacityCoarse',
+    group: 'filters',
+    labelKey: 'hotkeys.action.wheelAcrylicOpacityCoarse.label',
+    descriptionKey: 'hotkeys.action.wheelAcrylicOpacityCoarse.desc',
+  },
+  {
+    action: 'wheelAcrylicOpacityFine',
+    group: 'filters',
+    labelKey: 'hotkeys.action.wheelAcrylicOpacityFine.label',
+    descriptionKey: 'hotkeys.action.wheelAcrylicOpacityFine.desc',
+  },
+  {
+    action: 'toggleSpotlight',
+    group: 'filters',
+    labelKey: 'hotkeys.action.toggleSpotlight.label',
+    descriptionKey: 'hotkeys.action.toggleSpotlight.desc',
+  },
+  {
+    action: 'wheelSpotlightSizeCoarse',
+    group: 'filters',
+    labelKey: 'hotkeys.action.wheelSpotlightSizeCoarse.label',
+    descriptionKey: 'hotkeys.action.wheelSpotlightSizeCoarse.desc',
+  },
+  {
+    action: 'wheelSpotlightSizeFine',
+    group: 'filters',
+    labelKey: 'hotkeys.action.wheelSpotlightSizeFine.label',
+    descriptionKey: 'hotkeys.action.wheelSpotlightSizeFine.desc',
+  },
+  {
+    action: 'wheelSpotlightDimCoarse',
+    group: 'filters',
+    labelKey: 'hotkeys.action.wheelSpotlightDimCoarse.label',
+    descriptionKey: 'hotkeys.action.wheelSpotlightDimCoarse.desc',
+  },
+  {
+    action: 'wheelSpotlightDimFine',
+    group: 'filters',
+    labelKey: 'hotkeys.action.wheelSpotlightDimFine.label',
+    descriptionKey: 'hotkeys.action.wheelSpotlightDimFine.desc',
+  },
+  {
+    action: 'toggleDesktopSpotlight',
+    group: 'filters',
+    labelKey: 'hotkeys.action.toggleDesktopSpotlight.label',
+    descriptionKey: 'hotkeys.action.toggleDesktopSpotlight.desc',
+    macroAction: 'toggleDesktopSpotlight',
+  },
+  {
+    action: 'triggerSpotlightPulse',
+    group: 'filters',
+    labelKey: 'hotkeys.action.triggerSpotlightPulse.label',
+    descriptionKey: 'hotkeys.action.triggerSpotlightPulse.desc',
+    macroAction: 'triggerSpotlightPulse',
+  },
+  {
+    action: 'toggleAutoDimInactive',
+    group: 'filters',
+    labelKey: 'hotkeys.action.toggleAutoDimInactive.label',
+    descriptionKey: 'hotkeys.action.toggleAutoDimInactive.desc',
+    macroAction: 'toggleAutoDimInactive',
+  },
+  // Batch Macros & App Memory
+  {
+    action: 'applyRememberedState',
+    group: 'batch',
+    labelKey: 'hotkeys.action.applyRememberedState.label',
+    descriptionKey: 'hotkeys.action.applyRememberedState.desc',
+  },
+  {
+    action: 'batchShrinkAll',
+    group: 'batch',
+    labelKey: 'hotkeys.action.batchShrinkAll.label',
+    descriptionKey: 'hotkeys.action.batchShrinkAll.desc',
+    macroAction: 'shrinkAll',
+  },
+  {
+    action: 'batchMinimizeAllPip',
+    group: 'batch',
+    labelKey: 'hotkeys.action.batchMinimizeAllPip.label',
+    descriptionKey: 'hotkeys.action.batchMinimizeAllPip.desc',
+    macroAction: 'minimizeAllPip',
+  },
+  {
+    action: 'batchExitAllPip',
+    group: 'batch',
+    labelKey: 'hotkeys.action.batchExitAllPip.label',
+    descriptionKey: 'hotkeys.action.batchExitAllPip.desc',
+    macroAction: 'exitAllPip',
+  },
+  {
+    action: 'batchUntopAll',
+    group: 'batch',
+    labelKey: 'hotkeys.action.batchUntopAll.label',
+    descriptionKey: 'hotkeys.action.batchUntopAll.desc',
+    macroAction: 'untopAll',
+  },
+  {
+    action: 'batchToggleAnchors',
+    group: 'batch',
+    labelKey: 'hotkeys.action.batchToggleAnchors.label',
+    descriptionKey: 'hotkeys.action.batchToggleAnchors.desc',
+    macroAction: 'toggleAnchors',
   },
 ] as const;
 
-interface BatchMacroMeta {
-  slot: HotkeyAction;
-  macroAction: BatchMacroAction;
-  label: string;
-  description: string;
+const HOTKEY_GROUP_TABS: ReadonlyArray<{ key: HotkeyGroupKey; labelKey: I18nKey }> = [
+  { key: 'all', labelKey: 'hotkeys.groupAll' },
+  { key: 'topmost', labelKey: 'hotkeys.groupTopmost' },
+  { key: 'pip', labelKey: 'hotkeys.groupPip' },
+  { key: 'anchors', labelKey: 'hotkeys.groupAnchors' },
+  { key: 'filters', labelKey: 'hotkeys.groupFilters' },
+  { key: 'batch', labelKey: 'hotkeys.groupBatch' },
+];
+
+export interface HotkeysMacrosPageProps {
+  requestedTab?: string;
+  onNavigateSection?: (key: SettingsNavKey, tab?: string) => void;
 }
 
-const BATCH_MACRO_HOTKEYS: readonly BatchMacroMeta[] = [
-  {
-    slot: 'batchShrinkAll',
-    macroAction: 'shrinkAll',
-    label: '一键收缩全部窗口为画中画',
-    description: '批量将当前桌面活跃工作窗口折叠为整齐排列的画中画缩略图。',
-  },
-  {
-    slot: 'batchMinimizeAllPip',
-    macroAction: 'minimizeAllPip',
-    label: '一键最小化全部画中画',
-    description: '临时折叠隐藏所有正在显示的画中画浮窗，保持任务态随时可唤回。',
-  },
-  {
-    slot: 'batchExitAllPip',
-    macroAction: 'exitAllPip',
-    label: '一键退出全部画中画',
-    description: '关闭所有画中画缩略图，并将所有被保活隐藏的原窗口安全还原至原位。',
-  },
-  {
-    slot: 'batchUntopAll',
-    macroAction: 'untopAll',
-    label: '一键解除全部置顶',
-    description: '瞬间清除桌面上所有由 LumaPane 锁定的窗口置顶状态与高亮边框。',
-  },
-  {
-    slot: 'batchToggleAnchors',
-    macroAction: 'toggleAnchors',
-    label: '一键显隐全部悬浮锚点',
-    description: '快速隐藏或重新显示当前桌面侧边栏的所有悬浮锚点气泡。',
-  },
-] as const;
-
-export function HotkeysMacrosPage() {
+export function HotkeysMacrosPage({
+  requestedTab,
+  onNavigateSection,
+}: HotkeysMacrosPageProps) {
   const { t, isEn } = useI18n();
   const hotkeys = useConfigStore((s) => s.config.hotkeys);
+  const opacity = useConfigStore((s) => s.config.opacity);
+  const wheelAdjust = useConfigStore((s) => s.config.wheelAdjust);
   const hotkeyStatuses = useConfigStore((s) => s.hotkeyStatuses);
   const updateHotkeys = useConfigStore((s) => s.updateHotkeys);
+  const updateWheelAdjust = useConfigStore((s) => s.updateWheelAdjust);
   const flushPendingPatch = useConfigStore((s) => s.flushPendingPatch);
   const triggerBatchMacro = useConfigStore((s) => s.triggerBatchMacro);
+
+  const [activeGroup, setActiveGroup] = React.useState<HotkeyGroupKey>(() =>
+    requestedTab && VALID_HOTKEY_GROUPS.includes(requestedTab as HotkeyGroupKey)
+      ? (requestedTab as HotkeyGroupKey)
+      : 'all',
+  );
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [onlyConflicts, setOnlyConflicts] = React.useState(false);
+
+  React.useEffect(() => {
+    if (requestedTab && VALID_HOTKEY_GROUPS.includes(requestedTab as HotkeyGroupKey)) {
+      setActiveGroup(requestedTab as HotkeyGroupKey);
+    }
+  }, [requestedTab]);
+
+  const updateWheelItem = React.useCallback(
+    (target: WheelAdjustTarget, patch: Partial<WheelAdjustItemConfig>) => {
+      const nextItems = WHEEL_ADJUST_TARGETS.map((itemTarget) => {
+        const existing = wheelAdjust.items.find((i) => i.target === itemTarget) ?? {
+          target: itemTarget,
+          enabled: true,
+          coarseStep: 10,
+          fineStep: 2,
+        };
+        return itemTarget === target ? { ...existing, ...patch } : existing;
+      });
+      updateWheelAdjust({ enabled: true, items: nextItems });
+    },
+    [wheelAdjust.items, updateWheelAdjust],
+  );
 
   const [runningMacro, setRunningMacro] = React.useState<BatchMacroAction | null>(null);
   const [applyingRecommended, setApplyingRecommended] = React.useState(false);
@@ -290,20 +596,33 @@ export function HotkeysMacrosPage() {
     return () => window.clearInterval(timer);
   }, [locatingOwner]);
 
-  const actionLabelMap = React.useMemo(() => {
-    const map: Partial<Record<HotkeyAction, string>> = {};
-    for (const item of SINGLE_WINDOW_HOTKEYS) {
-      map[item.action] = item.label;
-    }
-    for (const item of BATCH_MACRO_HOTKEYS) {
-      map[item.slot] = item.label;
+  const entryByAction = React.useMemo(() => {
+    const map: Partial<Record<HotkeyAction, HotkeyEntryMeta>> = {};
+    for (const item of HOTKEY_ENTRIES) {
+      map[item.action] = item;
     }
     return map;
   }, []);
 
+  const formatEntryLabel = React.useCallback(
+    (entry: HotkeyEntryMeta) => {
+      if (entry.stepKind === 'coarse') {
+        return t(entry.labelKey, { step: opacity.coarseStepPercent });
+      }
+      if (entry.stepKind === 'fine') {
+        return t(entry.labelKey, { step: opacity.fineStepPercent });
+      }
+      return t(entry.labelKey);
+    },
+    [opacity.coarseStepPercent, opacity.fineStepPercent, t],
+  );
+
   const getActionLabel = React.useCallback(
-    (action: HotkeyAction) => actionLabelMap[action] ?? action,
-    [actionLabelMap],
+    (action: HotkeyAction) => {
+      const entry = entryByAction[action];
+      return entry ? formatEntryLabel(entry) : action;
+    },
+    [entryByAction, formatEntryLabel],
   );
 
   const conflictSummary = React.useMemo(() => {
@@ -334,7 +653,7 @@ export function HotkeysMacrosPage() {
       clearInternalConflictAction?: HotkeyAction,
     ) => {
       try {
-        const probe = await ipcClient.probeHotkeyAvailability(nextCanonical);
+        const probe = await ipcClient.probeHotkeyAvailability(nextCanonical, action);
         if (!probe.available) {
           resetExternalLocateState();
           setPendingExternalConflict({
@@ -375,8 +694,9 @@ export function HotkeysMacrosPage() {
         return;
       }
 
-      const nextCanonical = normalizeComboForCompare(trimmed);
-      const currentCanonical = normalizeComboForCompare(hotkeys[action]);
+      const allowModifierOnly = isWheelHotkeyAction(action);
+      const nextCanonical = normalizeComboForCompare(trimmed, allowModifierOnly);
+      const currentCanonical = normalizeComboForCompare(hotkeys[action], allowModifierOnly);
 
       const conflictAction = findInternalConflictAction(hotkeys, action, nextCanonical);
       if (conflictAction) {
@@ -401,9 +721,23 @@ export function HotkeysMacrosPage() {
     await probeAndApplyHotkey(pending.action, pending.combo, pending.conflictAction);
   };
 
+  const canSwapInternalConflict = React.useMemo(() => {
+    if (!pendingInternalConflict) return false;
+    const prev = pendingInternalConflict.currentActionPreviousCombo;
+    if (prev.length === 0) return false;
+    if (isWheelHotkeyAction(pendingInternalConflict.conflictAction)) {
+      return true;
+    }
+    try {
+      return parseAndNormalizeHotkey(prev, false) !== null;
+    } catch {
+      return false;
+    }
+  }, [pendingInternalConflict]);
+
   const handleConfirmInternalSwap = async () => {
     const pending = pendingInternalConflict;
-    if (!pending) return;
+    if (!pending || !canSwapInternalConflict) return;
     setPendingInternalConflict(null);
     updateHotkeys({
       [pending.action]: pending.combo,
@@ -415,8 +749,34 @@ export function HotkeysMacrosPage() {
   const handleUseSuggestedExternal = async () => {
     const pending = pendingExternalConflict;
     if (!pending?.suggestedAlternative) return;
+    const suggested = normalizeComboForCompare(
+      pending.suggestedAlternative,
+      isWheelHotkeyAction(pending.action),
+    );
     setPendingExternalConflict(null);
-    updateHotkeys({ [pending.action]: pending.suggestedAlternative });
+
+    const conflictAction = findInternalConflictAction(hotkeys, pending.action, suggested);
+    if (conflictAction && conflictAction !== pending.clearInternalConflictAction) {
+      setPendingInternalConflict({
+        action: pending.action,
+        conflictAction,
+        combo: suggested,
+        currentActionPreviousCombo: normalizeComboForCompare(
+          hotkeys[pending.action],
+          isWheelHotkeyAction(pending.action),
+        ),
+      });
+      return;
+    }
+
+    if (pending.clearInternalConflictAction) {
+      updateHotkeys({
+        [pending.clearInternalConflictAction]: '',
+        [pending.action]: suggested,
+      });
+    } else {
+      updateHotkeys({ [pending.action]: suggested });
+    }
     await flushPendingPatch();
   };
 
@@ -453,7 +813,7 @@ export function HotkeysMacrosPage() {
       const verifiedPatch: Partial<HotkeysConfig> = { ...patch };
       for (const [action, candidate] of entries) {
         try {
-          const probe = await ipcClient.probeHotkeyAvailability(candidate);
+          const probe = await ipcClient.probeHotkeyAvailability(candidate, action);
           if (!probe.available && probe.suggestedAlternative) {
             verifiedPatch[action] = probe.suggestedAlternative;
           }
@@ -508,11 +868,149 @@ export function HotkeysMacrosPage() {
 
   return (
     <div data-testid="page-hotkeys-macros" className="space-y-7">
-      <header className="space-y-1">
-        <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-          {t('hotkeys.title')}
-        </h2>
-        <p className="text-sm text-[var(--text-secondary)]">{t('hotkeys.subtitle')}</p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+            {t('hotkeys.title')}
+          </h2>
+          <p className="text-sm text-[var(--text-secondary)]">{t('hotkeys.subtitle')}</p>
+        </div>
+
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="wheel-prefs-trigger"
+              className="shrink-0 gap-1.5"
+            >
+              <Mouse className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+              <span>{t('hotkeys.wheel.sectionTitle')}</span>
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-80 space-y-4 p-4" data-testid="wheel-prefs-popover">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-[var(--text-primary)]">
+                {t('hotkeys.wheel.sectionTitle')}
+              </p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {t('hotkeys.wheel.sectionDesc')}
+              </p>
+            </div>
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-medium text-[var(--text-primary)]">
+                  {t('hotkeys.wheel.showBubbleTitle')}
+                </p>
+                <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  {t('hotkeys.wheel.showBubbleDesc')}
+                </p>
+              </div>
+              <Switch
+                checked={wheelAdjust.showBubble}
+                aria-label={t('hotkeys.wheel.showBubbleTitle')}
+                data-testid="wheel-show-bubble-switch"
+                onCheckedChange={(showBubble) => updateWheelAdjust({ showBubble })}
+              />
+            </div>
+
+            <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+              <p className="text-xs font-medium text-[var(--text-primary)]">
+                {t('hotkeys.wheel.triggerModeTitle')}
+              </p>
+              <div
+                className="space-y-1.5"
+                role="radiogroup"
+                aria-label={t('hotkeys.wheel.triggerModeTitle')}
+              >
+                {(
+                  [
+                    {
+                      value: 'hold' as WheelTriggerMode,
+                      titleKey: 'hotkeys.wheel.modeHold' as I18nKey,
+                      descKey: 'hotkeys.wheel.modeHoldDesc' as I18nKey,
+                    },
+                    {
+                      value: 'toggle' as WheelTriggerMode,
+                      titleKey: 'hotkeys.wheel.modeToggle' as I18nKey,
+                      descKey: 'hotkeys.wheel.modeToggleDesc' as I18nKey,
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const selected = wheelAdjust.triggerMode === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`wheel-trigger-mode-${opt.value}`}
+                      onClick={() => updateWheelAdjust({ triggerMode: opt.value })}
+                      className={cn(
+                        'flex w-full cursor-pointer flex-col gap-0.5 rounded-[var(--radius-control)] border p-2.5 text-left transition-colors',
+                        selected
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--surface-control)] hover:border-[var(--border-strong)]',
+                      )}
+                    >
+                      <span className="text-xs font-medium text-[var(--text-primary)]">
+                        {t(opt.titleKey)}
+                      </span>
+                      <span className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        {t(opt.descKey)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {wheelAdjust.triggerMode === 'toggle' && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[var(--text-secondary)]">
+                      {t('hotkeys.wheel.idleTimeoutTitle')}
+                    </span>
+                    <Badge variant="secondary">{wheelAdjust.toggleIdleTimeoutMs} ms</Badge>
+                  </div>
+                  <Slider
+                    min={WHEEL_TOGGLE_IDLE_MIN_MS}
+                    max={WHEEL_TOGGLE_IDLE_MAX_MS}
+                    step={250}
+                    value={[wheelAdjust.toggleIdleTimeoutMs]}
+                    aria-label={t('hotkeys.wheel.idleTimeoutTitle')}
+                    data-testid="wheel-idle-timeout-slider"
+                    onValueChange={([toggleIdleTimeoutMs]) => {
+                      if (typeof toggleIdleTimeoutMs === 'number') {
+                        updateWheelAdjust({ toggleIdleTimeoutMs });
+                      }
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-start justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-medium text-[var(--text-primary)]">
+                  {t('hotkeys.wheel.topEdgeCueTitle')}
+                </p>
+                <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  {t('hotkeys.wheel.topEdgeCueDesc')}
+                </p>
+              </div>
+              <Switch
+                checked={wheelAdjust.topEdgeCueWheelOpacity}
+                aria-label={t('hotkeys.wheel.topEdgeCueTitle')}
+                data-testid="wheel-top-edge-cue-switch"
+                onCheckedChange={(topEdgeCueWheelOpacity) =>
+                  updateWheelAdjust({ topEdgeCueWheelOpacity })
+                }
+              />
+            </div>
+          </PopoverContent>
+        </Popover>
       </header>
 
       {conflictSummary.total > 0 && (
@@ -530,18 +1028,18 @@ export function HotkeysMacrosPage() {
               <p className="text-xs leading-relaxed opacity-90">
                 {[
                   conflictSummary.internal > 0
-                    ? `内部重复绑定 ${conflictSummary.internal} 项`
+                    ? t('hotkeys.conflictDetailInternal', { count: conflictSummary.internal })
                     : null,
                   conflictSummary.system > 0
-                    ? `已被系统或其他软件占用 ${conflictSummary.system} 项`
+                    ? t('hotkeys.conflictDetailSystem', { count: conflictSummary.system })
                     : null,
                   conflictSummary.invalid > 0
-                    ? `组合键格式无效 ${conflictSummary.invalid} 项`
+                    ? t('hotkeys.conflictDetailInvalid', { count: conflictSummary.invalid })
                     : null,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
-                。下方已用红色边框标出受影响动作。
+                {t('hotkeys.conflictHighlightHint')}
               </p>
             </div>
           </div>
@@ -589,68 +1087,252 @@ export function HotkeysMacrosPage() {
         </div>
       )}
 
-      <SettingSection
-        title={t('hotkeys.secSingleTitle')}
-        subtitle={t('hotkeys.secSingleSub')}
-        icon={<Keyboard className="h-4 w-4" />}
-      >
-        {SINGLE_WINDOW_HOTKEYS.map((item) => (
-          <HotkeyRecorder
-            key={item.action}
-            action={item.action}
-            label={item.label}
-            description={item.description}
-            value={hotkeys[item.action]}
-            bindState={hotkeyStatuses[item.action]}
-            testId={`hotkey-${item.action}`}
-            onChange={(nextShortcut) => {
-              void handleHotkeyRecorded(item.action, nextShortcut);
-            }}
-          />
-        ))}
-      </SettingSection>
-
-      <SettingSection
-        title={t('hotkeys.secBatchTitle')}
-        subtitle={t('hotkeys.secBatchSub')}
-        icon={<Zap className="h-4 w-4" />}
-      >
-        {BATCH_MACRO_HOTKEYS.map((item) => (
-          <div
-            key={item.slot}
-            className="flex flex-col gap-2 sm:flex-row sm:items-center"
-          >
-            <HotkeyRecorder
-              action={item.slot}
-              label={item.label}
-              description={item.description}
-              value={hotkeys[item.slot]}
-              bindState={hotkeyStatuses[item.slot]}
-              testId={`hotkey-${item.slot}`}
-              className="flex-1"
-              onChange={(nextShortcut) => {
-                void handleHotkeyRecorded(item.slot, nextShortcut);
-              }}
+      {/* Search & Functional Group Tabs */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative min-w-[220px] flex-1">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
+              aria-hidden="true"
             />
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={runningMacro === item.macroAction}
-              aria-label={`立即执行${item.label}`}
-              data-testid={`macro-run-${item.macroAction}`}
-              onClick={() => {
-                void handleTriggerMacro(item.macroAction);
-              }}
-              className="shrink-0 sm:h-10 sm:px-3.5"
-            >
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {runningMacro === item.macroAction ? t('hotkeys.running') : t('hotkeys.runNow')}
-              </span>
-            </Button>
+            <Input
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder={t('hotkeys.searchPlaceholder')}
+              data-testid="hotkeys-search-input"
+              className="pl-9"
+            />
           </div>
-        ))}
-      </SettingSection>
+          <Button
+            type="button"
+            size="sm"
+            variant={onlyConflicts ? 'default' : 'outline'}
+            data-testid="hotkeys-filter-conflicts"
+            onClick={() => setOnlyConflicts((prev) => !prev)}
+          >
+            {t('hotkeys.onlyConflictBtn', { count: conflictSummary.total })}
+          </Button>
+        </div>
+
+        <Tabs
+          value={activeGroup}
+          onValueChange={(next) => {
+            if (VALID_HOTKEY_GROUPS.includes(next as HotkeyGroupKey)) {
+              setActiveGroup(next as HotkeyGroupKey);
+            }
+          }}
+        >
+          <TabsList className="flex h-auto flex-wrap justify-start gap-1">
+            {HOTKEY_GROUP_TABS.map((group) => {
+              const count =
+                group.key === 'all'
+                  ? HOTKEY_ENTRIES.length
+                  : HOTKEY_ENTRIES.filter((entry) => entry.group === group.key).length;
+              return (
+                <TabsTrigger
+                  key={group.key}
+                  value={group.key}
+                  data-testid={`tab-hotkeys-${group.key}`}
+                >
+                  <span>{t(group.labelKey)}</span>
+                  <Badge variant="secondary" className="ml-1.5 px-1.5 py-0 text-[10px]">
+                    {count}
+                  </Badge>
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </Tabs>
+      </div>
+
+      {(() => {
+        const trimmed = searchQuery.trim().toLowerCase();
+        const visibleGroups =
+          activeGroup === 'all'
+            ? (['topmost', 'pip', 'anchors', 'filters', 'batch'] as const)
+            : ([activeGroup] as const);
+
+        const sections = visibleGroups
+          .map((groupKey) => {
+            const items = HOTKEY_ENTRIES.filter((entry) => {
+              if (entry.group !== groupKey) return false;
+              const bindState = hotkeyStatuses[entry.action];
+              const isConflict =
+                bindState &&
+                (bindState.status === 'internalConflict' ||
+                  bindState.status === 'systemConflict' ||
+                  bindState.status === 'invalid');
+              if (onlyConflicts && !isConflict) return false;
+              if (!trimmed) return true;
+              const label = formatEntryLabel(entry).toLowerCase();
+              const desc = t(entry.descriptionKey).toLowerCase();
+              const combo = (hotkeys[entry.action] ?? '').toLowerCase();
+              return label.includes(trimmed) || desc.includes(trimmed) || combo.includes(trimmed);
+            });
+            return { groupKey, items };
+          })
+          .filter((sec) => sec.items.length > 0);
+
+        if (sections.length === 0) {
+          return (
+            <div className="rounded-[var(--radius-card)] border border-dashed border-[var(--border-strong)] bg-[var(--surface-card)] px-6 py-10 text-center text-sm text-[var(--text-muted)]">
+              {t('hotkeys.emptySearch')}
+            </div>
+          );
+        }
+
+        const groupLabelMap: Record<Exclude<HotkeyGroupKey, 'all'>, I18nKey> = {
+          topmost: 'hotkeys.groupTopmost',
+          pip: 'hotkeys.groupPip',
+          anchors: 'hotkeys.groupAnchors',
+          filters: 'hotkeys.groupFilters',
+          batch: 'hotkeys.groupBatch',
+        };
+
+        return sections.map(({ groupKey, items }) => (
+          <SettingSection
+            key={groupKey}
+            title={t(groupLabelMap[groupKey])}
+            icon={groupKey === 'batch' ? <Zap className="h-4 w-4" /> : <Keyboard className="h-4 w-4" />}
+            action={
+              groupKey === 'topmost' && onNavigateSection ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  data-testid="hotkeys-jump-opacity-steps"
+                  onClick={() => onNavigateSection('topmost-opacity', 'opacity')}
+                  className="h-7 text-xs"
+                >
+                  {t('hotkeys.adjustStepsBtn')}
+                </Button>
+              ) : undefined
+            }
+          >
+            {items.map((item) => {
+              const label = formatEntryLabel(item);
+              const desc = t(item.descriptionKey);
+              const wheelMeta = WHEEL_ACTION_STEP_META[item.action];
+
+              if (wheelMeta) {
+                const itemCfg = wheelAdjust.items.find((i) => i.target === wheelMeta.target);
+                const curStep =
+                  wheelMeta.precision === 'coarse'
+                    ? (itemCfg?.coarseStep ?? wheelMeta.stepOptions[0])
+                    : (itemCfg?.fineStep ?? wheelMeta.stepOptions[0]);
+                const stepOptions = wheelMeta.stepOptions.includes(curStep)
+                  ? wheelMeta.stepOptions
+                  : [...wheelMeta.stepOptions, curStep].sort((a, b) => a - b);
+
+                return (
+                  <HotkeyRecorder
+                    key={item.action}
+                    action={item.action}
+                    label={label}
+                    description={desc}
+                    value={hotkeys[item.action]}
+                    bindState={hotkeyStatuses[item.action]}
+                    testId={`hotkey-${item.action}`}
+                    allowModifierOnly
+                    extraControl={
+                      <Select
+                        value={String(curStep)}
+                        onValueChange={(nextVal) => {
+                          const parsed = Number(nextVal);
+                          if (!Number.isNaN(parsed)) {
+                            updateWheelItem(
+                              wheelMeta.target,
+                              wheelMeta.precision === 'coarse'
+                                ? { coarseStep: parsed }
+                                : { fineStep: parsed },
+                            );
+                          }
+                        }}
+                      >
+                        <SelectTrigger
+                          data-testid={`wheel-step-${item.action}`}
+                          aria-label={`${label} ${t('hotkeys.wheel.coarseStep')}`}
+                          className="h-8 w-[104px] text-xs"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {stepOptions.map((stepVal) => (
+                            <SelectItem key={stepVal} value={String(stepVal)}>
+                              {t('hotkeys.wheel.coarseStep')} ±{stepVal}
+                              {wheelMeta.unit}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    }
+                    onChange={(nextShortcut) => {
+                      if (nextShortcut.trim().length > 0) {
+                        updateWheelItem(wheelMeta.target, { enabled: true });
+                      }
+                      void handleHotkeyRecorded(item.action, nextShortcut);
+                    }}
+                  />
+                );
+              }
+
+              if (item.macroAction) {
+                const macroAction = item.macroAction;
+                return (
+                  <div
+                    key={item.action}
+                    className="flex flex-col gap-2 sm:flex-row sm:items-center"
+                  >
+                    <HotkeyRecorder
+                      action={item.action}
+                      label={label}
+                      description={desc}
+                      value={hotkeys[item.action]}
+                      bindState={hotkeyStatuses[item.action]}
+                      testId={`hotkey-${item.action}`}
+                      className="flex-1"
+                      onChange={(nextShortcut) => {
+                        void handleHotkeyRecorded(item.action, nextShortcut);
+                      }}
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={runningMacro === macroAction}
+                      aria-label={t('hotkeys.runMacroAria', { label })}
+                      data-testid={`macro-run-${macroAction}`}
+                      onClick={() => {
+                        void handleTriggerMacro(macroAction);
+                      }}
+                      className="shrink-0 sm:h-10 sm:px-3.5"
+                    >
+                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {runningMacro === macroAction ? t('hotkeys.running') : t('hotkeys.runNow')}
+                      </span>
+                    </Button>
+                  </div>
+                );
+              }
+
+              return (
+                <HotkeyRecorder
+                  key={item.action}
+                  action={item.action}
+                  label={label}
+                  description={desc}
+                  value={hotkeys[item.action]}
+                  bindState={hotkeyStatuses[item.action]}
+                  testId={`hotkey-${item.action}`}
+                  onChange={(nextShortcut) => {
+                    void handleHotkeyRecorded(item.action, nextShortcut);
+                  }}
+                />
+              );
+            })}
+          </SettingSection>
+        ));
+      })()}
 
       {/* Internal Hotkey Conflict Confirmation Dialog (Overwrite / Swap / Cancel) */}
       <Dialog
@@ -696,8 +1378,7 @@ export function HotkeysMacrosPage() {
             >
               {t('hotkeys.internalConflictCancel')}
             </Button>
-            {pendingInternalConflict &&
-              pendingInternalConflict.currentActionPreviousCombo.length > 0 && (
+            {canSwapInternalConflict && (
                 <Button
                   variant="outline"
                   data-testid="hotkey-conflict-swap"

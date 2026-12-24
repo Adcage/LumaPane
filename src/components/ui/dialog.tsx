@@ -2,6 +2,7 @@ import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 
+import { resolveLocale, translate } from '@/lib/i18n-dictionaries';
 import { cn } from '@/lib/utils';
 
 export const Dialog = DialogPrimitive.Root;
@@ -28,8 +29,16 @@ export const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     hideCloseButton?: boolean;
+    closeAriaLabel?: string;
   }
->(({ className, children, hideCloseButton = false, ...props }, ref) => (
+>(({ className, children, hideCloseButton = false, closeAriaLabel, ...props }, ref) => {
+  const resolvedCloseAriaLabel =
+    closeAriaLabel ??
+    translate(
+      resolveLocale(typeof document !== 'undefined' ? document.documentElement.lang : undefined),
+      'dialog.closeAria',
+    );
+  return (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -46,7 +55,7 @@ export const DialogContent = React.forwardRef<
       {children}
       {!hideCloseButton && (
         <DialogPrimitive.Close
-          aria-label="关闭对话框"
+          aria-label={resolvedCloseAriaLabel}
           className={cn(
             'absolute top-4 right-4 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)]',
             'text-[var(--text-muted)] transition-colors duration-[var(--motion-fast)]',
@@ -59,7 +68,8 @@ export const DialogContent = React.forwardRef<
       )}
     </DialogPrimitive.Content>
   </DialogPortal>
-));
+  );
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 export function DialogHeader({

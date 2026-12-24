@@ -25,8 +25,11 @@ import {
   type RunningAppInfo,
   type RuntimeStatus,
   type SavedAppProfile,
+  type SpotlightConfig,
   type TopmostConfig,
+  type WheelAdjustConfig,
 } from '@/lib/ipc';
+import { resolveLocale, translate, type I18nKey } from '@/lib/i18n-dictionaries';
 import { createLogger } from '@/lib/logger';
 
 const PATCH_DEBOUNCE_MS = 50;
@@ -52,12 +55,15 @@ export interface StoreToast {
 
 type ConfigSectionKey = Exclude<keyof AppConfig, 'schemaVersion'>;
 
-const BATCH_MACRO_LABELS: Record<BatchMacroAction, string> = {
-  shrinkAll: '一键收缩全部窗口',
-  minimizeAllPip: '一键最小化全部画中画',
-  exitAllPip: '一键退出全部画中画',
-  untopAll: '一键解除全部置顶',
-  toggleAnchors: '一键显隐全部悬浮锚点',
+const BATCH_MACRO_LABEL_KEYS: Record<BatchMacroAction, I18nKey> = {
+  shrinkAll: 'hotkeys.action.batchShrinkAll.label',
+  minimizeAllPip: 'hotkeys.action.batchMinimizeAllPip.label',
+  exitAllPip: 'hotkeys.action.batchExitAllPip.label',
+  untopAll: 'hotkeys.action.batchUntopAll.label',
+  toggleAnchors: 'hotkeys.action.batchToggleAnchors.label',
+  toggleDesktopSpotlight: 'hotkeys.action.toggleDesktopSpotlight.label',
+  triggerSpotlightPulse: 'hotkeys.action.triggerSpotlightPulse.label',
+  toggleAutoDimInactive: 'hotkeys.macro.toggleAutoDimInactive.label',
 };
 
 let pendingPatch: AppConfigPatch | null = null;
@@ -168,6 +174,8 @@ export interface ConfigStoreState {
   updatePip: (patch: Partial<PipConfig>) => void;
   updateAnchors: (patch: Partial<AnchorsConfig>) => void;
   updateFilters: (patch: Partial<FiltersConfig>) => void;
+  updateSpotlight: (patch: Partial<SpotlightConfig>) => void;
+  updateWheelAdjust: (patch: Partial<WheelAdjustConfig>) => void;
   updateHotkeys: (patch: Partial<HotkeysConfig>) => void;
   updateAppRules: (patch: Partial<AppRulesConfig>) => void;
 
@@ -187,6 +195,9 @@ export interface ConfigStoreState {
 }
 
 export const useConfigStore = create<ConfigStoreState>((set, get) => {
+  const tStore = (key: I18nKey, params?: Record<string, string | number>): string =>
+    translate(resolveLocale(get().config.general.language), key, params);
+
   const recordIpcError = (action: string, title: string, err: unknown): StoreErrorState => {
     clearToastAutoDismissTimer();
     const normalized = normalizeIpcError(err);
@@ -271,10 +282,10 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
         }));
       }
       if (result.warnings && result.warnings.length > 0) {
-        pushToast('warning', '系统权限提示', result.warnings.join(' '));
+        pushToast('warning', tStore('toast.privilegeWarningTitle'), result.warnings.join(' '));
       }
     } catch (err) {
-      recordIpcError('patch_config', '配置同步失败', err);
+      recordIpcError('patch_config', tStore('toast.patchFailed'), err);
     } finally {
       inFlightCount = Math.max(0, inFlightCount - 1);
       set({ saving: inFlightCount > 0 || pendingPatch !== null });
@@ -383,7 +394,7 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
           return;
         }
         set({ loading: false });
-        recordIpcError('initialize', '初始化设置中心失败', err);
+        recordIpcError('initialize', tStore('toast.initFailed'), err);
       }
     },
 
@@ -396,6 +407,8 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
     updatePip: (patch) => scheduleSectionPatch('pip', patch),
     updateAnchors: (patch) => scheduleSectionPatch('anchors', patch),
     updateFilters: (patch) => scheduleSectionPatch('filters', patch),
+    updateSpotlight: (patch) => scheduleSectionPatch('spotlight', patch),
+    updateWheelAdjust: (patch) => scheduleSectionPatch('wheelAdjust', patch),
     updateHotkeys: (patch) => scheduleSectionPatch('hotkeys', patch),
     updateAppRules: (patch) => scheduleSectionPatch('appRules', patch),
 
@@ -415,10 +428,10 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
               : state.runtimeStatus,
           }));
         }
-        pushToast('success', '已重置配置', '所有设置项已恢复为默认值并即时生效');
+        pushToast('success', tStore('toast.resetTitle'), tStore('toast.resetDesc'));
         return true;
       } catch (err) {
-        recordIpcError('reset_config', '重置配置失败', err);
+        recordIpcError('reset_config', tStore('toast.resetFailed'), err);
         return false;
       } finally {
         inFlightCount = Math.max(0, inFlightCount - 1);
@@ -430,10 +443,10 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
       await flushPendingPatch();
       try {
         const json = await ipcClient.exportConfigJson();
-        pushToast('success', '导出成功', '当前配置已生成 JSON 快照');
+        pushToast('success', tStore('toast.exportTitle'), tStore('toast.exportDesc'));
         return json;
       } catch (err) {
-        recordIpcError('export_config_json', '导出配置失败', err);
+        recordIpcError('export_config_json', tStore('toast.exportFailed'), err);
         return null;
       }
     },
@@ -455,13 +468,13 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
           }));
         }
         if (result.warnings && result.warnings.length > 0) {
-          pushToast('warning', '导入成功（含权限提示）', result.warnings.join(' '));
+          pushToast('warning', tStore('toast.importWarningTitle'), result.warnings.join(' '));
         } else {
-          pushToast('success', '导入成功', '配置已校验并热重载应用');
+          pushToast('success', tStore('toast.importTitle'), tStore('toast.importDesc'));
         }
         return true;
       } catch (err) {
-        recordIpcError('import_config_json', '导入配置失败', err);
+        recordIpcError('import_config_json', tStore('toast.importFailed'), err);
         return false;
       } finally {
         inFlightCount = Math.max(0, inFlightCount - 1);
@@ -479,7 +492,7 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
         return status;
       } catch (err) {
         if (!options?.silent) {
-          recordIpcError('get_runtime_status', '获取运行状态失败', err);
+          recordIpcError('get_runtime_status', tStore('toast.statusFailed'), err);
         }
         return null;
       }
@@ -493,7 +506,7 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
         return apps;
       } catch (err) {
         set({ refreshingApps: false });
-        recordIpcError('list_running_apps', '读取运行中的应用失败', err);
+        recordIpcError('list_running_apps', tStore('toast.runningAppsFailed'), err);
         return get().runningApps;
       }
     },
@@ -508,10 +521,14 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
         if (mutationGeneration === sentGeneration) {
           set({ config: updatedConfig });
         }
-        pushToast('success', '已保存应用规则', `已更新 ${profile.exeName} 的专属窗口预设`);
+        pushToast(
+          'success',
+          tStore('toast.profileSavedTitle'),
+          tStore('toast.profileSavedDesc', { exe: profile.exeName }),
+        );
         return true;
       } catch (err) {
-        recordIpcError('save_app_profile', '保存应用规则失败', err);
+        recordIpcError('save_app_profile', tStore('toast.profileSaveFailed'), err);
         return false;
       } finally {
         inFlightCount = Math.max(0, inFlightCount - 1);
@@ -529,10 +546,10 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
         if (mutationGeneration === sentGeneration) {
           set({ config: updatedConfig });
         }
-        pushToast('info', '已删除应用规则', '选定的单应用预设已移除');
+        pushToast('info', tStore('toast.profileDeletedTitle'), tStore('toast.profileDeletedDesc'));
         return true;
       } catch (err) {
-        recordIpcError('delete_app_profile', '删除应用规则失败', err);
+        recordIpcError('delete_app_profile', tStore('toast.profileDeleteFailed'), err);
         return false;
       } finally {
         inFlightCount = Math.max(0, inFlightCount - 1);
@@ -544,11 +561,11 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
       set({ lastError: null });
       try {
         await ipcClient.requestAdminRestart();
-        pushToast('info', '正在提权重启', '已发起管理员权限重启请求');
+        pushToast('info', tStore('toast.adminRestartTitle'), tStore('toast.adminRestartDesc'));
         await get().refreshRuntimeStatus();
         return true;
       } catch (err) {
-        recordIpcError('request_admin_restart', '管理员提权未完成', err);
+        recordIpcError('request_admin_restart', tStore('toast.adminRestartFailed'), err);
         return false;
       }
     },
@@ -559,13 +576,13 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
         const result = await ipcClient.restoreAllWindows();
         pushToast(
           'success',
-          '已还原窗口状态',
-          `已安全恢复 ${result.restoredCount} 个受管窗口的原始样式`,
+          tStore('toast.restoreWindowsTitle'),
+          tStore('toast.restoreWindowsDesc', { count: result.restoredCount }),
         );
         await get().refreshRuntimeStatus();
         return result;
       } catch (err) {
-        recordIpcError('restore_all_windows', '还原窗口失败', err);
+        recordIpcError('restore_all_windows', tStore('toast.restoreWindowsFailed'), err);
         return null;
       }
     },
@@ -574,11 +591,15 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
       set({ lastError: null });
       try {
         await ipcClient.triggerBatchMacro(action);
-        pushToast('success', '批量操作已执行', `已触发「${BATCH_MACRO_LABELS[action]}」`);
+        pushToast(
+          'success',
+          tStore('toast.batchMacroTitle'),
+          tStore('toast.batchMacroDesc', { label: tStore(BATCH_MACRO_LABEL_KEYS[action]) }),
+        );
         await get().refreshRuntimeStatus();
         return true;
       } catch (err) {
-        recordIpcError('trigger_batch_macro', '批量操作失败', err);
+        recordIpcError('trigger_batch_macro', tStore('toast.batchMacroFailed'), err);
         return false;
       }
     },

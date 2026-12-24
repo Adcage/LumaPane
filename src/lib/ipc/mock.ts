@@ -1,10 +1,41 @@
 import {
+  ACRYLIC_OPACITY_MAX_PERCENT,
+  ACRYLIC_OPACITY_MIN_PERCENT,
   CURRENT_SCHEMA_VERSION,
   DEFAULT_APP_CONFIG,
+  DIMMER_LEVEL_MAX,
+  DIMMER_LEVEL_MIN,
+  EINK_CONTRAST_MAX,
+  EINK_CONTRAST_MIN,
   HOTKEY_ACTIONS,
   LumaPaneIpcError,
+  OPACITY_COARSE_STEP_MAX,
+  OPACITY_COARSE_STEP_MIN,
+  OPACITY_FINE_STEP_MAX,
+  OPACITY_FINE_STEP_MIN,
+  OPACITY_MAX_PERCENT,
+  OPACITY_MIN_PERCENT,
+  PAPER_DIM_WHITE_MAX,
+  PAPER_DIM_WHITE_MIN,
+  PAPER_SOFT_CONTRAST_MAX,
+  PAPER_SOFT_CONTRAST_MIN,
+  PAPER_WARMTH_MAX,
+  PAPER_WARMTH_MIN,
+  SPOTLIGHT_BAND_HEIGHT_MAX_PX,
+  SPOTLIGHT_BAND_HEIGHT_MIN_PX,
+  SPOTLIGHT_CIRCLE_RADIUS_MAX_PX,
+  SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+  SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+  SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
+  SPOTLIGHT_FEATHER_MAX_PX,
+  SPOTLIGHT_FEATHER_MIN_PX,
   TOOLBAR_BUTTON_IDS,
+  WHEEL_ADJUST_TARGETS,
+  WHEEL_TOGGLE_IDLE_MAX_MS,
+  WHEEL_TOGGLE_IDLE_MIN_MS,
+  DEFAULT_WHEEL_TOGGLE_IDLE_MS,
   cloneAppConfig,
+  type AcrylicTone,
   type AppConfig,
   type AppConfigPatch,
   type BatchMacroAction,
@@ -15,26 +46,59 @@ import {
   type HotkeyOwnerCaptureResult,
   type HotkeyProbeResult,
   type HotkeysConfig,
+  type KernelStats,
   type MockIpcCallRecord,
   type NormalizedCropRect,
+  type PaperPreset,
   type PatchConfigResult,
   type RestoreWindowsResult,
   type RunningAppInfo,
   type RuntimeStatus,
   type SavedAppProfile,
+  type SpotlightScope,
+  type SpotlightShape,
+  type ToolbarButtonId,
   type ToolbarButtonItem,
+  type WheelAdjustItemConfig,
+  type WheelAdjustTarget,
+  type WindowShaderEffects,
 } from './types';
 
-const HOTKEY_LABELS_ZH: Record<HotkeyAction, string> = {
+const HOTKEY_ACTION_LABELS_ZH: Record<HotkeyAction, string> = {
   toggleTopmost: '切换窗口置顶',
-  toggleOpacity: '切换窗口透明度',
+  toggleOpacity: '切换预设透明度',
+  opacityCoarseUp: '提高不透明度（粗调）',
+  opacityCoarseDown: '降低不透明度（粗调）',
+  opacityFineUp: '提高不透明度（细调）',
+  opacityFineDown: '降低不透明度（细调）',
+  opacityReset: '恢复 100% 清晰',
   toggleClickThrough: '切换点击穿透',
   togglePip: '切换画中画',
   togglePipInteract: '切换画中画交互模式',
   startPipCrop: '启动画中画区域裁剪',
-  toggleDark: '切换智能暗黑模式',
-  toggleGlass: '切换毛玻璃滤镜',
+  toggleDark: '切换智能暗黑',
+  togglePaper: '切换护眼纸感阅读',
+  toggleMonochrome: '切换墨水屏灰度',
+  toggleDimmer: '切换单窗降亮度',
+  toggleAcrylic: '切换半透磨砂背景',
+  toggleSpotlight: '切换单窗聚光灯',
+  toggleDesktopSpotlight: '切换全局桌面聚光灯',
+  triggerSpotlightPulse: '触发聚光灯脉冲定位',
+  toggleAutoDimInactive: '切换自动压暗非活动窗',
   toggleAnchor: '切换窗口悬浮锚点',
+  applyRememberedState: '恢复此应用上次配置',
+  wheelOpacityCoarse: '滚轮调节透明度（粗调）',
+  wheelOpacityFine: '滚轮调节透明度（细调）',
+  wheelSpotlightSizeCoarse: '滚轮调节聚光灯大小（粗调）',
+  wheelSpotlightSizeFine: '滚轮调节聚光灯大小（细调）',
+  wheelSpotlightDimCoarse: '滚轮调节聚光灯压暗（粗调）',
+  wheelSpotlightDimFine: '滚轮调节聚光灯压暗（细调）',
+  wheelPaperWarmthCoarse: '滚轮调节纸感暖度（粗调）',
+  wheelPaperWarmthFine: '滚轮调节纸感暖度（细调）',
+  wheelDimmerLevelCoarse: '滚轮调节单窗降亮（粗调）',
+  wheelDimmerLevelFine: '滚轮调节单窗降亮（细调）',
+  wheelAcrylicOpacityCoarse: '滚轮调节磨砂透明（粗调）',
+  wheelAcrylicOpacityFine: '滚轮调节磨砂透明（细调）',
   batchShrinkAll: '一键收缩全部窗口',
   batchMinimizeAllPip: '一键最小化全部画中画',
   batchExitAllPip: '一键退出全部画中画',
@@ -130,28 +194,39 @@ function clampCropRect(rect: NormalizedCropRect): NormalizedCropRect {
   return { x, y, width, height };
 }
 
-function normalizeHexRgb(hex: string): string {
+function normalizeHexRgb(
+  hex: string,
+  field = 'topmost.borderColor',
+  labelZh = '边框颜色',
+): string {
   if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
     throw makeValidationError(
-      'topmost.borderColor',
-      `边框颜色 "${hex}" 格式无效，必须为 #RRGGBB 六位十六进制颜色值（例如 #3B82F6）`,
+      field,
+      `${labelZh} "${hex}" 格式无效，必须为 #RRGGBB 六位十六进制颜色值（例如 #3B82F6）`,
     );
   }
   return hex.toUpperCase();
 }
 
+function normalizeToolbarButtonId(rawId: unknown): ToolbarButtonId | null {
+  if (rawId === 'glass') {
+    return 'spotlight';
+  }
+  if (typeof rawId === 'string' && TOOLBAR_BUTTON_IDS.includes(rawId as ToolbarButtonId)) {
+    return rawId as ToolbarButtonId;
+  }
+  return null;
+}
+
 function normalizeToolbarButtons(buttons: ToolbarButtonItem[]): ToolbarButtonItem[] {
-  const seen = new Set<string>();
+  const seen = new Set<ToolbarButtonId>();
   const normalized: ToolbarButtonItem[] = [];
 
   for (const item of buttons) {
-    if (
-      item &&
-      TOOLBAR_BUTTON_IDS.includes(item.id) &&
-      !seen.has(item.id)
-    ) {
-      seen.add(item.id);
-      normalized.push({ id: item.id, visible: Boolean(item.visible) });
+    const normalizedId = item ? normalizeToolbarButtonId((item as { id?: unknown }).id) : null;
+    if (normalizedId && !seen.has(normalizedId)) {
+      seen.add(normalizedId);
+      normalized.push({ id: normalizedId, visible: Boolean(item.visible) });
     }
   }
 
@@ -162,6 +237,56 @@ function normalizeToolbarButtons(buttons: ToolbarButtonItem[]): ToolbarButtonIte
   }
 
   return normalized;
+}
+
+function emptyShaderEffects(): WindowShaderEffects {
+  return {
+    smartDark: false,
+    monochrome: false,
+    paperTint: false,
+    dimmer: false,
+  };
+}
+
+function normalizeShaderEffects(
+  raw: unknown,
+  fallback: WindowShaderEffects = emptyShaderEffects(),
+): WindowShaderEffects {
+  if (!isPlainObject(raw)) {
+    return { ...fallback };
+  }
+  return {
+    smartDark:
+      typeof raw.smartDark === 'boolean' ? raw.smartDark : fallback.smartDark,
+    monochrome:
+      typeof raw.monochrome === 'boolean' ? raw.monochrome : fallback.monochrome,
+    paperTint:
+      typeof raw.paperTint === 'boolean' ? raw.paperTint : fallback.paperTint,
+    dimmer: typeof raw.dimmer === 'boolean' ? raw.dimmer : fallback.dimmer,
+  };
+}
+
+function normalizeLegacyConfigInput(raw: unknown): unknown {
+  if (!isPlainObject(raw)) {
+    return raw;
+  }
+  const cloned = JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
+  if (isPlainObject(cloned.hotkeys)) {
+    const hotkeys = cloned.hotkeys as Record<string, unknown>;
+    if (typeof hotkeys.toggleGlass === 'string' && hotkeys.togglePaper === undefined) {
+      hotkeys.togglePaper = hotkeys.toggleGlass;
+    }
+    delete hotkeys.toggleGlass;
+  }
+  if (isPlainObject(cloned.hoverToolbar) && Array.isArray(cloned.hoverToolbar.buttons)) {
+    cloned.hoverToolbar.buttons = cloned.hoverToolbar.buttons.map((item) => {
+      if (isPlainObject(item) && item.id === 'glass') {
+        return { ...item, id: 'spotlight' };
+      }
+      return item;
+    });
+  }
+  return cloned;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -242,7 +367,14 @@ function splitPlainSegments(input: string, original: string): string[] {
   return tokens;
 }
 
-export function parseAndNormalizeHotkey(raw: string): string | null {
+export function isWheelHotkeyAction(action: HotkeyAction): boolean {
+  return action.startsWith('wheel');
+}
+
+export function parseAndNormalizeHotkey(
+  raw: string,
+  allowModifierOnly = false,
+): string | null {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     return null;
@@ -287,11 +419,20 @@ export function parseAndNormalizeHotkey(raw: string): string | null {
     }
   }
 
+  const hasModifier = ctrl || alt || shift || win;
   if (primaryKey === null) {
+    if (allowModifierOnly && hasModifier) {
+      const modParts: string[] = [];
+      if (ctrl) modParts.push('Ctrl');
+      if (alt) modParts.push('Alt');
+      if (shift) modParts.push('Shift');
+      if (win) modParts.push('Win');
+      return modParts.join('+');
+    }
     throw new Error(`快捷键 "${trimmed}" 缺少主键，仅包含修饰键`);
   }
 
-  if (!ctrl && !alt && !shift && !win && !isFunctionKey(primaryKey)) {
+  if (!hasModifier && !isFunctionKey(primaryKey)) {
     throw new Error(
       `快捷键 "${trimmed}" 必须至少包含一个修饰键（Ctrl/Alt/Shift/Win），或使用 F1–F24 功能键，避免拦截正常输入`,
     );
@@ -316,7 +457,7 @@ export function analyzeHotkeysConfig(
   for (const action of HOTKEY_ACTIONS) {
     const raw = hotkeys[action] ?? '';
     try {
-      const canonical = parseAndNormalizeHotkey(raw);
+      const canonical = parseAndNormalizeHotkey(raw, isWheelHotkeyAction(action));
       if (canonical === null) {
         result[action] = { status: 'disabled' };
       } else {
@@ -338,7 +479,7 @@ export function analyzeHotkeysConfig(
     const group = canonicalGroups.get(canonical) ?? [];
     if (group.length > 1) {
       const conflictsWith = group.filter((other) => other !== action);
-      const otherLabels = conflictsWith.map((other) => HOTKEY_LABELS_ZH[other]);
+      const otherLabels = conflictsWith.map((other) => HOTKEY_ACTION_LABELS_ZH[other]);
       result[action] = {
         status: 'internalConflict',
         canonical,
@@ -363,40 +504,66 @@ function normalizeAndValidateProfile(rawProfile: unknown, index?: number): Saved
     throw makeValidationError(fieldPrefix, '应用配置规则项必须是 JSON 对象');
   }
 
-  const profile = rawProfile as unknown as SavedAppProfile;
-  const rawId = typeof profile.id === 'string' ? profile.id.trim() : '';
-  const rawExe = typeof profile.exeName === 'string' ? profile.exeName.trim() : '';
+  const rawRecord = rawProfile as Record<string, unknown>;
+  const rawId = typeof rawRecord.id === 'string' ? rawRecord.id.trim() : '';
+  const rawExe = typeof rawRecord.exeName === 'string' ? rawRecord.exeName.trim() : '';
   if (
-    profile.titleRegex !== null &&
-    profile.titleRegex !== undefined &&
-    typeof profile.titleRegex !== 'string'
+    rawRecord.titleRegex !== null &&
+    rawRecord.titleRegex !== undefined &&
+    typeof rawRecord.titleRegex !== 'string'
   ) {
     throw makeValidationError(`${fieldPrefix}.titleRegex`, '标题正则表达式必须是字符串或 null');
   }
   if (
-    profile.pipCropNorm !== null &&
-    profile.pipCropNorm !== undefined &&
-    !isPlainObject(profile.pipCropNorm)
+    rawRecord.pipCropNorm !== null &&
+    rawRecord.pipCropNorm !== undefined &&
+    !isPlainObject(rawRecord.pipCropNorm)
   ) {
     throw makeValidationError(`${fieldPrefix}.pipCropNorm`, '画中画裁剪区域必须是 JSON 对象或 null');
   }
 
+  const legacyDark = typeof rawRecord.darkMode === 'boolean' ? rawRecord.darkMode : false;
+  const legacyGlass = typeof rawRecord.glassMode === 'boolean' ? rawRecord.glassMode : false;
+  const acrylicMode =
+    typeof rawRecord.acrylicMode === 'boolean'
+      ? rawRecord.acrylicMode
+      : legacyGlass && !legacyDark
+        ? true
+        : null;
+  let shaderEffects = isPlainObject(rawRecord.shaderEffects)
+    ? normalizeShaderEffects(rawRecord.shaderEffects)
+    : {
+        ...emptyShaderEffects(),
+        smartDark: legacyDark,
+      };
+  if (acrylicMode === true) {
+    shaderEffects = emptyShaderEffects();
+  }
+
   const next: SavedAppProfile = {
-    ...profile,
     id: rawId || `profile-${Date.now().toString(36)}`,
-    enabled: profile.enabled === undefined ? true : Boolean(profile.enabled),
+    enabled: rawRecord.enabled === undefined ? true : Boolean(rawRecord.enabled),
     exeName: rawExe,
-    classPattern: typeof profile.classPattern === 'string' ? profile.classPattern : null,
-    titleRegex: profile.titleRegex ?? null,
-    topmost: typeof profile.topmost === 'boolean' ? profile.topmost : null,
+    classPattern: typeof rawRecord.classPattern === 'string' ? rawRecord.classPattern : null,
+    titleRegex: (rawRecord.titleRegex as string | null | undefined) ?? null,
+    topmost: typeof rawRecord.topmost === 'boolean' ? rawRecord.topmost : null,
     opacityPercent:
-      profile.opacityPercent === null || profile.opacityPercent === undefined
+      rawRecord.opacityPercent === null || rawRecord.opacityPercent === undefined
         ? null
-        : clampInteger(profile.opacityPercent, 75, 10, 100),
-    clickThrough: typeof profile.clickThrough === 'boolean' ? profile.clickThrough : null,
-    darkMode: typeof profile.darkMode === 'boolean' ? profile.darkMode : null,
-    glassMode: typeof profile.glassMode === 'boolean' ? profile.glassMode : null,
-    pipCropNorm: profile.pipCropNorm ? clampCropRect(profile.pipCropNorm) : null,
+        : clampInteger(
+            Number(rawRecord.opacityPercent),
+            75,
+            OPACITY_MIN_PERCENT,
+            OPACITY_MAX_PERCENT,
+          ),
+    clickThrough: typeof rawRecord.clickThrough === 'boolean' ? rawRecord.clickThrough : null,
+    shaderEffects,
+    acrylicMode,
+    spotlightEnabled:
+      typeof rawRecord.spotlightEnabled === 'boolean' ? rawRecord.spotlightEnabled : null,
+    pipCropNorm: rawRecord.pipCropNorm
+      ? clampCropRect(rawRecord.pipCropNorm as unknown as NormalizedCropRect)
+      : null,
   };
 
   if (next.titleRegex && next.titleRegex.length > 0) {
@@ -421,9 +588,25 @@ const REQUIRED_CONFIG_SECTIONS = [
   'pip',
   'anchors',
   'filters',
+  'spotlight',
   'hotkeys',
   'appRules',
 ] as const;
+
+const VALID_PAPER_PRESETS: readonly PaperPreset[] = ['kindle', 'sage', 'amber'];
+const VALID_ACRYLIC_TONES: readonly AcrylicTone[] = [
+  'frostedLight',
+  'auroraBlue',
+  'frostedDark',
+  'warmAmber',
+];
+const VALID_SPOTLIGHT_SCOPES: readonly SpotlightScope[] = ['window', 'desktop'];
+const VALID_SPOTLIGHT_SHAPES: readonly SpotlightShape[] = [
+  'circle',
+  'readingRuler',
+  'windowCutout',
+  'autoDimInactive',
+];
 
 function assertValidConfigStructure(raw: unknown): asserts raw is AppConfig {
   if (!isPlainObject(raw)) {
@@ -472,8 +655,40 @@ function validateAndClampConfig(rawConfig: unknown): AppConfig {
   if (typeof next.general.language !== 'string' || next.general.language.trim().length === 0) {
     next.general.language = 'zh-CN';
   }
+  if (
+    next.general.settingsTheme !== 'system' &&
+    next.general.settingsTheme !== 'light' &&
+    next.general.settingsTheme !== 'dark'
+  ) {
+    next.general.settingsTheme = 'system';
+  }
+  if (
+    next.general.settingsAccent !== 'blue' &&
+    next.general.settingsAccent !== 'cyan' &&
+    next.general.settingsAccent !== 'emerald' &&
+    next.general.settingsAccent !== 'amber' &&
+    next.general.settingsAccent !== 'coral' &&
+    next.general.settingsAccent !== 'violet'
+  ) {
+    next.general.settingsAccent = 'blue';
+  }
 
   next.hoverToolbar.hoverDelayMs = clampInteger(next.hoverToolbar.hoverDelayMs, 180, 0, 2000);
+  next.hoverToolbar.cueBgOpacity = clampInteger(next.hoverToolbar.cueBgOpacity, 88, 0, 100);
+  if (next.hoverToolbar.cueIconColor === undefined || next.hoverToolbar.cueIconColor === null) {
+    next.hoverToolbar.cueIconColor = null;
+  } else if (typeof next.hoverToolbar.cueIconColor === 'string') {
+    const trimmed = next.hoverToolbar.cueIconColor.trim();
+    next.hoverToolbar.cueIconColor =
+      trimmed.length === 0
+        ? null
+        : normalizeHexRgb(trimmed, 'hoverToolbar.cueIconColor', '下拉符号颜色');
+  } else {
+    throw makeValidationError(
+      'hoverToolbar.cueIconColor',
+      '下拉符号颜色必须是 #RRGGBB 字符串或 null',
+    );
+  }
   next.hoverToolbar.buttons = normalizeToolbarButtons(next.hoverToolbar.buttons);
 
   next.topmost.borderColor = normalizeHexRgb(next.topmost.borderColor);
@@ -483,8 +698,20 @@ function validateAndClampConfig(rawConfig: unknown): AppConfig {
   next.opacity.defaultOpacityPercent = clampInteger(
     next.opacity.defaultOpacityPercent,
     75,
-    10,
-    100,
+    OPACITY_MIN_PERCENT,
+    OPACITY_MAX_PERCENT,
+  );
+  next.opacity.coarseStepPercent = clampInteger(
+    next.opacity.coarseStepPercent,
+    DEFAULT_APP_CONFIG.opacity.coarseStepPercent,
+    OPACITY_COARSE_STEP_MIN,
+    OPACITY_COARSE_STEP_MAX,
+  );
+  next.opacity.fineStepPercent = clampInteger(
+    next.opacity.fineStepPercent,
+    DEFAULT_APP_CONFIG.opacity.fineStepPercent,
+    OPACITY_FINE_STEP_MIN,
+    OPACITY_FINE_STEP_MAX,
   );
   next.opacity.hoverFadeDurationMs = clampInteger(
     next.opacity.hoverFadeDurationMs,
@@ -499,10 +726,139 @@ function validateAndClampConfig(rawConfig: unknown): AppConfig {
 
   next.anchors.maxCount = clampInteger(next.anchors.maxCount, 6, 1, 20);
 
-  next.filters.glassBlurRadius = clampNumber(next.filters.glassBlurRadius, 18.0, 2.0, 48.0);
-  next.filters.glassBgOpacity = clampNumber(next.filters.glassBgOpacity, 0.45, 0.05, 1.0);
-  next.filters.glassTextOpacity = clampNumber(next.filters.glassTextOpacity, 1.0, 0.2, 1.0);
-  next.filters.glassImageOpacity = clampNumber(next.filters.glassImageOpacity, 0.95, 0.1, 1.0);
+  next.filters.quickShaderPreset = normalizeShaderEffects(
+    next.filters.quickShaderPreset,
+    DEFAULT_APP_CONFIG.filters.quickShaderPreset,
+  );
+  next.filters.darkAutoExemptNativeDark = Boolean(next.filters.darkAutoExemptNativeDark);
+  next.filters.darkSmartPreserveImages = Boolean(next.filters.darkSmartPreserveImages);
+  if (!VALID_PAPER_PRESETS.includes(next.filters.paperPreset)) {
+    next.filters.paperPreset = DEFAULT_APP_CONFIG.filters.paperPreset;
+  }
+  next.filters.paperWarmth = clampInteger(
+    next.filters.paperWarmth,
+    DEFAULT_APP_CONFIG.filters.paperWarmth,
+    PAPER_WARMTH_MIN,
+    PAPER_WARMTH_MAX,
+  );
+  next.filters.paperDimWhite = clampInteger(
+    next.filters.paperDimWhite,
+    DEFAULT_APP_CONFIG.filters.paperDimWhite,
+    PAPER_DIM_WHITE_MIN,
+    PAPER_DIM_WHITE_MAX,
+  );
+  next.filters.paperSoftContrast = clampInteger(
+    next.filters.paperSoftContrast,
+    DEFAULT_APP_CONFIG.filters.paperSoftContrast,
+    PAPER_SOFT_CONTRAST_MIN,
+    PAPER_SOFT_CONTRAST_MAX,
+  );
+  next.filters.einkContrast = clampInteger(
+    next.filters.einkContrast,
+    DEFAULT_APP_CONFIG.filters.einkContrast,
+    EINK_CONTRAST_MIN,
+    EINK_CONTRAST_MAX,
+  );
+  next.filters.dimmerLevel = clampInteger(
+    next.filters.dimmerLevel,
+    DEFAULT_APP_CONFIG.filters.dimmerLevel,
+    DIMMER_LEVEL_MIN,
+    DIMMER_LEVEL_MAX,
+  );
+  if (!VALID_ACRYLIC_TONES.includes(next.filters.acrylicTone)) {
+    next.filters.acrylicTone = DEFAULT_APP_CONFIG.filters.acrylicTone;
+  }
+  next.filters.acrylicOpacityPercent = clampInteger(
+    next.filters.acrylicOpacityPercent,
+    DEFAULT_APP_CONFIG.filters.acrylicOpacityPercent,
+    ACRYLIC_OPACITY_MIN_PERCENT,
+    ACRYLIC_OPACITY_MAX_PERCENT,
+  );
+
+  if (!VALID_SPOTLIGHT_SCOPES.includes(next.spotlight.defaultScope)) {
+    next.spotlight.defaultScope = DEFAULT_APP_CONFIG.spotlight.defaultScope;
+  }
+  if (!VALID_SPOTLIGHT_SHAPES.includes(next.spotlight.defaultShape)) {
+    next.spotlight.defaultShape = DEFAULT_APP_CONFIG.spotlight.defaultShape;
+  }
+  next.spotlight.dimOpacityPercent = clampInteger(
+    next.spotlight.dimOpacityPercent,
+    DEFAULT_APP_CONFIG.spotlight.dimOpacityPercent,
+    SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
+    SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+  );
+  next.spotlight.circleRadiusPx = clampInteger(
+    next.spotlight.circleRadiusPx,
+    DEFAULT_APP_CONFIG.spotlight.circleRadiusPx,
+    SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+    SPOTLIGHT_CIRCLE_RADIUS_MAX_PX,
+  );
+  next.spotlight.featherPx = clampInteger(
+    next.spotlight.featherPx,
+    DEFAULT_APP_CONFIG.spotlight.featherPx,
+    SPOTLIGHT_FEATHER_MIN_PX,
+    SPOTLIGHT_FEATHER_MAX_PX,
+  );
+  next.spotlight.bandHeightPx = clampInteger(
+    next.spotlight.bandHeightPx,
+    DEFAULT_APP_CONFIG.spotlight.bandHeightPx,
+    SPOTLIGHT_BAND_HEIGHT_MIN_PX,
+    SPOTLIGHT_BAND_HEIGHT_MAX_PX,
+  );
+  next.spotlight.laserRingEnabled = Boolean(next.spotlight.laserRingEnabled);
+  next.spotlight.autoDimInactiveEnabled = Boolean(next.spotlight.autoDimInactiveEnabled);
+
+  const rawWheel = isPlainObject(next.wheelAdjust)
+    ? next.wheelAdjust
+    : cloneAppConfig(DEFAULT_APP_CONFIG).wheelAdjust;
+  const wheelStepBounds: Record<WheelAdjustTarget, [number, number]> = {
+    opacity: [1, 50],
+    spotlightSize: [2, 80],
+    spotlightDim: [1, 30],
+    paperWarmth: [1, 35],
+    dimmerLevel: [1, 25],
+    acrylicOpacity: [1, 25],
+  };
+  const rawWheelItems = Array.isArray(rawWheel.items) ? rawWheel.items : [];
+  const normalizedWheelItems: WheelAdjustItemConfig[] = WHEEL_ADJUST_TARGETS.map((target) => {
+    const fallback = DEFAULT_APP_CONFIG.wheelAdjust.items.find((item) => item.target === target)!;
+    const found = rawWheelItems.find(
+      (item): item is WheelAdjustItemConfig => isPlainObject(item) && item.target === target,
+    );
+    const [minStep, maxStep] = wheelStepBounds[target];
+    return {
+      target,
+      enabled: found ? Boolean(found.enabled) : fallback.enabled,
+      coarseStep: clampInteger(
+        found?.coarseStep ?? fallback.coarseStep,
+        fallback.coarseStep,
+        minStep,
+        maxStep,
+      ),
+      fineStep: clampInteger(
+        found?.fineStep ?? fallback.fineStep,
+        fallback.fineStep,
+        minStep,
+        maxStep,
+      ),
+    };
+  });
+  next.wheelAdjust = {
+    enabled: rawWheel.enabled === undefined ? true : Boolean(rawWheel.enabled),
+    showBubble: rawWheel.showBubble === undefined ? true : Boolean(rawWheel.showBubble),
+    triggerMode: rawWheel.triggerMode === 'toggle' ? 'toggle' : 'hold',
+    topEdgeCueWheelOpacity:
+      rawWheel.topEdgeCueWheelOpacity === undefined
+        ? true
+        : Boolean(rawWheel.topEdgeCueWheelOpacity),
+    toggleIdleTimeoutMs: clampInteger(
+      rawWheel.toggleIdleTimeoutMs,
+      DEFAULT_WHEEL_TOGGLE_IDLE_MS,
+      WHEEL_TOGGLE_IDLE_MIN_MS,
+      WHEEL_TOGGLE_IDLE_MAX_MS,
+    ),
+    items: normalizedWheelItems,
+  };
 
   next.appRules.savedProfiles = next.appRules.savedProfiles.map((profile, idx) =>
     normalizeAndValidateProfile(profile, idx),
@@ -512,7 +868,7 @@ function validateAndClampConfig(rawConfig: unknown): AppConfig {
     const rawVal = next.hotkeys[action];
     const raw = typeof rawVal === 'string' ? rawVal : '';
     try {
-      const canonical = parseAndNormalizeHotkey(raw);
+      const canonical = parseAndNormalizeHotkey(raw, isWheelHotkeyAction(action));
       next.hotkeys[action] = canonical ?? '';
     } catch {
       next.hotkeys[action] = raw;
@@ -543,6 +899,20 @@ const DEFAULT_MOCK_RUNNING_APPS: RunningAppInfo[] = [
     className: 'Chrome_WidgetWin_1',
     title: 'LumaPane - Visual Studio Code',
     iconDataUrl: makeSvgIconDataUrl('#007ACC', 'VS'),
+    activeProfileSnapshot: {
+      topmost: false,
+      opacityPercent: null,
+      clickThrough: false,
+      shaderEffects: {
+        smartDark: false,
+        monochrome: false,
+        paperTint: true,
+        dimmer: false,
+      },
+      acrylicMode: false,
+      spotlightEnabled: true,
+      pipCropNorm: null,
+    },
   },
   {
     hwnd: 0x002401b8,
@@ -551,6 +921,20 @@ const DEFAULT_MOCK_RUNNING_APPS: RunningAppInfo[] = [
     className: 'Chrome_WidgetWin_1',
     title: 'LumaPane 文档 - Microsoft Edge',
     iconDataUrl: makeSvgIconDataUrl('#0EA5E9', 'ED'),
+    activeProfileSnapshot: {
+      topmost: false,
+      opacityPercent: 90,
+      clickThrough: false,
+      shaderEffects: {
+        smartDark: false,
+        monochrome: false,
+        paperTint: false,
+        dimmer: false,
+      },
+      acrylicMode: true,
+      spotlightEnabled: false,
+      pipCropNorm: null,
+    },
   },
   {
     hwnd: 0x000903f0,
@@ -597,6 +981,10 @@ export class BrowserMockIpcBackend {
     anchorCount: 1,
     filterOverlayCount: 0,
   };
+  private spotlightStats = {
+    spotlightActive: false,
+    spotlightCount: 0,
+  };
 
   constructor(initialConfig: AppConfig = DEFAULT_APP_CONFIG) {
     this.config = validateAndClampConfig(initialConfig);
@@ -620,6 +1008,10 @@ export class BrowserMockIpcBackend {
       pipWindowCount: 0,
       anchorCount: 1,
       filterOverlayCount: 0,
+    };
+    this.spotlightStats = {
+      spotlightActive: false,
+      spotlightCount: 0,
     };
     this.syncWindowState();
   }
@@ -723,7 +1115,8 @@ export class BrowserMockIpcBackend {
     }
 
     const previousGeneral = this.config.general;
-    const merged = deepMergeJson(this.config, patch) as AppConfig;
+    const normalizedPatch = normalizeLegacyConfigInput(patch);
+    const merged = deepMergeJson(this.config, normalizedPatch) as AppConfig;
     const validated = validateAndClampConfig(merged);
     this.config = validated;
     const hotkeyStatuses = this.buildHotkeyStatuses();
@@ -781,7 +1174,8 @@ export class BrowserMockIpcBackend {
       throw makeValidationError('rawJson', '导入的配置内容必须是 JSON 对象');
     }
 
-    const merged = deepMergeJson(DEFAULT_APP_CONFIG, parsed) as AppConfig;
+    const normalizedParsed = normalizeLegacyConfigInput(parsed);
+    const merged = deepMergeJson(DEFAULT_APP_CONFIG, normalizedParsed) as AppConfig;
     this.config = validateAndClampConfig(merged);
     const hotkeyStatuses = this.buildHotkeyStatuses();
     this.emitConfigUpdated();
@@ -834,6 +1228,20 @@ export class BrowserMockIpcBackend {
     this.syncWindowState();
   }
 
+  getKernelStats(): KernelStats {
+    return {
+      managedWindowCount: this.runtimeCounters.managedWindowCount,
+      topmostWindowCount: this.runtimeCounters.topmostWindowCount,
+      opaqueModifiedCount: 0,
+      clickThroughCount: 0,
+      pipWindowCount: this.runtimeCounters.pipWindowCount,
+      anchorCount: this.runtimeCounters.anchorCount,
+      filterOverlayCount: this.runtimeCounters.filterOverlayCount,
+      spotlightActive: this.spotlightStats.spotlightActive,
+      spotlightCount: this.spotlightStats.spotlightCount,
+    };
+  }
+
   async restoreAllWindows(): Promise<RestoreWindowsResult> {
     this.recordCall('restore_all_windows');
     const restoredCount = this.runtimeCounters.managedWindowCount;
@@ -842,6 +1250,8 @@ export class BrowserMockIpcBackend {
     this.runtimeCounters.pipWindowCount = 0;
     this.runtimeCounters.anchorCount = 0;
     this.runtimeCounters.filterOverlayCount = 0;
+    this.spotlightStats.spotlightActive = false;
+    this.spotlightStats.spotlightCount = 0;
     this.syncWindowState();
     return { restoredCount };
   }
@@ -852,6 +1262,19 @@ export class BrowserMockIpcBackend {
       this.runtimeCounters.topmostWindowCount = 0;
     } else if (action === 'exitAllPip') {
       this.runtimeCounters.pipWindowCount = 0;
+    } else if (action === 'toggleDesktopSpotlight') {
+      this.spotlightStats.spotlightActive = !this.spotlightStats.spotlightActive;
+      this.spotlightStats.spotlightCount = this.spotlightStats.spotlightActive ? 1 : 0;
+    } else if (action === 'triggerSpotlightPulse') {
+      this.spotlightStats.spotlightActive = true;
+      this.spotlightStats.spotlightCount = Math.max(1, this.spotlightStats.spotlightCount);
+    } else if (action === 'toggleAutoDimInactive') {
+      const nextEnabled = !this.config.spotlight.autoDimInactiveEnabled;
+      this.config.spotlight.autoDimInactiveEnabled = nextEnabled;
+      this.spotlightStats.spotlightActive = nextEnabled;
+      this.spotlightStats.spotlightCount = nextEnabled ? 1 : 0;
+      this.emitConfigUpdated();
+      return;
     }
     this.syncWindowState();
   }
@@ -861,15 +1284,22 @@ export class BrowserMockIpcBackend {
     this.recordCall('set_hotkeys_suspended', { suspended: this.hotkeysSuspended });
   }
 
-  async probeHotkeyAvailability(combo: string): Promise<HotkeyProbeResult> {
-    this.recordCall('probe_hotkey_availability', { combo });
+  async probeHotkeyAvailability(
+    combo: string,
+    action?: HotkeyAction,
+  ): Promise<HotkeyProbeResult> {
+    this.recordCall(
+      'probe_hotkey_availability',
+      action === undefined ? { combo } : { combo, action },
+    );
     const trimmed = combo.trim();
     if (trimmed.length === 0) {
       return { canonical: '', available: true };
     }
+    const allowModifierOnly = action ? isWheelHotkeyAction(action) : false;
     let canonical: string | null;
     try {
-      canonical = parseAndNormalizeHotkey(trimmed);
+      canonical = parseAndNormalizeHotkey(trimmed, allowModifierOnly);
     } catch (err) {
       return {
         canonical: trimmed,
@@ -879,6 +1309,12 @@ export class BrowserMockIpcBackend {
     }
     if (!canonical) {
       return { canonical: '', available: true };
+    }
+    // Modifier-only wheel shortcuts use Raw Input and are not exclusively locked via RegisterHotKey.
+    try {
+      parseAndNormalizeHotkey(canonical, false);
+    } catch {
+      return { canonical, available: true };
     }
     if (!this.systemOccupiedHotkeys.has(canonical.toUpperCase())) {
       return { canonical, available: true };

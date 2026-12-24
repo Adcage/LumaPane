@@ -290,12 +290,12 @@ describe('src/lib/ipc (Browser mock fallback mode)', () => {
     });
 
     const result = await ipcClient.patchConfig({
-      opacity: { defaultOpacityPercent: 3 },
+      opacity: { defaultOpacityPercent: 1 },
       topmost: { borderWidth: 99, borderColor: '#3b82f6' },
       general: { pauseInFullscreen: false },
     });
 
-    expect(result.config.opacity.defaultOpacityPercent).toBe(10);
+    expect(result.config.opacity.defaultOpacityPercent).toBe(3);
     expect(result.config.topmost.borderWidth).toBe(8);
     expect(result.config.topmost.borderColor).toBe('#3B82F6');
     expect(result.config.general.pauseInFullscreen).toBe(false);
@@ -304,7 +304,7 @@ describe('src/lib/ipc (Browser mock fallback mode)', () => {
       status: 'bound',
       canonical: 'Alt+Z',
     });
-    expect(updates).toEqual([10]);
+    expect(updates).toEqual([3]);
 
     unsubscribe();
   });
@@ -375,14 +375,22 @@ describe('src/lib/ipc (Browser mock fallback mode)', () => {
       topmost: true,
       opacityPercent: 85,
       clickThrough: false,
-      darkMode: null,
-      glassMode: null,
+      shaderEffects: {
+        smartDark: true,
+        monochrome: false,
+        paperTint: true,
+        dimmer: false,
+      },
+      acrylicMode: null,
+      spotlightEnabled: true,
       pipCropNorm: null,
     };
 
     const withProfile = await ipcClient.saveAppProfile(profile);
     expect(withProfile.appRules.savedProfiles).toHaveLength(1);
     expect(withProfile.appRules.savedProfiles[0]?.exeName).toBe('notepad.exe');
+    expect(withProfile.appRules.savedProfiles[0]?.shaderEffects.paperTint).toBe(true);
+    expect(withProfile.appRules.savedProfiles[0]?.spotlightEnabled).toBe(true);
 
     const exported = await ipcClient.exportConfigJson();
     expect(JSON.parse(exported).appRules.savedProfiles).toHaveLength(1);
@@ -477,5 +485,96 @@ describe('src/lib/ipc (Browser mock fallback mode)', () => {
       name: 'LumaPaneIpcError',
       code: 'VALIDATION_ERROR',
     });
+  });
+
+  it('clamps FiltersConfig and SpotlightConfig, normalizes legacy glass/toggleGlass, and handles spotlight batch macros', async () => {
+    const clamped = await ipcClient.patchConfig({
+      filters: {
+        paperWarmth: 200,
+        paperDimWhite: 90,
+        paperSoftContrast: 80,
+        einkContrast: 50,
+        dimmerLevel: 99,
+        acrylicOpacityPercent: 10,
+      },
+      spotlight: {
+        defaultScope: 'desktop',
+        defaultShape: 'readingRuler',
+        dimOpacityPercent: 99,
+        circleRadiusPx: 500,
+        featherPx: 1,
+        bandHeightPx: 999,
+      },
+    });
+
+    expect(clamped.config.filters.paperWarmth).toBe(100);
+    expect(clamped.config.filters.paperDimWhite).toBe(50);
+    expect(clamped.config.filters.paperSoftContrast).toBe(40);
+    expect(clamped.config.filters.einkContrast).toBe(90);
+    expect(clamped.config.filters.dimmerLevel).toBe(65);
+    expect(clamped.config.filters.acrylicOpacityPercent).toBe(35);
+
+    expect(clamped.config.spotlight.defaultScope).toBe('desktop');
+    expect(clamped.config.spotlight.defaultShape).toBe('readingRuler');
+    expect(clamped.config.spotlight.dimOpacityPercent).toBe(88);
+    expect(clamped.config.spotlight.circleRadiusPx).toBe(320);
+    expect(clamped.config.spotlight.featherPx).toBe(8);
+    expect(clamped.config.spotlight.bandHeightPx).toBe(240);
+
+    // Legacy "glass" toolbar button & "toggleGlass" hotkey normalize cleanly
+    const legacyImported = await ipcClient.importConfigJson(
+      JSON.stringify({
+        hoverToolbar: {
+          buttons: [
+            { id: 'pip', visible: true },
+            { id: 'glass', visible: false },
+          ],
+        },
+        hotkeys: {
+          toggleGlass: 'Ctrl+Alt+G',
+        },
+      }),
+    );
+    expect(
+      legacyImported.config.hoverToolbar.buttons.find((b) => b.id === 'spotlight')?.visible,
+    ).toBe(false);
+    expect(legacyImported.config.hotkeys.togglePaper).toBe('Ctrl+Alt+G');
+
+    // Exclusive acrylicMode clears shaderEffects on saveAppProfile
+    const afterAcrylicProfile = await ipcClient.saveAppProfile({
+      id: 'prof-acrylic',
+      enabled: true,
+      exeName: 'terminal.exe',
+      classPattern: null,
+      titleRegex: null,
+      topmost: null,
+      opacityPercent: null,
+      clickThrough: null,
+      shaderEffects: { smartDark: true, monochrome: true, paperTint: false, dimmer: false },
+      acrylicMode: true,
+      spotlightEnabled: true,
+      pipCropNorm: null,
+    });
+    expect(afterAcrylicProfile.appRules.savedProfiles[0]?.shaderEffects).toEqual({
+      smartDark: false,
+      monochrome: false,
+      paperTint: false,
+      dimmer: false,
+    });
+
+    // Spotlight batch macros work in mock backend
+    await ipcClient.triggerBatchMacro('toggleDesktopSpotlight');
+    await ipcClient.triggerBatchMacro('triggerSpotlightPulse');
+    expect(window.__LUMAPANE_MOCK_STATE__?.config.spotlight.autoDimInactiveEnabled).toBe(false);
+    await ipcClient.triggerBatchMacro('toggleAutoDimInactive');
+    expect(window.__LUMAPANE_MOCK_STATE__?.config.spotlight.autoDimInactiveEnabled).toBe(true);
+
+    // Action-scoped hotkey probe rejects modifier-only chords for standard actions while allowing them for wheel actions
+    const stdModProbe = await ipcClient.probeHotkeyAvailability('Shift+Alt', 'toggleTopmost');
+    expect(stdModProbe.available).toBe(false);
+
+    const wheelModProbe = await ipcClient.probeHotkeyAvailability('Shift+Alt', 'wheelOpacityCoarse');
+    expect(wheelModProbe.available).toBe(true);
+    expect(wheelModProbe.canonical).toBe('Alt+Shift');
   });
 });

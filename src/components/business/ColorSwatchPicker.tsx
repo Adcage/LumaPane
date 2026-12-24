@@ -4,23 +4,24 @@ import { Check, Palette } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 export interface ColorSwatchPreset {
-  label: string;
+  label?: string;
+  labelKey?: I18nKey;
   hex: string;
 }
 
 export const WIN11_PRESET_COLOR_SWATCHES: readonly ColorSwatchPreset[] = [
-  { label: '云母蓝', hex: '#3B82F6' },
-  { label: '晴空青', hex: '#0EA5E9' },
-  { label: '翡翠绿', hex: '#10B981' },
-  { label: '琥珀金', hex: '#F59E0B' },
-  { label: '珊瑚红', hex: '#EF4444' },
-  { label: '玫瑰粉', hex: '#EC4899' },
-  { label: '紫罗兰', hex: '#8B5CF6' },
-  { label: '靛青蓝', hex: '#6366F1' },
+  { labelKey: 'colorPicker.preset.micaBlue', hex: '#3B82F6' },
+  { labelKey: 'colorPicker.preset.skyCyan', hex: '#0EA5E9' },
+  { labelKey: 'colorPicker.preset.emeraldGreen', hex: '#10B981' },
+  { labelKey: 'colorPicker.preset.amberGold', hex: '#F59E0B' },
+  { labelKey: 'colorPicker.preset.coralRed', hex: '#EF4444' },
+  { labelKey: 'colorPicker.preset.rosePink', hex: '#EC4899' },
+  { labelKey: 'colorPicker.preset.violet', hex: '#8B5CF6' },
+  { labelKey: 'colorPicker.preset.indigo', hex: '#6366F1' },
 ] as const;
 
 const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
@@ -84,13 +85,16 @@ export function ColorSwatchPicker({
           {presets.map((swatch) => {
             const swatchUpper = swatch.hex.toUpperCase();
             const isSelected = normalizedValue === swatchUpper;
+            const swatchLabel = swatch.labelKey
+              ? t(swatch.labelKey)
+              : (swatch.label ?? swatchUpper);
             return (
               <button
                 key={swatchUpper}
                 type="button"
                 role="radio"
                 aria-checked={isSelected}
-                aria-label={`${swatch.label} ${swatchUpper}`}
+                aria-label={`${swatchLabel} ${swatchUpper}`}
                 disabled={disabled}
                 data-testid={`color-swatch-${swatchUpper.slice(1).toLowerCase()}`}
                 onClick={() => handleSelectSwatch(swatchUpper)}
@@ -157,6 +161,9 @@ export function ColorSwatchPicker({
                 {presets.map((swatch) => {
                   const swatchUpper = swatch.hex.toUpperCase();
                   const isSelected = normalizedValue === swatchUpper;
+                  const swatchLabel = swatch.labelKey
+                    ? t(swatch.labelKey)
+                    : (swatch.label ?? swatchUpper);
                   return (
                     <button
                       key={`pop-${swatchUpper}`}
@@ -174,7 +181,7 @@ export function ColorSwatchPicker({
                         style={{ backgroundColor: swatchUpper }}
                         aria-hidden="true"
                       />
-                      <span className="truncate">{swatch.label}</span>
+                      <span className="truncate">{swatchLabel}</span>
                     </button>
                   );
                 })}

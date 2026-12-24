@@ -7,10 +7,12 @@ import {
   FolderArchive,
   Gamepad2,
   Globe,
+  Palette,
   Power,
   RefreshCw,
   RotateCcw,
   Shield,
+  SunMoon,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -37,11 +39,26 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useI18n } from '@/lib/i18n';
+import type { SettingsAccentColor, SettingsThemeMode } from '@/lib/ipc';
 import { useConfigStore } from '@/stores/useConfigStore';
 
-export function GeneralPage() {
+export interface GeneralPageProps {
+  requestedTab?: string;
+}
+
+export function GeneralPage({ requestedTab }: GeneralPageProps) {
   const { t } = useI18n();
+  const [activeTab, setActiveTab] = React.useState<'startup' | 'appearance'>(() =>
+    requestedTab === 'appearance' ? 'appearance' : 'startup',
+  );
+
+  React.useEffect(() => {
+    if (requestedTab === 'startup' || requestedTab === 'appearance') {
+      setActiveTab(requestedTab);
+    }
+  }, [requestedTab]);
   const general = useConfigStore((s) => s.config.general);
   const runtimeStatus = useConfigStore((s) => s.runtimeStatus);
   const updateGeneral = useConfigStore((s) => s.updateGeneral);
@@ -204,7 +221,7 @@ export function GeneralPage() {
     reader.onerror = () => {
       if (activeReaderRef.current !== reader) return;
       activeReaderRef.current = null;
-      setImportError('读取 JSON 文件失败，请检查文件权限或编码后重试');
+      setImportError(t('general.importReadError'));
     };
     reader.onabort = () => {
       if (activeReaderRef.current === reader) {
@@ -228,7 +245,7 @@ export function GeneralPage() {
         setImportError(null);
       } else {
         setImportError(
-          useConfigStore.getState().lastError?.message ?? '配置校验失败，请检查 JSON 格式',
+          useConfigStore.getState().lastError?.message ?? t('general.importValidateError'),
         );
       }
     } finally {
@@ -257,6 +274,24 @@ export function GeneralPage() {
         <p className="text-sm text-[var(--text-secondary)]">{t('general.subtitle')}</p>
       </header>
 
+      <Tabs
+        value={activeTab}
+        onValueChange={(next) => {
+          if (next === 'startup' || next === 'appearance') {
+            setActiveTab(next);
+          }
+        }}
+      >
+        <TabsList>
+          <TabsTrigger value="startup" data-testid="tab-general-startup">
+            {t('general.tabStartup')}
+          </TabsTrigger>
+          <TabsTrigger value="appearance" data-testid="tab-general-appearance">
+            {t('general.tabAppearanceBackup')}
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="startup" className="space-y-5">
       <SettingSection
         title={t('general.secStartupTitle')}
         subtitle={t('general.secStartupSub')}
@@ -352,30 +387,99 @@ export function GeneralPage() {
           }
         />
 
-        <SettingCard
-          title={t('general.languageTitle')}
-          description={t('general.languageDesc')}
-          icon={<Globe className="h-4 w-4" />}
-          control={
-            <Select
-              value={general.language}
-              onValueChange={(language) => updateGeneral({ language })}
-            >
-              <SelectTrigger
-                className="w-40"
-                aria-label={t('general.languageTitle')}
-                data-testid="general-language-select"
-              >
-                <SelectValue placeholder={t('general.languagePlaceholder')} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="zh-CN">简体中文</SelectItem>
-                <SelectItem value="en-US">English</SelectItem>
-              </SelectContent>
-            </Select>
-          }
-        />
       </SettingSection>
+        </TabsContent>
+
+        <TabsContent value="appearance" className="space-y-6">
+          <SettingSection
+            title={t('general.tabAppearanceBackup')}
+            subtitle={t('general.secStartupSub')}
+            icon={<Palette className="h-4 w-4" />}
+          >
+            <SettingCard
+              title={t('general.languageTitle')}
+              description={t('general.languageDesc')}
+              icon={<Globe className="h-4 w-4" />}
+              control={
+                <Select
+                  value={general.language}
+                  onValueChange={(language) => updateGeneral({ language })}
+                >
+                  <SelectTrigger
+                    className="w-40"
+                    aria-label={t('general.languageTitle')}
+                    data-testid="general-language-select"
+                  >
+                    <SelectValue placeholder={t('general.languagePlaceholder')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="zh-CN">简体中文</SelectItem>
+                    <SelectItem value="zh-TW">繁體中文</SelectItem>
+                    <SelectItem value="en-US">English</SelectItem>
+                    <SelectItem value="ko-KR">한국어</SelectItem>
+                    <SelectItem value="de-DE">Deutsch</SelectItem>
+                  </SelectContent>
+                </Select>
+              }
+            />
+
+            <SettingCard
+              title={t('general.settingsThemeTitle')}
+              description={t('general.settingsThemeDesc')}
+              icon={<SunMoon className="h-4 w-4" />}
+              control={
+                <Select
+                  value={general.settingsTheme}
+                  onValueChange={(value) =>
+                    updateGeneral({ settingsTheme: value as SettingsThemeMode })
+                  }
+                >
+                  <SelectTrigger
+                    className="w-40"
+                    aria-label={t('general.settingsThemeTitle')}
+                    data-testid="general-settings-theme-select"
+                  >
+                    <SelectValue placeholder={t('general.settingsThemePlaceholder')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="system">{t('general.settingsThemeSystem')}</SelectItem>
+                    <SelectItem value="light">{t('general.settingsThemeLight')}</SelectItem>
+                    <SelectItem value="dark">{t('general.settingsThemeDark')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              }
+            />
+
+            <SettingCard
+              title={t('general.settingsAccentTitle')}
+              description={t('general.settingsAccentDesc')}
+              icon={<Palette className="h-4 w-4" />}
+              control={
+                <Select
+                  value={general.settingsAccent}
+                  onValueChange={(value) =>
+                    updateGeneral({ settingsAccent: value as SettingsAccentColor })
+                  }
+                >
+                  <SelectTrigger
+                    className="w-40"
+                    aria-label={t('general.settingsAccentTitle')}
+                    data-testid="general-settings-accent-select"
+                  >
+                    <SelectValue placeholder={t('general.settingsAccentPlaceholder')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="blue">{t('colorPicker.preset.micaBlue')}</SelectItem>
+                    <SelectItem value="cyan">{t('colorPicker.preset.skyCyan')}</SelectItem>
+                    <SelectItem value="emerald">{t('colorPicker.preset.emeraldGreen')}</SelectItem>
+                    <SelectItem value="amber">{t('colorPicker.preset.amberGold')}</SelectItem>
+                    <SelectItem value="coral">{t('colorPicker.preset.coralRed')}</SelectItem>
+                    <SelectItem value="violet">{t('colorPicker.preset.violet')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              }
+            />
+          </SettingSection>
 
       <SettingSection
         title={t('general.secRecoveryTitle')}
@@ -484,6 +588,8 @@ export function GeneralPage() {
           }
         />
       </SettingSection>
+        </TabsContent>
+      </Tabs>
 
       {/* Export JSON Dialog */}
       <Dialog open={exportOpen} onOpenChange={setExportOpen}>

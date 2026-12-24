@@ -34,7 +34,7 @@ const NAV_PAGES: ReadonlyArray<{ navId: string; pageId: string }> = [
   { navId: 'nav-topmost-opacity', pageId: 'page-topmost-opacity' },
   { navId: 'nav-pip-crop', pageId: 'page-pip-crop' },
   { navId: 'nav-anchors', pageId: 'page-anchors' },
-  { navId: 'nav-dark-glass', pageId: 'page-dark-glass' },
+  { navId: 'nav-filters-focus', pageId: 'page-filters-focus' },
   { navId: 'nav-hotkeys-macros', pageId: 'page-hotkeys-macros' },
   { navId: 'nav-app-rules', pageId: 'page-app-rules' },
 ];
@@ -74,6 +74,11 @@ describe('LumaPane Settings Center', () => {
     fireEvent.click(fullscreenSwitch);
     expect(useConfigStore.getState().config.general.pauseInFullscreen).toBe(false);
 
+    // Switch to Appearance & Backup tab for export, restore, and reset actions
+    const appearanceTab = screen.getByTestId('tab-general-appearance');
+    fireEvent.mouseDown(appearanceTab);
+    fireEvent.click(appearanceTab);
+
     // Export JSON dialog opens with serialized config
     fireEvent.click(screen.getByTestId('general-export-json-btn'));
     await waitFor(() => {
@@ -102,7 +107,7 @@ describe('LumaPane Settings Center', () => {
     });
   });
 
-  it('wires HoverToolbar, TopmostOpacity, PipCrop, Anchors, and DarkGlass controls to store', async () => {
+  it('wires HoverToolbar, TopmostOpacity, PipCrop, Anchors, and FiltersFocus controls to store', async () => {
     render(<App />);
 
     await waitFor(() => {
@@ -112,15 +117,32 @@ describe('LumaPane Settings Center', () => {
     // HoverToolbarPage
     fireEvent.click(screen.getByTestId('nav-hover-toolbar'));
     expect(useConfigStore.getState().config.hoverToolbar.triggerMode).toBe('topEdgeClick');
+    expect(useConfigStore.getState().config.hoverToolbar.theme).toBe('system');
+    expect(useConfigStore.getState().config.hoverToolbar.cueBgOpacity).toBe(88);
+    expect(useConfigStore.getState().config.hoverToolbar.cueIconColor).toBeNull();
     expect(screen.getByTestId('toolbar-trigger-topEdgeClick').getAttribute('aria-checked')).toBe(
       'true',
     );
+    expect(screen.getByTestId('toolbar-theme-system').getAttribute('aria-checked')).toBe('true');
+
+    // Toggle custom cue icon color on, select a preset color, then turn back to auto follow-theme
+    fireEvent.click(screen.getByTestId('toolbar-cue-icon-color-custom-switch'));
+    expect(useConfigStore.getState().config.hoverToolbar.cueIconColor).toBe('#3B82F6');
+    fireEvent.click(screen.getByTestId('toolbar-cue-icon-color-popover-trigger'));
+    fireEvent.click(screen.getByTestId('color-swatch-f59e0b'));
+    expect(useConfigStore.getState().config.hoverToolbar.cueIconColor).toBe('#F59E0B');
+    fireEvent.click(screen.getByTestId('toolbar-cue-icon-color-custom-switch'));
+    expect(useConfigStore.getState().config.hoverToolbar.cueIconColor).toBeNull();
+
     fireEvent.click(screen.getByTestId('toolbar-trigger-centerArrow'));
     expect(useConfigStore.getState().config.hoverToolbar.triggerMode).toBe('centerArrow');
     fireEvent.click(screen.getByTestId('toolbar-trigger-minimizeButton'));
     expect(useConfigStore.getState().config.hoverToolbar.triggerMode).toBe('minimizeButton');
     fireEvent.click(screen.getByTestId('toolbar-theme-accent'));
     expect(useConfigStore.getState().config.hoverToolbar.theme).toBe('accent');
+    const toolbarButtonsTab = screen.getByTestId('tab-toolbar-buttons');
+    fireEvent.mouseDown(toolbarButtonsTab);
+    fireEvent.click(toolbarButtonsTab);
     fireEvent.click(screen.getByTestId('toolbar-switch-pip'));
     expect(
       useConfigStore.getState().config.hoverToolbar.buttons.find((b) => b.id === 'pip')?.visible,
@@ -133,11 +155,17 @@ describe('LumaPane Settings Center', () => {
     expect(useConfigStore.getState().config.topmost.borderColor).toBe('#10B981');
     fireEvent.click(screen.getByTestId('topmost-adapt-corners'));
     expect(useConfigStore.getState().config.topmost.adaptRoundedCorners).toBe(false);
+    const opacityTab = screen.getByTestId('tab-topmost-opacity');
+    fireEvent.mouseDown(opacityTab);
+    fireEvent.click(opacityTab);
     fireEvent.click(screen.getByTestId('opacity-restore-on-hover'));
     expect(useConfigStore.getState().config.opacity.restoreOnMouseHover).toBe(true);
 
     // PipCropPage
     fireEvent.click(screen.getByTestId('nav-pip-crop'));
+    const pipInteractTab = screen.getByTestId('tab-pip-interact');
+    fireEvent.mouseDown(pipInteractTab);
+    fireEvent.click(pipInteractTab);
     fireEvent.click(screen.getByTestId('pip-magnifier-enabled'));
     expect(useConfigStore.getState().config.pip.magnifierEnabled).toBe(true);
     fireEvent.click(screen.getByTestId('pip-auto-move'));
@@ -147,14 +175,38 @@ describe('LumaPane Settings Center', () => {
     fireEvent.click(screen.getByTestId('nav-anchors'));
     fireEvent.click(screen.getByTestId('anchors-auto-enabled'));
     expect(useConfigStore.getState().config.anchors.autoEnabled).toBe(true);
+    const anchorsDockTab = screen.getByTestId('tab-anchors-dock');
+    fireEvent.mouseDown(anchorsDockTab);
+    fireEvent.click(anchorsDockTab);
     fireEvent.click(screen.getByTestId('anchors-dock-left'));
     expect(useConfigStore.getState().config.anchors.dockPreference).toBe('left');
 
-    // DarkGlassPage
-    fireEvent.click(screen.getByTestId('nav-dark-glass'));
-    expect(screen.getByTestId('gpu-diagnostic-card')).toBeTruthy();
+    // FiltersFocusPage
+    fireEvent.click(screen.getByTestId('nav-filters-focus'));
+    expect(screen.getByTestId('page-filters-focus')).toBeTruthy();
+    expect(screen.getByTestId('gpu-diagnostic-trigger')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('filters-quick-paper-tint'));
+    expect(useConfigStore.getState().config.filters.quickShaderPreset.paperTint).toBe(true);
     fireEvent.click(screen.getByTestId('filters-dark-auto-exempt'));
     expect(useConfigStore.getState().config.filters.darkAutoExemptNativeDark).toBe(false);
+    fireEvent.click(screen.getByTestId('filters-paper-preset-amber'));
+    expect(useConfigStore.getState().config.filters.paperPreset).toBe('amber');
+    const acrylicTab = screen.getByTestId('tab-filters-acrylic');
+    fireEvent.mouseDown(acrylicTab);
+    fireEvent.click(acrylicTab);
+    fireEvent.click(screen.getByTestId('filters-acrylic-tone-auroraBlue'));
+    expect(useConfigStore.getState().config.filters.acrylicTone).toBe('auroraBlue');
+    const spotlightTab = screen.getByTestId('tab-filters-spotlight');
+    fireEvent.mouseDown(spotlightTab);
+    fireEvent.click(spotlightTab);
+    fireEvent.click(screen.getByTestId('spotlight-scope-desktop'));
+    expect(useConfigStore.getState().config.spotlight.defaultScope).toBe('desktop');
+    fireEvent.click(screen.getByTestId('spotlight-shape-readingRuler'));
+    expect(useConfigStore.getState().config.spotlight.defaultShape).toBe('readingRuler');
+    fireEvent.click(screen.getByTestId('spotlight-laser-ring-switch'));
+    expect(useConfigStore.getState().config.spotlight.laserRingEnabled).toBe(true);
+    fireEvent.click(screen.getByTestId('spotlight-auto-dim-inactive-switch'));
+    expect(useConfigStore.getState().config.spotlight.autoDimInactiveEnabled).toBe(true);
   });
 
   it('handles internal hotkey conflict dialog (cancel, swap, force overwrite), external conflict probe dialog (keep, recheck, suggested), and batch macro', async () => {
@@ -312,6 +364,10 @@ describe('LumaPane Settings Center', () => {
     await waitFor(() => {
       expect(useConfigStore.getState().initialized).toBe(true);
     });
+
+    const appearanceTab = screen.getByTestId('tab-general-appearance');
+    fireEvent.mouseDown(appearanceTab);
+    fireEvent.click(appearanceTab);
 
     fireEvent.click(screen.getByTestId('general-import-json-btn'));
     expect(screen.getByTestId('json-import-dialog')).toBeTruthy();
@@ -523,7 +579,7 @@ describe('LumaPane Settings Center', () => {
     }
   });
 
-  it('enforces dark/glass mutual exclusion, blocks empty rules, and captures activeProfileSnapshot with pipCropNorm', async () => {
+  it('enforces shader/acrylic mutual exclusion, blocks empty rules, and captures activeProfileSnapshot with pipCropNorm', async () => {
     render(<App />);
 
     await waitFor(() => {
@@ -546,8 +602,14 @@ describe('LumaPane Settings Center', () => {
               topmost: true,
               opacityPercent: 72,
               clickThrough: false,
-              darkMode: false,
-              glassMode: true,
+              shaderEffects: {
+                smartDark: false,
+                monochrome: false,
+                paperTint: false,
+                dimmer: false,
+              },
+              acrylicMode: true,
+              spotlightEnabled: true,
               pipCropNorm: { x: 0.1, y: 0.15, width: 0.5, height: 0.4 },
             },
           },
@@ -564,16 +626,30 @@ describe('LumaPane Settings Center', () => {
     fireEvent.click(screen.getByTestId('profile-save-btn'));
     expect(screen.getByRole('alert').textContent).toContain('至少勾选一项');
 
-    // 2. Quick-fill from managed running app captures live state + PiP crop badge
+    // 2. Quick-fill from managed running app captures live state + acrylic + spotlight + PiP crop badge
     fireEvent.click(screen.getByTestId('profile-quick-fill-obs64.exe'));
     expect(screen.getByTestId('profile-topmost-switch').getAttribute('data-state')).toBe('checked');
-    expect(screen.getByTestId('profile-glass-switch').getAttribute('data-state')).toBe('checked');
+    expect(screen.getByTestId('profile-acrylic-switch').getAttribute('data-state')).toBe('checked');
+    expect(screen.getByTestId('profile-spotlight-switch').getAttribute('data-state')).toBe(
+      'checked',
+    );
     expect(screen.getByTestId('profile-draft-crop-badge').textContent).toContain('50%×40%');
 
-    // 3. Toggling darkMode ON automatically turns glassMode OFF (mutual exclusion)
-    fireEvent.click(screen.getByTestId('profile-dark-switch'));
-    expect(screen.getByTestId('profile-dark-switch').getAttribute('data-state')).toBe('checked');
-    expect(screen.getByTestId('profile-glass-switch').getAttribute('data-state')).toBe('unchecked');
+    // 3. Toggling a shader ON automatically turns acrylicMode OFF (and multiple shaders can stack)
+    fireEvent.click(screen.getByTestId('profile-shader-smart-dark-switch'));
+    fireEvent.click(screen.getByTestId('profile-shader-paper-tint-switch'));
+    expect(screen.getByTestId('profile-shader-smart-dark-switch').getAttribute('data-state')).toBe(
+      'checked',
+    );
+    expect(screen.getByTestId('profile-shader-paper-tint-switch').getAttribute('data-state')).toBe(
+      'checked',
+    );
+    expect(screen.getByTestId('profile-acrylic-switch').getAttribute('data-state')).toBe(
+      'unchecked',
+    );
+    expect(screen.getByTestId('profile-spotlight-switch').getAttribute('data-state')).toBe(
+      'checked',
+    );
 
     // 4. Clearing the captured PiP crop removes the crop row
     fireEvent.click(screen.getByTestId('profile-clear-crop-btn'));
@@ -590,8 +666,14 @@ describe('LumaPane Settings Center', () => {
       expect(saved).toBeTruthy();
       expect(saved?.topmost).toBe(true);
       expect(saved?.opacityPercent).toBe(72);
-      expect(saved?.glassMode).toBe(true);
-      expect(saved?.darkMode).toBeNull();
+      expect(saved?.acrylicMode).toBe(true);
+      expect(saved?.spotlightEnabled).toBe(true);
+      expect(saved?.shaderEffects).toEqual({
+        smartDark: false,
+        monochrome: false,
+        paperTint: false,
+        dimmer: false,
+      });
       expect(saved?.pipCropNorm).toEqual({ x: 0.1, y: 0.15, width: 0.5, height: 0.4 });
     });
   });
@@ -616,8 +698,8 @@ describe('LumaPane Settings Center', () => {
       expect(screen.getByTestId('page-general').textContent).toContain('Startup & Privileges');
     });
 
-    fireEvent.click(screen.getByTestId('nav-dark-glass'));
-    expect(screen.getByTestId('page-dark-glass').textContent).toContain('Dark & Frosted Glass');
+    fireEvent.click(screen.getByTestId('nav-filters-focus'));
+    expect(screen.getByTestId('page-filters-focus').textContent).toContain('Filters & Focus');
 
     await act(async () => {
       await useConfigStore.getState().updateGeneral({ language: 'zh-CN' });
@@ -625,7 +707,250 @@ describe('LumaPane Settings Center', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('nav-general').textContent).toContain('常规与系统');
-      expect(screen.getByTestId('page-dark-glass').textContent).toContain('暗黑与毛玻璃');
+      expect(screen.getByTestId('page-filters-focus').textContent).toContain('护眼与专注');
     });
+
+    await act(async () => {
+      await useConfigStore.getState().updateGeneral({
+        language: 'zh-TW',
+        settingsTheme: 'dark',
+        settingsAccent: 'emerald',
+      });
+    });
+
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe('zh-TW');
+      expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+      expect(document.documentElement.getAttribute('data-accent')).toBe('emerald');
+      expect(screen.getByTestId('nav-general').textContent).toContain('一般與系統');
+    });
+
+    await act(async () => {
+      await useConfigStore.getState().updateGeneral({ language: 'ko-KR' });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('nav-general').textContent).toContain('일반 및 시스템');
+    });
+
+    await act(async () => {
+      await useConfigStore.getState().updateGeneral({ language: 'de-DE' });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('nav-general').textContent).toContain('Allgemein & System');
+    });
+  });
+
+  it('renders HotkeysMacrosPage and AppRulesPage without leftover Chinese text in en-US mode', async () => {
+    const runningAppsSpy = vi.spyOn(ipcClient, 'listRunningApps').mockResolvedValue([
+      {
+        hwnd: 0x1001,
+        pid: 4242,
+        exeName: 'notepad.exe',
+        className: 'Notepad',
+        title: 'Untitled - Notepad',
+        iconDataUrl: null,
+      },
+    ]);
+
+    try {
+      render(<App />);
+
+      await waitFor(() => {
+        expect(useConfigStore.getState().initialized).toBe(true);
+      });
+
+      await act(async () => {
+        await useConfigStore.getState().updateGeneral({ language: 'en-US' });
+      });
+
+      const hanRegex = /[\u4e00-\u9fff]/;
+
+      fireEvent.click(screen.getByTestId('nav-hotkeys-macros'));
+      await waitFor(() => {
+        const hotkeysText = screen.getByTestId('page-hotkeys-macros').textContent ?? '';
+        expect(hotkeysText).toContain('Toggle Window TopMost');
+        expect(hotkeysText).toContain('Untop All Windows');
+        expect(hanRegex.test(hotkeysText)).toBe(false);
+      });
+
+      fireEvent.click(screen.getByTestId('nav-app-rules'));
+      await waitFor(() => {
+        const rulesText = screen.getByTestId('page-app-rules').textContent ?? '';
+        expect(rulesText).toContain('No per-application rules saved yet');
+        expect(hanRegex.test(rulesText)).toBe(false);
+      });
+
+      const exclusionsTab = screen.getByTestId('tab-exclusions');
+      fireEvent.mouseDown(exclusionsTab);
+      fireEvent.click(exclusionsTab);
+      await waitFor(() => {
+        const exclusionsText = screen.getByTestId('page-app-rules').textContent ?? '';
+        expect(exclusionsText).toContain('Filter Engine Mode');
+        expect(exclusionsText).toContain('Untitled - Notepad');
+        expect(hanRegex.test(exclusionsText)).toBe(false);
+      });
+
+      const profilesTab = screen.getByTestId('tab-saved-profiles');
+      fireEvent.mouseDown(profilesTab);
+      fireEvent.click(profilesTab);
+      fireEvent.click(screen.getByTestId('app-rules-add-profile-btn'));
+      await waitFor(() => {
+        const dialogText = screen.getByTestId('app-profile-dialog').textContent ?? '';
+        expect(dialogText).toContain('Add App Rule');
+        expect(dialogText).toContain('Auto Smart Dark (Shader)');
+        expect(dialogText).toContain('Auto True Acrylic');
+        expect(dialogText).toContain('Auto Focus Spotlight');
+        expect(hanRegex.test(dialogText)).toBe(false);
+      });
+    } finally {
+      runningAppsSpy.mockRestore();
+    }
+  });
+
+  it('places wheel hotkeys directly under their feature hotkeys with inline step select and header prefs popover', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('page-general')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId('nav-hotkeys-macros'));
+    await waitFor(() => {
+      expect(screen.getByTestId('page-hotkeys-macros')).toBeTruthy();
+    });
+
+    // No standalone wheel tab and no cluttering banner box above the list
+    expect(screen.queryByTestId('tab-hotkeys-wheel')).toBeNull();
+    expect(screen.queryByTestId('wheel-global-controls')).toBeNull();
+
+    const topmostTab = screen.getByTestId('tab-hotkeys-topmost');
+    fireEvent.mouseDown(topmostTab);
+    fireEvent.click(topmostTab);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('hotkey-wheelOpacityCoarse-button')).toBeTruthy();
+      expect(screen.getByTestId('wheel-step-wheelOpacityCoarse')).toBeTruthy();
+      expect(screen.getByTestId('hotkey-wheelOpacityFine-button')).toBeTruthy();
+      expect(screen.getByTestId('wheel-step-wheelOpacityFine')).toBeTruthy();
+    });
+
+    // Open compact header popover to toggle bubble visibility & trigger mode
+    fireEvent.click(screen.getByTestId('wheel-prefs-trigger'));
+    await waitFor(() => {
+      expect(screen.getByTestId('wheel-prefs-popover')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId('wheel-show-bubble-switch'));
+    await waitFor(() => {
+      expect(useConfigStore.getState().config.wheelAdjust.showBubble).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId('wheel-trigger-mode-toggle'));
+    await waitFor(() => {
+      expect(useConfigStore.getState().config.wheelAdjust.triggerMode).toBe('toggle');
+      expect(screen.getByTestId('wheel-idle-timeout-slider')).toBeTruthy();
+    });
+
+    // Filter/spotlight wheel rows sit directly under filters tab
+    const filtersTab = screen.getByTestId('tab-hotkeys-filters');
+    fireEvent.mouseDown(filtersTab);
+    fireEvent.click(filtersTab);
+    await waitFor(() => {
+      expect(screen.getByTestId('hotkey-wheelPaperWarmthCoarse-button')).toBeTruthy();
+      expect(screen.getByTestId('wheel-step-wheelPaperWarmthCoarse')).toBeTruthy();
+      expect(screen.getByTestId('hotkey-wheelSpotlightSizeCoarse-button')).toBeTruthy();
+    });
+  });
+
+  it('records modifier-only wheel shortcuts on key release while keeping standard hotkeys requiring a primary key', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('page-general')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId('nav-hotkeys-macros'));
+    await waitFor(() => {
+      expect(screen.getByTestId('page-hotkeys-macros')).toBeTruthy();
+    });
+
+    const topmostTab = screen.getByTestId('tab-hotkeys-topmost');
+    fireEvent.mouseDown(topmostTab);
+    fireEvent.click(topmostTab);
+
+    const wheelBtn = await screen.findByTestId('hotkey-wheelOpacityCoarse-button');
+    fireEvent.click(wheelBtn);
+    expect(wheelBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Hold Alt + Shift -> shows live preview, releasing commits Alt+Shift immediately
+    fireEvent.keyDown(wheelBtn, { key: 'Alt', code: 'AltLeft', altKey: true });
+    fireEvent.keyDown(wheelBtn, { key: 'Shift', code: 'ShiftLeft', altKey: true, shiftKey: true });
+    expect(wheelBtn.textContent).toContain('Alt+Shift');
+
+    fireEvent.keyUp(wheelBtn, { key: 'Shift', code: 'ShiftLeft', altKey: true, shiftKey: false });
+    await waitFor(() => {
+      expect(wheelBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(useConfigStore.getState().config.hotkeys.wheelOpacityCoarse).toBe('Alt+Shift');
+      expect(wheelBtn.textContent).toContain('Alt+Shift');
+    });
+
+    // Standard toggle hotkey must NOT commit modifier-only on release
+    const topmostBtn = screen.getByTestId('hotkey-toggleTopmost-button');
+    const prevTopmost = useConfigStore.getState().config.hotkeys.toggleTopmost;
+    fireEvent.click(topmostBtn);
+    fireEvent.keyDown(topmostBtn, { key: 'Control', code: 'ControlLeft', ctrlKey: true });
+    fireEvent.keyDown(topmostBtn, { key: 'Alt', code: 'AltLeft', ctrlKey: true, altKey: true });
+    fireEvent.keyUp(topmostBtn, { key: 'Alt', code: 'AltLeft', ctrlKey: true, altKey: false });
+    expect(topmostBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(useConfigStore.getState().config.hotkeys.toggleTopmost).toBe(prevTopmost);
+    fireEvent.keyDown(topmostBtn, { key: 'Escape', code: 'Escape' });
+    expect(topmostBtn.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('clears overwritten internal owner when adopting suggested external alternative and hides invalid modifier-only swaps', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(useConfigStore.getState().initialized).toBe(true);
+    });
+
+    fireEvent.click(screen.getByTestId('nav-hotkeys-macros'));
+    await waitFor(() => {
+      expect(screen.getByTestId('page-hotkeys-macros')).toBeTruthy();
+    });
+
+    // 1. Give wheelOpacityCoarse a modifier-only chord (Alt+Shift), then collide with toggleTopmost (Alt+Z):
+    //    Swap must be hidden because Alt+Shift is invalid for standard toggleTopmost.
+    const wheelBtn = screen.getByTestId('hotkey-wheelOpacityCoarse-button');
+    fireEvent.click(wheelBtn);
+    fireEvent.keyDown(wheelBtn, { key: 'Alt', code: 'AltLeft', altKey: true });
+    fireEvent.keyDown(wheelBtn, { key: 'Shift', code: 'ShiftLeft', altKey: true, shiftKey: true });
+    fireEvent.keyUp(wheelBtn, { key: 'Shift', code: 'ShiftLeft', altKey: true, shiftKey: false });
+    await waitFor(() => {
+      expect(useConfigStore.getState().config.hotkeys.wheelOpacityCoarse).toBe('Alt+Shift');
+    });
+
+    fireEvent.click(wheelBtn);
+    fireEvent.keyDown(wheelBtn, { key: 'z', code: 'KeyZ', altKey: true });
+    expect(screen.getByTestId('hotkey-internal-conflict-dialog')).toBeTruthy();
+    expect(screen.queryByTestId('hotkey-conflict-swap')).toBeNull();
+    fireEvent.click(screen.getByTestId('hotkey-conflict-cancel'));
+
+    // 2. Overwrite internal conflict (toggleOpacity -> Alt+Z) while Alt+Z is externally occupied,
+    //    then choose "Use suggested alternative" -> must clear toggleTopmost and apply Ctrl+Alt+Z cleanly.
+    window.__LUMAPANE_MOCK_STATE__?.setSystemOccupiedHotkeys?.(['Alt+Z']);
+    const opacityBtn = screen.getByTestId('hotkey-toggleOpacity-button');
+    fireEvent.click(opacityBtn);
+    fireEvent.keyDown(opacityBtn, { key: 'z', code: 'KeyZ', altKey: true });
+    expect(screen.getByTestId('hotkey-internal-conflict-dialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('hotkey-conflict-overwrite'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('hotkey-external-conflict-dialog')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId('hotkey-ext-conflict-use-suggested'));
+
+    await waitFor(() => {
+      expect(useConfigStore.getState().config.hotkeys.toggleTopmost).toBe('');
+      expect(useConfigStore.getState().config.hotkeys.toggleOpacity).toBe('Ctrl+Alt+Z');
+    });
+    expect(screen.queryByTestId('hotkeys-conflict-banner')).toBeNull();
   });
 });

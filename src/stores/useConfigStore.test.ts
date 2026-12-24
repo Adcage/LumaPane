@@ -205,8 +205,14 @@ describe('useConfigStore', () => {
       topmost: true,
       opacityPercent: 90,
       clickThrough: false,
-      darkMode: null,
-      glassMode: null,
+      shaderEffects: {
+        smartDark: false,
+        monochrome: false,
+        paperTint: true,
+        dimmer: false,
+      },
+      acrylicMode: null,
+      spotlightEnabled: true,
       pipCropNorm: null,
     };
 
@@ -230,6 +236,19 @@ describe('useConfigStore', () => {
     expect(restored?.restoredCount).toBeGreaterThanOrEqual(0);
 
     await useConfigStore.getState().triggerBatchMacro('untopAll');
+    expect(useConfigStore.getState().toast?.variant).toBe('success');
+
+    useConfigStore.getState().updateSpotlight({
+      defaultScope: 'desktop',
+      circleRadiusPx: 210,
+      laserRingEnabled: false,
+    });
+    expect(useConfigStore.getState().config.spotlight.defaultScope).toBe('desktop');
+    expect(useConfigStore.getState().config.spotlight.circleRadiusPx).toBe(210);
+    await useConfigStore.getState().flushPendingPatch();
+
+    await useConfigStore.getState().triggerBatchMacro('toggleAutoDimInactive');
+    expect(useConfigStore.getState().config.spotlight.autoDimInactiveEnabled).toBe(true);
     expect(useConfigStore.getState().toast?.variant).toBe('success');
   });
 
@@ -348,8 +367,14 @@ describe('useConfigStore', () => {
       topmost: true,
       opacityPercent: 85,
       clickThrough: false,
-      darkMode: null,
-      glassMode: null,
+      shaderEffects: {
+        smartDark: false,
+        monochrome: false,
+        paperTint: false,
+        dimmer: false,
+      },
+      acrylicMode: null,
+      spotlightEnabled: null,
       pipCropNorm: null,
     };
 

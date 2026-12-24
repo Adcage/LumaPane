@@ -7,12 +7,15 @@ import {
   PanelTop,
   PictureInPicture2,
   Pin,
+  Search,
   Settings2,
+  X,
 } from 'lucide-react';
 
 import lumaPaneLogo from '@/assets/lumapane-logo.png';
 import { AdminStatusBadge } from '@/components/business/AdminStatusBadge';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import {
   HOTKEY_ACTIONS,
@@ -28,15 +31,13 @@ export type SettingsNavKey =
   | 'topmost-opacity'
   | 'pip-crop'
   | 'anchors'
-  | 'dark-glass'
+  | 'filters-focus'
   | 'hotkeys-macros'
   | 'app-rules';
 
 export interface SettingsNavItem {
   key: SettingsNavKey;
   labelKey: I18nKey;
-  label: string;
-  shortDesc: string;
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
 }
 
@@ -44,69 +45,178 @@ export const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
   {
     key: 'general',
     labelKey: 'nav.general',
-    label: '常规与系统',
-    shortDesc: '自启、提权与配置备份',
     icon: Settings2,
   },
   {
     key: 'hover-toolbar',
     labelKey: 'nav.hoverToolbar',
-    label: '顶部工具栏',
-    shortDesc: '触发形态、主题与排序',
     icon: PanelTop,
   },
   {
     key: 'topmost-opacity',
     labelKey: 'nav.topmostOpacity',
-    label: '置顶与透明度',
-    shortDesc: '高亮外框与悬停渐显',
     icon: Pin,
   },
   {
     key: 'pip-crop',
     labelKey: 'nav.pipCrop',
-    label: '画中画与裁剪',
-    shortDesc: '保活缩放与交互放大镜',
     icon: PictureInPicture2,
   },
   {
     key: 'anchors',
     labelKey: 'nav.anchors',
-    label: '悬浮锚点',
-    shortDesc: '边缘停靠与层级分级',
     icon: Anchor,
   },
   {
-    key: 'dark-glass',
-    labelKey: 'nav.darkGlass',
-    label: '暗黑与毛玻璃',
-    shortDesc: 'D3D11 滤镜与显存诊断',
+    key: 'filters-focus',
+    labelKey: 'nav.filtersFocus',
     icon: MoonStar,
   },
   {
     key: 'hotkeys-macros',
     labelKey: 'nav.hotkeysMacros',
-    label: '快捷键与批量宏',
-    shortDesc: '全局热键与批量清场',
     icon: Keyboard,
   },
   {
     key: 'app-rules',
     labelKey: 'nav.appRules',
-    label: '应用规则与黑白名单',
-    shortDesc: '记忆预设与运行窗拾取',
     icon: AppWindow,
   },
 ] as const;
 
 export interface SettingsSidebarProps {
   activeKey: SettingsNavKey;
-  onSelect: (key: SettingsNavKey) => void;
+  onSelect: (key: SettingsNavKey, tab?: string) => void;
   saving: boolean;
   runtimeStatus: RuntimeStatus | null;
   hotkeyStatuses: Record<HotkeyAction, HotkeyBindState>;
+  rememberedAppCount?: number;
   className?: string;
 }
+
+interface GlobalSearchEntry {
+  titleKey: I18nKey;
+  navKey: SettingsNavKey;
+  tab?: string;
+  keywords: string;
+}
+
+const GLOBAL_SEARCH_ENTRIES: readonly GlobalSearchEntry[] = [
+  {
+    titleKey: 'general.launchAtStartupTitle',
+    navKey: 'general',
+    tab: 'startup',
+    keywords: 'startup admin launch uac 开机 自启 管理员 权限',
+  },
+  {
+    titleKey: 'hotkeys.wheel.sectionTitle',
+    navKey: 'hotkeys-macros',
+    tab: 'topmost',
+    keywords: 'wheel mouse scroll bubble windowtop 滚轮 鼠标 气泡 细调 粗调 组合',
+  },
+  {
+    titleKey: 'general.restoreAllTitle',
+    navKey: 'general',
+    tab: 'appearance',
+    keywords: 'restore reset backup export import json theme accent 还原 备份 外观 主题',
+  },
+  {
+    titleKey: 'toolbar.tabAppearance',
+    navKey: 'hover-toolbar',
+    tab: 'appearance',
+    keywords: 'toolbar trigger theme cue hover delay 工具栏 唤出 主题 下拉 延迟 预览',
+  },
+  {
+    titleKey: 'toolbar.tabButtons',
+    navKey: 'hover-toolbar',
+    tab: 'buttons',
+    keywords: 'toolbar buttons sort reorder 按钮 排序 显隐',
+  },
+  {
+    titleKey: 'topmost.tabBorder',
+    navKey: 'topmost-opacity',
+    tab: 'border',
+    keywords: 'topmost pin border color width rounded 置顶 边框 颜色 圆角',
+  },
+  {
+    titleKey: 'topmost.tabOpacity',
+    navKey: 'topmost-opacity',
+    tab: 'opacity',
+    keywords: 'opacity transparent 3% step coarse fine hover fade 透明 不透明度 步长 粗调 细调 渐显',
+  },
+  {
+    titleKey: 'pip.tabBasic',
+    navKey: 'pip-crop',
+    tab: 'basic',
+    keywords: 'pip picture in picture zoom hide 画中画 悬停 放大 隐藏',
+  },
+  {
+    titleKey: 'pip.tabInteract',
+    navKey: 'pip-crop',
+    tab: 'interact',
+    keywords: 'pip interact magnifier drag avoid 穿透 放大镜 拖拽 避让',
+  },
+  {
+    titleKey: 'anchors.tabVisual',
+    navKey: 'anchors',
+    tab: 'visual',
+    keywords: 'anchor zorder mru scale fade ring click 锚点 缩放 呼吸 光圈 右键 中键',
+  },
+  {
+    titleKey: 'anchors.tabDock',
+    navKey: 'anchors',
+    tab: 'dock',
+    keywords: 'anchor dock left right count limit 锚点 停靠 左侧 右侧 数量',
+  },
+  {
+    titleKey: 'filters.tabColor',
+    navKey: 'filters-focus',
+    tab: 'color',
+    keywords: 'dark paper monochrome eink dimmer filter 护眼 暗黑 纸感 墨水屏 降亮 滤镜',
+  },
+  {
+    titleKey: 'filters.tabAcrylic',
+    navKey: 'filters-focus',
+    tab: 'acrylic',
+    keywords: 'acrylic frosted glass backdrop 亚克力 磨砂 毛玻璃 半透',
+  },
+  {
+    titleKey: 'filters.tabSpotlight',
+    navKey: 'filters-focus',
+    tab: 'spotlight',
+    keywords: 'spotlight focus circle ruler laser dim 聚光灯 聚焦 光圈 阅读尺 压暗',
+  },
+  {
+    titleKey: 'hotkeys.groupTopmost',
+    navKey: 'hotkeys-macros',
+    tab: 'topmost',
+    keywords: 'hotkey shortcut opacity step reset topmost 快捷键 透明 粗调 细调 置顶',
+  },
+  {
+    titleKey: 'hotkeys.groupFilters',
+    navKey: 'hotkeys-macros',
+    tab: 'filters',
+    keywords: 'hotkey dark paper spotlight acrylic 快捷键 暗黑 纸感 聚光灯 冲突',
+  },
+  {
+    titleKey: 'rules.autoRememberTitle',
+    navKey: 'app-rules',
+    tab: 'memory',
+    keywords: 'remember memory persist auto launch app 记住 上次 配置 持久化 自动启用 记忆',
+  },
+  {
+    titleKey: 'rules.secProfilesTitle',
+    navKey: 'app-rules',
+    tab: 'profiles',
+    keywords: 'profile rule exe regex class 固定 规则 应用',
+  },
+  {
+    titleKey: 'rules.secFilterModeTitle',
+    navKey: 'app-rules',
+    tab: 'exclusions',
+    keywords: 'blacklist whitelist ignore game 黑名单 白名单 忽略 游戏',
+  },
+];
 
 function countHotkeyConflicts(statuses: Record<HotkeyAction, HotkeyBindState>): number {
   let count = 0;
@@ -130,13 +240,45 @@ export function SettingsSidebar({
   saving,
   runtimeStatus,
   hotkeyStatuses,
+  rememberedAppCount = 0,
   className,
 }: SettingsSidebarProps) {
   const { t } = useI18n();
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [searchFocused, setSearchFocused] = React.useState(false);
+  const searchWrapRef = React.useRef<HTMLDivElement>(null);
+
   const conflictCount = React.useMemo(
     () => countHotkeyConflicts(hotkeyStatuses),
     [hotkeyStatuses],
   );
+
+  React.useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(event.target as Node)) {
+        setSearchFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const searchResults = React.useMemo(() => {
+    const trimmed = searchQuery.trim().toLowerCase();
+    if (!trimmed) return [];
+    return GLOBAL_SEARCH_ENTRIES.filter((entry) => {
+      const title = t(entry.titleKey).toLowerCase();
+      const navItem = SETTINGS_NAV_ITEMS.find((n) => n.key === entry.navKey);
+      const navLabel = navItem ? t(navItem.labelKey).toLowerCase() : '';
+      return (
+        title.includes(trimmed) ||
+        navLabel.includes(trimmed) ||
+        entry.keywords.toLowerCase().includes(trimmed)
+      );
+    }).slice(0, 7);
+  }, [searchQuery, t]);
+
+  const showSearchDropdown = searchFocused && searchQuery.trim().length > 0;
 
   return (
     <aside
@@ -181,6 +323,74 @@ export function SettingsSidebar({
             )}
           />
           <span className="truncate">{saving ? t('sidebar.syncing') : t('sidebar.synced')}</span>
+        </div>
+
+        {/* Global Quick Settings Search */}
+        <div ref={searchWrapRef} className="relative mt-2.5">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+            aria-hidden="true"
+          />
+          <Input
+            value={searchQuery}
+            onFocus={() => setSearchFocused(true)}
+            onChange={(event) => {
+              setSearchQuery(event.target.value);
+              setSearchFocused(true);
+            }}
+            placeholder={t('sidebar.searchPlaceholder')}
+            aria-label={t('sidebar.searchAria')}
+            data-testid="sidebar-global-search"
+            className="h-8 pr-7 pl-8 text-xs"
+          />
+          {searchQuery.length > 0 && (
+            <button
+              type="button"
+              aria-label={t('app.toastDismiss')}
+              onClick={() => setSearchQuery('')}
+              className="absolute top-1/2 right-2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+
+          {showSearchDropdown && (
+            <div
+              data-testid="sidebar-search-results"
+              className="absolute right-0 left-0 top-9 z-40 max-h-64 overflow-y-auto rounded-[var(--radius-card)] border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-popover)]"
+            >
+              {searchResults.length === 0 ? (
+                <div className="px-2.5 py-3 text-center text-xs text-[var(--text-muted)]">
+                  {t('sidebar.searchEmpty')}
+                </div>
+              ) : (
+                searchResults.map((entry) => {
+                  const navItem = SETTINGS_NAV_ITEMS.find((n) => n.key === entry.navKey);
+                  return (
+                    <button
+                      key={`${entry.navKey}-${entry.tab ?? 'default'}-${entry.titleKey}`}
+                      type="button"
+                      onClick={() => {
+                        onSelect(entry.navKey, entry.tab);
+                        setSearchQuery('');
+                        setSearchFocused(false);
+                      }}
+                      className="flex w-full cursor-pointer flex-col gap-0.5 rounded-[var(--radius-control)] px-2.5 py-2 text-left transition-colors hover:bg-[var(--accent-subtle)]"
+                    >
+                      <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                        {t(entry.titleKey)}
+                      </span>
+                      {navItem && (
+                        <span className="truncate text-[10px] text-[var(--text-muted)]">
+                          {t(navItem.labelKey)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -231,6 +441,15 @@ export function SettingsSidebar({
                   {conflictCount}
                 </Badge>
               )}
+              {item.key === 'app-rules' && rememberedAppCount > 0 && (
+                <Badge
+                  variant="default"
+                  data-testid="nav-app-rules-memory-badge"
+                  className="px-1.5 py-0 text-[10px]"
+                >
+                  {t('sidebar.memoryBadge', { count: rememberedAppCount })}
+                </Badge>
+              )}
             </button>
           );
         })}
@@ -270,8 +489,9 @@ export function SettingsSidebar({
           <AdminStatusBadge
             isElevated={runtimeStatus?.isElevated ?? false}
             showAction={false}
+            compact
             testId="sidebar-admin-badge"
-            className="w-full [&>span]:w-full [&>span]:justify-start [&>span]:truncate [&>span]:text-[11px]"
+            className="w-full"
           />
 
           {runtimeStatus?.isPortable && (

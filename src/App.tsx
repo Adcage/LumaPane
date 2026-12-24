@@ -13,7 +13,7 @@ import { ipcClient } from '@/lib/ipc';
 import { cn } from '@/lib/utils';
 import { AnchorsPage } from '@/pages/AnchorsPage';
 import { AppRulesPage } from '@/pages/AppRulesPage';
-import { DarkGlassPage } from '@/pages/DarkGlassPage';
+import { FiltersFocusPage } from '@/pages/FiltersFocusPage';
 import { GeneralPage } from '@/pages/GeneralPage';
 import { HotkeysMacrosPage } from '@/pages/HotkeysMacrosPage';
 import { HoverToolbarPage } from '@/pages/HoverToolbarPage';
@@ -21,24 +21,44 @@ import { PipCropPage } from '@/pages/PipCropPage';
 import { TopmostOpacityPage } from '@/pages/TopmostOpacityPage';
 import { useConfigStore } from '@/stores/useConfigStore';
 
-function renderActivePage(activeKey: SettingsNavKey): React.ReactNode {
+interface PageNavProps {
+  requestedTab?: string;
+  onNavigateSection: (key: SettingsNavKey, tab?: string) => void;
+}
+
+function renderActivePage(activeKey: SettingsNavKey, props: PageNavProps): React.ReactNode {
   switch (activeKey) {
     case 'general':
-      return <GeneralPage />;
+      return <GeneralPage requestedTab={props.requestedTab} />;
     case 'hover-toolbar':
-      return <HoverToolbarPage />;
+      return <HoverToolbarPage requestedTab={props.requestedTab} />;
     case 'topmost-opacity':
-      return <TopmostOpacityPage />;
+      return (
+        <TopmostOpacityPage
+          requestedTab={props.requestedTab}
+          onNavigateSection={props.onNavigateSection}
+        />
+      );
     case 'pip-crop':
-      return <PipCropPage />;
+      return (
+        <PipCropPage
+          requestedTab={props.requestedTab}
+          onNavigateSection={props.onNavigateSection}
+        />
+      );
     case 'anchors':
-      return <AnchorsPage />;
-    case 'dark-glass':
-      return <DarkGlassPage />;
+      return <AnchorsPage requestedTab={props.requestedTab} />;
+    case 'filters-focus':
+      return <FiltersFocusPage requestedTab={props.requestedTab} />;
     case 'hotkeys-macros':
-      return <HotkeysMacrosPage />;
+      return (
+        <HotkeysMacrosPage
+          requestedTab={props.requestedTab}
+          onNavigateSection={props.onNavigateSection}
+        />
+      );
     case 'app-rules':
-      return <AppRulesPage />;
+      return <AppRulesPage requestedTab={props.requestedTab} />;
   }
 }
 
@@ -48,7 +68,7 @@ const VALID_NAV_KEYS: readonly SettingsNavKey[] = [
   'topmost-opacity',
   'pip-crop',
   'anchors',
-  'dark-glass',
+  'filters-focus',
   'hotkeys-macros',
   'app-rules',
 ];
@@ -69,9 +89,19 @@ function readInitialNavKey(): SettingsNavKey {
 const RUNTIME_STATUS_POLL_INTERVAL_MS = 2000;
 
 export function App() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [activeKey, setActiveKey] = React.useState<SettingsNavKey>(readInitialNavKey);
+  const [requestedTabs, setRequestedTabs] = React.useState<Partial<Record<SettingsNavKey, string>>>(
+    {},
+  );
   const mainScrollRef = React.useRef<HTMLElement>(null);
+
+  const handleNavigateSection = React.useCallback((key: SettingsNavKey, tab?: string) => {
+    setActiveKey(key);
+    if (tab) {
+      setRequestedTabs((prev) => ({ ...prev, [key]: tab }));
+    }
+  }, []);
 
   const initialize = useConfigStore((s) => s.initialize);
   const initialized = useConfigStore((s) => s.initialized);
@@ -79,10 +109,26 @@ export function App() {
   const saving = useConfigStore((s) => s.saving);
   const runtimeStatus = useConfigStore((s) => s.runtimeStatus);
   const hotkeyStatuses = useConfigStore((s) => s.hotkeyStatuses);
+  const settingsTheme = useConfigStore((s) => s.config.general.settingsTheme);
+  const settingsAccent = useConfigStore((s) => s.config.general.settingsAccent);
+  const rememberedAppCount = useConfigStore((s) => s.config.appRules.rememberedApps.length);
   const toast = useConfigStore((s) => s.toast);
   const lastError = useConfigStore((s) => s.lastError);
   const dismissToast = useConfigStore((s) => s.dismissToast);
   const clearError = useConfigStore((s) => s.clearError);
+
+  React.useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
+
+  React.useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-theme', settingsTheme);
+      document.documentElement.setAttribute('data-accent', settingsAccent);
+    }
+  }, [settingsTheme, settingsAccent]);
 
   React.useEffect(() => {
     void initialize();
@@ -193,10 +239,11 @@ export function App() {
       <div className="flex h-screen w-screen overflow-hidden bg-transparent text-[var(--text-primary)]">
         <SettingsSidebar
           activeKey={activeKey}
-          onSelect={setActiveKey}
+          onSelect={handleNavigateSection}
           saving={saving}
           runtimeStatus={runtimeStatus}
           hotkeyStatuses={hotkeyStatuses}
+          rememberedAppCount={rememberedAppCount}
         />
 
         <main
@@ -262,7 +309,12 @@ export function App() {
             </div>
           )}
 
-          <div className="mx-auto max-w-4xl px-8 py-7">{renderActivePage(activeKey)}</div>
+          <div className="mx-auto max-w-4xl px-8 py-7">
+            {renderActivePage(activeKey, {
+              requestedTab: requestedTabs[activeKey],
+              onNavigateSection: handleNavigateSection,
+            })}
+          </div>
         </main>
       </div>
     </TooltipProvider>

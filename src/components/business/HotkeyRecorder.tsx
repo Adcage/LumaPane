@@ -3,7 +3,7 @@ import { AlertCircle, Keyboard, X } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import {
   ipcClient,
   parseAndNormalizeHotkey,
@@ -83,6 +83,7 @@ export interface HotkeyCaptureResult {
   kind: 'captured' | 'cancel' | 'modifierOnly' | 'hint';
   canonical?: string;
   message?: string;
+  messageKey?: I18nKey;
 }
 
 function resolvePrimaryKey(
@@ -136,7 +137,7 @@ export function formatKeyboardEventToHotkey(
   if (!primaryKey) {
     return {
       kind: 'hint',
-      message: '不支持此按键，请使用字母、数字、方向键或 F1–F24 组合键',
+      messageKey: 'hotkeys.unsupportedKeyHint',
     };
   }
 
@@ -153,17 +154,14 @@ export function formatKeyboardEventToHotkey(
     if (!canonical) {
       return {
         kind: 'hint',
-        message: '请按下有效的组合键',
+        messageKey: 'hotkeys.pressValidComboHint',
       };
     }
     return { kind: 'captured', canonical };
-  } catch (err) {
+  } catch {
     return {
       kind: 'hint',
-      message:
-        err instanceof Error
-          ? err.message
-          : '请至少按住一个修饰键（Ctrl / Alt / Shift / Win），或直接按 F1–F24',
+      messageKey: 'hotkeys.needModifierHint',
     };
   }
 }
@@ -175,9 +173,31 @@ export interface HotkeyRecorderProps {
   value: string;
   bindState?: HotkeyBindState;
   onChange: (nextShortcut: string) => void;
+  extraControl?: React.ReactNode;
+  allowModifierOnly?: boolean;
   disabled?: boolean;
   className?: string;
   testId?: string;
+}
+
+interface ModifierSnapshot {
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  win: boolean;
+}
+
+function emptyModifiers(): ModifierSnapshot {
+  return { ctrl: false, alt: false, shift: false, win: false };
+}
+
+function formatModifiersSnapshot(mods: ModifierSnapshot): string {
+  const parts: string[] = [];
+  if (mods.ctrl) parts.push('Ctrl');
+  if (mods.alt) parts.push('Alt');
+  if (mods.shift) parts.push('Shift');
+  if (mods.win) parts.push('Win');
+  return parts.join('+');
 }
 
 export function HotkeyRecorder({
@@ -187,16 +207,20 @@ export function HotkeyRecorder({
   value,
   bindState,
   onChange,
+  extraControl,
+  allowModifierOnly = false,
   disabled = false,
   className,
   testId,
 }: HotkeyRecorderProps) {
-  const { t } = useI18n();
+  const { t, isEn } = useI18n();
   const resolvedTestId = testId ?? `hotkey-${action}`;
   const [recording, setRecording] = React.useState(false);
   const [hint, setHint] = React.useState<string | null>(null);
+  const [liveModifierPreview, setLiveModifierPreview] = React.useState('');
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const didSuspendRef = React.useRef(false);
+  const peakModsRef = React.useRef<ModifierSnapshot>(emptyModifiers());
   const isRecording = recording && !disabled;
 
   React.useEffect(() => {
@@ -227,19 +251,34 @@ export function HotkeyRecorder({
     return undefined;
   }, [isRecording]);
 
-  const conflictMessage =
-    bindState &&
-    (bindState.status === 'internalConflict' ||
-      bindState.status === 'systemConflict' ||
-      bindState.status === 'invalid')
-      ? bindState.message
-      : null;
+  const conflictMessage = React.useMemo(() => {
+    if (!bindState) return null;
+    if (bindState.status === 'internalConflict') {
+      if (bindState.conflictsWith.length > 0) {
+        const separator = isEn ? ', ' : '、';
+        const actions = bindState.conflictsWith
+          .map((other) => t(`hotkeys.action.${other}.label` as I18nKey))
+          .join(separator);
+        return t('hotkeys.internalConflictBadge', {
+          combo: bindState.canonical,
+          actions,
+        });
+      }
+      return bindState.message;
+    }
+    if (bindState.status === 'systemConflict' || bindState.status === 'invalid') {
+      return bindState.message;
+    }
+    return null;
+  }, [bindState, isEn, t]);
 
   const isDisabledBinding = value.trim().length === 0;
 
   const stopRecording = () => {
     setRecording(false);
     setHint(null);
+    setLiveModifierPreview('');
+    peakModsRef.current = emptyModifiers();
   };
 
   const handleToggleRecording = () => {
@@ -247,6 +286,8 @@ export function HotkeyRecorder({
     if (isRecording) {
       stopRecording();
     } else {
+      peakModsRef.current = emptyModifiers();
+      setLiveModifierPreview('');
       setRecording(true);
       setHint(null);
       buttonRef.current?.focus();
@@ -264,15 +305,53 @@ export function HotkeyRecorder({
       return;
     }
     if (captured.kind === 'modifierOnly') {
+      if (allowModifierOnly) {
+        const nextPeak: ModifierSnapshot = {
+          ctrl: peakModsRef.current.ctrl || event.ctrlKey || event.key === 'Control',
+          alt:
+            peakModsRef.current.alt ||
+            event.altKey ||
+            event.key === 'Alt' ||
+            event.key === 'AltGraph',
+          shift: peakModsRef.current.shift || event.shiftKey || event.key === 'Shift',
+          win:
+            peakModsRef.current.win ||
+            event.metaKey ||
+            event.key === 'Meta' ||
+            event.key === 'OS',
+        };
+        peakModsRef.current = nextPeak;
+        setLiveModifierPreview(formatModifiersSnapshot(nextPeak));
+        setHint(null);
+      }
       return;
     }
+    peakModsRef.current = emptyModifiers();
+    setLiveModifierPreview('');
     if (captured.kind === 'hint') {
-      setHint(captured.message ?? '请至少按住一个修饰键（Ctrl / Alt / Shift / Win）');
+      setHint(
+        captured.messageKey
+          ? t(captured.messageKey)
+          : (captured.message ?? t('hotkeys.needModifierHint')),
+      );
       return;
     }
     if (captured.kind === 'captured' && captured.canonical) {
       stopRecording();
       onChange(captured.canonical);
+    }
+  };
+
+  const handleKeyUp = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (!isRecording || !allowModifierOnly) return;
+    if (!MODIFIER_KEYS.has(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const combo = formatModifiersSnapshot(peakModsRef.current);
+    if (combo.length > 0) {
+      stopRecording();
+      onChange(combo);
     }
   };
 
@@ -312,7 +391,8 @@ export function HotkeyRecorder({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {extraControl}
           <Button
             ref={buttonRef}
             variant={isRecording ? 'default' : 'secondary'}
@@ -320,9 +400,10 @@ export function HotkeyRecorder({
             disabled={disabled}
             data-testid={`${resolvedTestId}-button`}
             aria-pressed={isRecording}
-            aria-label={`${label}快捷键录制按钮`}
+            aria-label={t('hotkeys.recordBtnAria', { label })}
             onClick={handleToggleRecording}
             onKeyDown={handleKeyDown}
+            onKeyUp={handleKeyUp}
             onBlur={() => {
               if (isRecording) {
                 stopRecording();
@@ -336,7 +417,11 @@ export function HotkeyRecorder({
             <Keyboard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
               {isRecording
-                ? t('hotkeys.pressCombo')
+                ? allowModifierOnly
+                  ? liveModifierPreview
+                    ? t('hotkeys.releaseToSaveModifier', { combo: liveModifierPreview })
+                    : t('hotkeys.pressComboOrModifier')
+                  : t('hotkeys.pressCombo')
                 : isDisabledBinding
                   ? t('hotkeys.clickToRecord')
                   : value}
@@ -347,7 +432,7 @@ export function HotkeyRecorder({
             size="sm"
             disabled={disabled || isDisabledBinding}
             data-testid={`${resolvedTestId}-clear`}
-            aria-label={`清空${label}快捷键`}
+            aria-label={t('hotkeys.clearBtnAria', { label })}
             onClick={handleClear}
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />

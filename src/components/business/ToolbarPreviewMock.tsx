@@ -24,12 +24,12 @@ import {
   ArrowUp,
   ChevronDown,
   Droplets,
+  Focus,
   GripVertical,
   Minus,
   Moon,
   PictureInPicture2,
   Pin,
-  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -55,7 +55,7 @@ interface NonBlockingPointerSensorOptions {
 /**
  * Custom pointer sensor for toolbar sorting that tears down listeners immediately on `pointerup`
  * without @dnd-kit's default 50ms capture-phase `document` click blocker, ensuring adjacent
- * switches (e.g. `toolbar-switch-glass`) respond on the very first click right after a drag.
+ * switches (e.g. `toolbar-switch-spotlight`) respond on the very first click right after a drag.
  */
 class NonBlockingPointerSensor implements SensorInstance {
   public autoScrollEnabled = true;
@@ -204,11 +204,11 @@ const TOOLBAR_BUTTON_META: Record<ToolbarButtonId, ToolbarButtonMeta> = {
     descriptionKey: 'toolbarMock.btn.anchor.desc',
     icon: Anchor,
   },
-  glass: {
-    labelKey: 'toolbarMock.btn.glass.label',
-    shortLabelKey: 'toolbarMock.btn.glass.short',
-    descriptionKey: 'toolbarMock.btn.glass.desc',
-    icon: Sparkles,
+  spotlight: {
+    labelKey: 'toolbarMock.btn.spotlight.label',
+    shortLabelKey: 'toolbarMock.btn.spotlight.short',
+    descriptionKey: 'toolbarMock.btn.spotlight.desc',
+    icon: Focus,
   },
   opacity: {
     labelKey: 'toolbarMock.btn.opacity.label',
@@ -218,7 +218,42 @@ const TOOLBAR_BUTTON_META: Record<ToolbarButtonId, ToolbarButtonMeta> = {
   },
 };
 
-function capsuleThemeClasses(theme: ToolbarTheme): string {
+function usePrefersDarkScheme(): boolean {
+  const [prefersDark, setPrefersDark] = React.useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return true;
+    }
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (event: MediaQueryListEvent) => setPrefersDark(event.matches);
+    setPrefersDark(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    return undefined;
+  }, []);
+
+  return prefersDark;
+}
+
+function resolveEffectiveTheme(
+  theme: ToolbarTheme,
+  prefersDark: boolean,
+): Exclude<ToolbarTheme, 'system'> {
+  if (theme === 'system') {
+    return prefersDark ? 'dark' : 'light';
+  }
+  return theme;
+}
+
+function capsuleThemeClasses(theme: Exclude<ToolbarTheme, 'system'>): string {
   switch (theme) {
     case 'light':
       return 'bg-[var(--surface-toolbar-light)] text-[var(--text-toolbar-light)] border-[var(--border-strong)]';
@@ -228,6 +263,34 @@ function capsuleThemeClasses(theme: ToolbarTheme): string {
     default:
       return 'bg-[var(--surface-toolbar-dark)] text-[var(--text-toolbar-dark)] border-[var(--border-strong)]';
   }
+}
+
+function buildCuePreviewStyle(
+  effectiveTheme: Exclude<ToolbarTheme, 'system'>,
+  bgOpacityPercent: number,
+  iconColor: string | null,
+): React.CSSProperties {
+  const ratio = Math.max(0, Math.min(100, bgOpacityPercent)) / 100;
+  const bgRgb =
+    effectiveTheme === 'light'
+      ? '248, 250, 252'
+      : effectiveTheme === 'accent'
+        ? '29, 78, 216'
+        : '24, 24, 27';
+  const borderRgb =
+    effectiveTheme === 'light'
+      ? '203, 213, 225'
+      : effectiveTheme === 'accent'
+        ? '147, 197, 253'
+        : '63, 63, 70';
+  const fallbackFg =
+    effectiveTheme === 'light' ? '#1E293B' : '#F4F4F5';
+
+  return {
+    backgroundColor: ratio === 0 ? 'transparent' : `rgba(${bgRgb}, ${(0.92 * ratio).toFixed(3)})`,
+    borderColor: ratio === 0 ? 'transparent' : `rgba(${borderRgb}, ${(0.9 * ratio).toFixed(3)})`,
+    color: iconColor ?? fallbackFg,
+  };
 }
 
 interface SortableToolbarRowProps {
@@ -344,32 +407,185 @@ function SortableToolbarRow({
   );
 }
 
-export interface ToolbarPreviewMockProps {
+export interface ToolbarPreviewStageProps {
   triggerMode: ToolbarTriggerMode;
   theme: ToolbarTheme;
+  cueBgOpacity?: number;
+  cueIconColor?: string | null;
+  buttons: ToolbarButtonItem[];
+  testId?: string;
+  className?: string;
+}
+
+export function ToolbarPreviewStage({
+  triggerMode,
+  theme,
+  cueBgOpacity = 88,
+  cueIconColor = null,
+  buttons,
+  testId = 'toolbar-preview-mock',
+  className,
+}: ToolbarPreviewStageProps) {
+  const { t } = useI18n();
+  const prefersDark = usePrefersDarkScheme();
+  const effectiveTheme = resolveEffectiveTheme(theme, prefersDark);
+  const cuePreviewStyle = buildCuePreviewStyle(effectiveTheme, cueBgOpacity, cueIconColor);
+  const visibleButtons = buttons.filter((item) => item.visible);
+
+  return (
+    <div
+      data-testid={`${testId}-stage`}
+      data-trigger-mode={triggerMode}
+      data-theme={theme}
+      data-effective-theme={effectiveTheme}
+      data-cue-bg-opacity={cueBgOpacity}
+      data-cue-icon-color={cueIconColor ?? 'auto'}
+      className={cn(
+        'overflow-hidden rounded-[var(--radius-card)] border border-[var(--border-strong)] bg-[var(--surface-canvas)] shadow-[var(--shadow-card)]',
+        className,
+      )}
+    >
+      {/* Simulated Win11 Titlebar */}
+      <div className="relative flex h-9 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-mica)] px-3">
+        <div className="flex items-center gap-2">
+          <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent-primary)]" aria-hidden="true" />
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            {t('toolbarMock.previewWindowTitle')}
+          </span>
+        </div>
+
+        {triggerMode === 'topEdgeClick' && (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 right-24 left-2 h-[3px] rounded-full bg-[var(--accent-primary)]/45"
+            />
+            <div
+              data-testid={`${testId}-top-edge-trigger`}
+              style={cuePreviewStyle}
+              className="pointer-events-none absolute top-0 left-[32%] -translate-x-1/2 rounded-b-md border border-t-0 px-3 py-0.5 shadow-xs transition-colors"
+            >
+              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            </div>
+          </>
+        )}
+
+        {triggerMode === 'centerArrow' && (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 right-[30%] left-[30%] h-[3px] rounded-full bg-[var(--accent-primary)]/50"
+            />
+            <div
+              data-testid={`${testId}-center-trigger`}
+              style={cuePreviewStyle}
+              className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border border-t-0 px-3 py-0.5 shadow-xs transition-colors"
+            >
+              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            </div>
+          </>
+        )}
+
+        <div className="flex items-center gap-1 text-[var(--text-muted)]">
+          <span
+            data-testid={`${testId}-minimize-trigger`}
+            className={cn(
+              'inline-flex h-6 w-7 items-center justify-center rounded-[4px]',
+              triggerMode === 'minimizeButton' &&
+                'bg-[var(--accent-subtle)] text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]',
+            )}
+          >
+            <Minus className="h-3 w-3" aria-hidden="true" />
+          </span>
+          <span className="inline-flex h-6 w-7 items-center justify-center rounded-[4px]">
+            <Square className="h-2.5 w-2.5" aria-hidden="true" />
+          </span>
+          <span className="inline-flex h-6 w-7 items-center justify-center rounded-[4px]">
+            <X className="h-3 w-3" aria-hidden="true" />
+          </span>
+        </div>
+      </div>
+
+      {/* Simulated Window Canvas with Floating Capsule */}
+      <div className="relative flex min-h-[92px] flex-col justify-between p-3">
+        <div
+          className={cn(
+            'flex w-full',
+            triggerMode === 'minimizeButton'
+              ? 'justify-end'
+              : triggerMode === 'topEdgeClick'
+                ? 'justify-start pl-4'
+                : 'justify-center',
+          )}
+        >
+          <div
+            data-testid={`${testId}-capsule`}
+            className={cn(
+              'inline-flex flex-wrap items-center gap-1 rounded-[var(--radius-pill)] border px-2 py-1 shadow-[var(--shadow-popover)] transition-all duration-[var(--motion-normal)]',
+              capsuleThemeClasses(effectiveTheme),
+            )}
+          >
+            {visibleButtons.length === 0 ? (
+              <span className="px-2 py-0.5 text-xs opacity-75">{t('toolbarMock.allHidden')}</span>
+            ) : (
+              visibleButtons.map((item) => {
+                const meta = TOOLBAR_BUTTON_META[item.id];
+                const Icon = meta.icon;
+                return (
+                  <span
+                    key={item.id}
+                    title={t(meta.labelKey)}
+                    data-testid={`${testId}-capsule-${item.id}`}
+                    className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium opacity-95"
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span className="hidden sm:inline">{t(meta.shortLabelKey)}</span>
+                  </span>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+          <span className="truncate">
+            {t('toolbarMock.triggerPrefix')}
+            {triggerMode === 'topEdgeClick'
+              ? t('toolbarMock.triggerTopEdgeClick')
+              : triggerMode === 'centerArrow'
+                ? t('toolbarMock.triggerCenter')
+                : t('toolbarMock.triggerMinimize')}
+          </span>
+          <Badge variant="secondary" className="shrink-0 text-[10px]">
+            {t('toolbarMock.visibleCount', {
+              visible: visibleButtons.length,
+              total: buttons.length,
+            })}
+          </Badge>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface ToolbarButtonsSortableListProps {
   buttons: ToolbarButtonItem[];
   onButtonsChange: (nextButtons: ToolbarButtonItem[]) => void;
   disabled?: boolean;
   className?: string;
-  testId?: string;
 }
 
-export function ToolbarPreviewMock({
-  triggerMode,
-  theme,
+export function ToolbarButtonsSortableList({
   buttons,
   onButtonsChange,
   disabled = false,
   className,
-  testId = 'toolbar-preview-mock',
-}: ToolbarPreviewMockProps) {
+}: ToolbarButtonsSortableListProps) {
   const { t } = useI18n();
   const sensors = useSensors(
     useSensor(NonBlockingPointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-
-  const visibleButtons = buttons.filter((item) => item.visible);
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
@@ -385,9 +601,7 @@ export function ToolbarPreviewMock({
   };
 
   const handleToggleVisible = (id: ToolbarButtonId, visible: boolean) => {
-    onButtonsChange(
-      buttons.map((item) => (item.id === id ? { ...item, visible } : item)),
-    );
+    onButtonsChange(buttons.map((item) => (item.id === id ? { ...item, visible } : item)));
   };
 
   const handleMove = (index: number, delta: -1 | 1) => {
@@ -399,165 +613,78 @@ export function ToolbarPreviewMock({
   };
 
   return (
-    <div data-testid={testId} className={cn('space-y-4', className)}>
-      {/* Simulated Mini Desktop Window Preview */}
-      <div
-        data-testid={`${testId}-stage`}
-        data-trigger-mode={triggerMode}
-        data-theme={theme}
-        className="overflow-hidden rounded-[var(--radius-card)] border border-[var(--border-strong)] bg-[var(--surface-canvas)] shadow-[var(--shadow-card)]"
+    <div className={cn('space-y-1.5', className)}>
+      <div className="flex items-center justify-between px-0.5">
+        <span className="text-xs font-medium text-[var(--text-secondary)]">
+          {t('toolbarMock.reorderHint')}
+        </span>
+      </div>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragEnd={handleDragEnd}
       >
-        {/* Simulated Win11 Titlebar */}
-        <div className="relative flex h-9 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-mica)] px-3">
-          <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent-primary)]" aria-hidden="true" />
-            <span className="text-xs font-medium text-[var(--text-secondary)]">
-              {t('toolbarMock.previewWindowTitle')}
-            </span>
-          </div>
-
-          {triggerMode === 'topEdgeClick' && (
-            <>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute top-0 right-24 left-2 h-[3px] rounded-full bg-[var(--accent-primary)]/45"
-              />
-              <div
-                data-testid={`${testId}-top-edge-trigger`}
-                className="pointer-events-none absolute top-0 left-[32%] -translate-x-1/2 rounded-b-md border border-t-0 border-[var(--accent-primary)] bg-[var(--accent-subtle)] px-3 py-0.5 text-[var(--accent-primary)] shadow-xs"
-              >
-                <ChevronDown className="h-3 w-3" aria-hidden="true" />
-              </div>
-            </>
-          )}
-
-          {triggerMode === 'centerArrow' && (
-            <>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute top-0 right-[30%] left-[30%] h-[3px] rounded-full bg-[var(--accent-primary)]/50"
-              />
-              <div
-                data-testid={`${testId}-center-trigger`}
-                className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border border-t-0 border-[var(--accent-primary)] bg-[var(--accent-subtle)] px-3 py-0.5 text-[var(--accent-primary)] shadow-xs"
-              >
-                <ChevronDown className="h-3 w-3" aria-hidden="true" />
-              </div>
-            </>
-          )}
-
-          <div className="flex items-center gap-1 text-[var(--text-muted)]">
-            <span
-              data-testid={`${testId}-minimize-trigger`}
-              className={cn(
-                'inline-flex h-6 w-7 items-center justify-center rounded-[4px]',
-                triggerMode === 'minimizeButton' &&
-                  'bg-[var(--accent-subtle)] text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]',
-              )}
-            >
-              <Minus className="h-3 w-3" aria-hidden="true" />
-            </span>
-            <span className="inline-flex h-6 w-7 items-center justify-center rounded-[4px]">
-              <Square className="h-2.5 w-2.5" aria-hidden="true" />
-            </span>
-            <span className="inline-flex h-6 w-7 items-center justify-center rounded-[4px]">
-              <X className="h-3 w-3" aria-hidden="true" />
-            </span>
-          </div>
-        </div>
-
-        {/* Simulated Window Canvas with Floating Capsule */}
-        <div className="relative flex min-h-[104px] flex-col justify-between p-3">
-          <div
-            className={cn(
-              'flex w-full',
-              triggerMode === 'minimizeButton'
-                ? 'justify-end'
-                : triggerMode === 'topEdgeClick'
-                  ? 'justify-start pl-4'
-                  : 'justify-center',
-            )}
-          >
-            <div
-              data-testid={`${testId}-capsule`}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-[var(--radius-pill)] border px-2 py-1 shadow-[var(--shadow-popover)] transition-all duration-[var(--motion-normal)]',
-                capsuleThemeClasses(theme),
-              )}
-            >
-              {visibleButtons.length === 0 ? (
-                <span className="px-2 py-0.5 text-xs opacity-75">{t('toolbarMock.allHidden')}</span>
-              ) : (
-                visibleButtons.map((item) => {
-                  const meta = TOOLBAR_BUTTON_META[item.id];
-                  const Icon = meta.icon;
-                  return (
-                    <span
-                      key={item.id}
-                      title={t(meta.labelKey)}
-                      data-testid={`${testId}-capsule-${item.id}`}
-                      className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium opacity-95"
-                    >
-                      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                      <span className="hidden sm:inline">{t(meta.shortLabelKey)}</span>
-                    </span>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          <div className="mt-3 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-            <span>
-              {t('toolbarMock.triggerPrefix')}
-              {triggerMode === 'topEdgeClick'
-                ? t('toolbarMock.triggerTopEdgeClick')
-                : triggerMode === 'centerArrow'
-                  ? t('toolbarMock.triggerCenter')
-                  : t('toolbarMock.triggerMinimize')}
-            </span>
-            <Badge variant="secondary" className="text-[10px]">
-              {t('toolbarMock.visibleCount', {
-                visible: visibleButtons.length,
-                total: buttons.length,
-              })}
-            </Badge>
-          </div>
-        </div>
-      </div>
-
-      {/* Drag-and-Drop Sortable Button List */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between px-0.5">
-          <span className="text-xs font-medium text-[var(--text-secondary)]">
-            {t('toolbarMock.reorderHint')}
-          </span>
-        </div>
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragEnd={handleDragEnd}
+        <SortableContext
+          items={buttons.map((item) => item.id)}
+          strategy={verticalListSortingStrategy}
         >
-          <SortableContext
-            items={buttons.map((item) => item.id)}
-            strategy={verticalListSortingStrategy}
-          >
-            <div className="space-y-1.5">
-              {buttons.map((item, index) => (
-                <SortableToolbarRow
-                  key={item.id}
-                  item={item}
-                  index={index}
-                  total={buttons.length}
-                  disabled={disabled}
-                  onToggleVisible={handleToggleVisible}
-                  onMove={handleMove}
-                />
-              ))}
-            </div>
-          </SortableContext>
-        </DndContext>
-      </div>
+          <div className="space-y-1.5">
+            {buttons.map((item, index) => (
+              <SortableToolbarRow
+                key={item.id}
+                item={item}
+                index={index}
+                total={buttons.length}
+                disabled={disabled}
+                onToggleVisible={handleToggleVisible}
+                onMove={handleMove}
+              />
+            ))}
+          </div>
+        </SortableContext>
+      </DndContext>
+    </div>
+  );
+}
+
+export interface ToolbarPreviewMockProps {
+  triggerMode: ToolbarTriggerMode;
+  theme: ToolbarTheme;
+  cueBgOpacity?: number;
+  cueIconColor?: string | null;
+  buttons: ToolbarButtonItem[];
+  onButtonsChange: (nextButtons: ToolbarButtonItem[]) => void;
+  disabled?: boolean;
+  className?: string;
+  testId?: string;
+}
+
+export function ToolbarPreviewMock({
+  triggerMode,
+  theme,
+  cueBgOpacity = 88,
+  cueIconColor = null,
+  buttons,
+  onButtonsChange,
+  disabled = false,
+  className,
+  testId = 'toolbar-preview-mock',
+}: ToolbarPreviewMockProps) {
+  return (
+    <div data-testid={testId} className={cn('space-y-4', className)}>
+      <ToolbarPreviewStage
+        triggerMode={triggerMode}
+        theme={theme}
+        cueBgOpacity={cueBgOpacity}
+        cueIconColor={cueIconColor}
+        buttons={buttons}
+        testId={testId}
+      />
+      <ToolbarButtonsSortableList
+        buttons={buttons}
+        onButtonsChange={onButtonsChange}
+        disabled={disabled}
+      />
     </div>
   );
 }

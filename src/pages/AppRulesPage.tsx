@@ -1,9 +1,12 @@
 import * as React from 'react';
 import {
   AppWindow,
+  BookmarkCheck,
   Edit3,
   Filter,
+  History,
   Plus,
+  ShieldAlert,
   ShieldBan,
   ShieldCheck,
   SlidersHorizontal,
@@ -29,12 +32,16 @@ import { Input } from '@/components/ui/input';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useI18n } from '@/lib/i18n';
-import type {
-  NormalizedCropRect,
-  RuleFilterMode,
-  RunningAppInfo,
-  SavedAppProfile,
+import { useI18n, type I18nKey } from '@/lib/i18n';
+import {
+  OPACITY_MAX_PERCENT,
+  OPACITY_MIN_PERCENT,
+  type NormalizedCropRect,
+  type RememberedAppState,
+  type RuleFilterMode,
+  type RunningAppInfo,
+  type SavedAppProfile,
+  type WindowShaderEffects,
 } from '@/lib/ipc';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -64,10 +71,66 @@ interface ProfileDraft {
   customOpacityEnabled: boolean;
   opacityPercent: number;
   clickThrough: boolean;
-  darkMode: boolean;
-  glassMode: boolean;
+  shaderEffects: WindowShaderEffects;
+  acrylicMode: boolean;
+  spotlightEnabled: boolean;
   pipCropNorm: NormalizedCropRect | null;
 }
+
+function emptyShaderEffects(): WindowShaderEffects {
+  return {
+    smartDark: false,
+    monochrome: false,
+    paperTint: false,
+    dimmer: false,
+  };
+}
+
+function hasAnyShaderEffect(effects: WindowShaderEffects): boolean {
+  return effects.smartDark || effects.monochrome || effects.paperTint || effects.dimmer;
+}
+
+const SHADER_EFFECT_CONTROLS: ReadonlyArray<{
+  key: keyof WindowShaderEffects;
+  testId: string;
+  labelKey: I18nKey;
+  descKey: I18nKey;
+  ariaKey: I18nKey;
+  badgeKey: I18nKey;
+}> = [
+  {
+    key: 'smartDark',
+    testId: 'profile-shader-smart-dark-switch',
+    labelKey: 'rules.autoSmartDark',
+    descKey: 'rules.autoSmartDarkDesc',
+    ariaKey: 'rules.autoSmartDarkAria',
+    badgeKey: 'rules.badgeSmartDark',
+  },
+  {
+    key: 'monochrome',
+    testId: 'profile-shader-monochrome-switch',
+    labelKey: 'rules.autoMonochrome',
+    descKey: 'rules.autoMonochromeDesc',
+    ariaKey: 'rules.autoMonochromeAria',
+    badgeKey: 'rules.badgeMonochrome',
+  },
+  {
+    key: 'paperTint',
+    testId: 'profile-shader-paper-tint-switch',
+    labelKey: 'rules.autoPaperTint',
+    descKey: 'rules.autoPaperTintDesc',
+    ariaKey: 'rules.autoPaperTintAria',
+    badgeKey: 'rules.badgePaperTint',
+  },
+  {
+    key: 'dimmer',
+    testId: 'profile-shader-dimmer-switch',
+    labelKey: 'rules.autoDimmer',
+    descKey: 'rules.autoDimmerDesc',
+    ariaKey: 'rules.autoDimmerAria',
+    badgeKey: 'rules.badgeDimmer',
+  },
+];
 
 function createEmptyDraft(): ProfileDraft {
   return {
@@ -80,15 +143,23 @@ function createEmptyDraft(): ProfileDraft {
     customOpacityEnabled: false,
     opacityPercent: 80,
     clickThrough: false,
-    darkMode: false,
-    glassMode: false,
+    shaderEffects: emptyShaderEffects(),
+    acrylicMode: false,
+    spotlightEnabled: false,
     pipCropNorm: null,
   };
 }
 
 function profileToDraft(profile: SavedAppProfile): ProfileDraft {
-  const darkMode = Boolean(profile.darkMode);
-  const glassMode = darkMode ? false : Boolean(profile.glassMode);
+  const acrylicMode = Boolean(profile.acrylicMode);
+  const shaderEffects: WindowShaderEffects = acrylicMode
+    ? emptyShaderEffects()
+    : {
+        smartDark: Boolean(profile.shaderEffects?.smartDark),
+        monochrome: Boolean(profile.shaderEffects?.monochrome),
+        paperTint: Boolean(profile.shaderEffects?.paperTint),
+        dimmer: Boolean(profile.shaderEffects?.dimmer),
+      };
   return {
     id: profile.id,
     enabled: profile.enabled,
@@ -99,8 +170,9 @@ function profileToDraft(profile: SavedAppProfile): ProfileDraft {
     customOpacityEnabled: profile.opacityPercent !== null,
     opacityPercent: profile.opacityPercent ?? 80,
     clickThrough: Boolean(profile.clickThrough),
-    darkMode,
-    glassMode,
+    shaderEffects,
+    acrylicMode,
+    spotlightEnabled: Boolean(profile.spotlightEnabled),
     pipCropNorm: profile.pipCropNorm ? { ...profile.pipCropNorm } : null,
   };
 }
@@ -111,7 +183,49 @@ function formatCropSummary(crop: NormalizedCropRect): string {
   return `${wPct}%×${hPct}%`;
 }
 
-export function AppRulesPage() {
+export interface AppRulesPageProps {
+  requestedTab?: string;
+}
+
+function bundleToSavedProfile(record: RememberedAppState): SavedAppProfile {
+  const m = record.state?.modules ?? {};
+  const topmost = (m.topmost as { enabled?: boolean } | undefined)?.enabled ? true : null;
+  const opacityRaw = (m.opacity as { percent?: number } | undefined)?.percent;
+  const opacityPercent =
+    typeof opacityRaw === 'number'
+      ? Math.max(OPACITY_MIN_PERCENT, Math.min(OPACITY_MAX_PERCENT, Math.round(opacityRaw)))
+      : null;
+  const clickThrough = (m.clickThrough as { enabled?: boolean } | undefined)?.enabled ? true : null;
+  const acrylicMode = (m.acrylic as { enabled?: boolean } | undefined)?.enabled ? true : null;
+  const rawShaders = (m.shaderEffects as Partial<WindowShaderEffects> | undefined) ?? {};
+  const shaderEffects: WindowShaderEffects = acrylicMode
+    ? emptyShaderEffects()
+    : {
+        smartDark: Boolean(rawShaders.smartDark),
+        monochrome: Boolean(rawShaders.monochrome),
+        paperTint: Boolean(rawShaders.paperTint),
+        dimmer: Boolean(rawShaders.dimmer),
+      };
+  const spotlightEnabled = (m.spotlight as { enabled?: boolean } | undefined)?.enabled ? true : null;
+  const pipCropNorm = (m.pipCrop as NormalizedCropRect | undefined) ?? null;
+
+  return {
+    id: `profile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    enabled: true,
+    exeName: record.exeName,
+    classPattern: null,
+    titleRegex: null,
+    topmost,
+    opacityPercent,
+    clickThrough,
+    shaderEffects,
+    acrylicMode,
+    spotlightEnabled,
+    pipCropNorm,
+  };
+}
+
+export function AppRulesPage({ requestedTab }: AppRulesPageProps) {
   const { t } = useI18n();
   const appRules = useConfigStore((s) => s.config.appRules);
   const runningApps = useConfigStore((s) => s.runningApps);
@@ -121,7 +235,21 @@ export function AppRulesPage() {
   const saveAppProfile = useConfigStore((s) => s.saveAppProfile);
   const deleteAppProfile = useConfigStore((s) => s.deleteAppProfile);
 
-  const [activeTab, setActiveTab] = React.useState<'profiles' | 'exclusions'>('profiles');
+  const [activeTab, setActiveTab] = React.useState<'memory' | 'profiles' | 'exclusions'>(() =>
+    requestedTab === 'exclusions' || requestedTab === 'profiles' || requestedTab === 'memory'
+      ? requestedTab
+      : 'profiles',
+  );
+
+  React.useEffect(() => {
+    if (
+      requestedTab === 'memory' ||
+      requestedTab === 'profiles' ||
+      requestedTab === 'exclusions'
+    ) {
+      setActiveTab(requestedTab);
+    }
+  }, [requestedTab]);
 
   // Saved profile add / edit dialog state
   const [profileDialogOpen, setProfileDialogOpen] = React.useState(false);
@@ -145,10 +273,33 @@ export function AppRulesPage() {
   }, [refreshRunningApps]);
 
   const handleTabChange = (value: string) => {
-    const next = value === 'exclusions' ? 'exclusions' : 'profiles';
+    const next =
+      value === 'exclusions' ? 'exclusions' : value === 'memory' ? 'memory' : 'profiles';
     setActiveTab(next);
     if (next === 'exclusions') {
       void refreshRunningApps();
+    }
+  };
+
+  const handleToggleRememberedAutoLaunch = (exeName: string, autoApplyOnLaunch: boolean) => {
+    updateAppRules({
+      rememberedApps: appRules.rememberedApps.map((item) =>
+        item.exeName === exeName ? { ...item, autoApplyOnLaunch } : item,
+      ),
+    });
+  };
+
+  const handleRemoveRememberedApp = (exeName: string) => {
+    updateAppRules({
+      rememberedApps: appRules.rememberedApps.filter((item) => item.exeName !== exeName),
+    });
+  };
+
+  const handlePromoteRememberedToPinned = async (record: RememberedAppState) => {
+    const profile = bundleToSavedProfile(record);
+    const ok = await saveAppProfile(profile);
+    if (ok) {
+      setActiveTab('profiles');
     }
   };
 
@@ -210,16 +361,16 @@ export function AppRulesPage() {
 
   const handleAddExclusion = (rawExe: string): boolean => {
     if (rawExe.trim().length === 0) {
-      setManualExeError('请输入进程名称，例如 notepad.exe');
+      setManualExeError(t('rules.manualExeRequired'));
       return false;
     }
     const normalized = normalizeExeName(rawExe);
     if (!normalized) {
-      setManualExeError('进程名称格式无效，请输入有效文件名（如 notepad.exe 或 notepad，不能仅输入 .exe 或含空格）');
+      setManualExeError(t('rules.manualExeInvalid'));
       return false;
     }
     if (activeList.includes(normalized)) {
-      setManualExeError(`「${normalized}」已在当前名录中`);
+      setManualExeError(t('rules.manualExeDuplicate', { exe: normalized }));
       return false;
     }
     setManualExeError(null);
@@ -273,8 +424,15 @@ export function AppRulesPage() {
           classPattern: app.className || prev.classPattern,
         };
       }
-      const nextDark = Boolean(snap.darkMode);
-      const nextGlass = nextDark ? false : Boolean(snap.glassMode);
+      const nextAcrylic = Boolean(snap.acrylicMode);
+      const nextShaders: WindowShaderEffects = nextAcrylic
+        ? emptyShaderEffects()
+        : {
+            smartDark: Boolean(snap.shaderEffects?.smartDark),
+            monochrome: Boolean(snap.shaderEffects?.monochrome),
+            paperTint: Boolean(snap.shaderEffects?.paperTint),
+            dimmer: Boolean(snap.shaderEffects?.dimmer),
+          };
       return {
         ...prev,
         exeName: normalizedExe,
@@ -283,8 +441,9 @@ export function AppRulesPage() {
         customOpacityEnabled: snap.opacityPercent !== null,
         opacityPercent: snap.opacityPercent ?? prev.opacityPercent,
         clickThrough: snap.clickThrough,
-        darkMode: nextDark,
-        glassMode: nextGlass,
+        shaderEffects: nextShaders,
+        acrylicMode: nextAcrylic,
+        spotlightEnabled: Boolean(snap.spotlightEnabled),
         pipCropNorm: snap.pipCropNorm ? { ...snap.pipCropNorm } : null,
       };
     });
@@ -295,7 +454,7 @@ export function AppRulesPage() {
   const handleSaveProfile = async () => {
     const normalizedExe = normalizeExeName(draft.exeName);
     if (!normalizedExe) {
-      setDraftError('请输入有效的进程名称（例如 Code.exe 或 notepad，不能仅输入 .exe 或包含非法字符）');
+      setDraftError(t('rules.draftExeInvalid'));
       setDraftErrorField('exe');
       return;
     }
@@ -305,7 +464,7 @@ export function AppRulesPage() {
       try {
         new RegExp(trimmedRegex);
       } catch {
-        setDraftError('窗口标题正则表达式语法无效，请检查括号或转义字符');
+        setDraftError(t('rules.draftRegexInvalid'));
         setDraftErrorField('regex');
         return;
       }
@@ -315,11 +474,12 @@ export function AppRulesPage() {
       draft.topmost ||
       draft.customOpacityEnabled ||
       draft.clickThrough ||
-      draft.darkMode ||
-      draft.glassMode ||
+      hasAnyShaderEffect(draft.shaderEffects) ||
+      draft.acrylicMode ||
+      draft.spotlightEnabled ||
       draft.pipCropNorm !== null;
     if (!hasAnyAction) {
-      setDraftError('请至少勾选一项自动生效动作（置顶、不透明度、点击穿透、滤镜或画中画裁剪区）');
+      setDraftError(t('rules.draftNoAction'));
       setDraftErrorField('general');
       return;
     }
@@ -333,8 +493,9 @@ export function AppRulesPage() {
       topmost: draft.topmost ? true : null,
       opacityPercent: draft.customOpacityEnabled ? draft.opacityPercent : null,
       clickThrough: draft.clickThrough ? true : null,
-      darkMode: draft.darkMode ? true : null,
-      glassMode: draft.darkMode ? null : draft.glassMode ? true : null,
+      shaderEffects: draft.acrylicMode ? emptyShaderEffects() : { ...draft.shaderEffects },
+      acrylicMode: draft.acrylicMode ? true : null,
+      spotlightEnabled: draft.spotlightEnabled ? true : null,
       pipCropNorm: draft.pipCropNorm ? { ...draft.pipCropNorm } : null,
     };
 
@@ -349,7 +510,7 @@ export function AppRulesPage() {
         setDraftError(null);
         setDraftErrorField(null);
       } else {
-        setDraftError(useConfigStore.getState().lastError?.message ?? '保存应用规则失败');
+        setDraftError(useConfigStore.getState().lastError?.message ?? t('rules.saveFailed'));
         setDraftErrorField('general');
       }
     } finally {
@@ -371,15 +532,237 @@ export function AppRulesPage() {
         <p className="text-sm text-[var(--text-secondary)]">{t('rules.subtitle')}</p>
       </header>
 
+      {/* Global Auto-Memory Master Controls */}
+      <SettingCard
+        title={t('rules.autoRememberTitle')}
+        description={t('rules.autoRememberDesc')}
+        icon={<History className="h-4 w-4" />}
+        control={
+          <Switch
+            checked={appRules.autoRememberLastState}
+            aria-label={t('rules.autoRememberTitle')}
+            data-testid="rules-auto-remember-switch"
+            onCheckedChange={(autoRememberLastState) =>
+              updateAppRules({ autoRememberLastState })
+            }
+          />
+        }
+      >
+        <div
+          className={cn(
+            'space-y-3 transition-opacity',
+            !appRules.autoRememberLastState && 'pointer-events-none opacity-50',
+          )}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-medium text-[var(--text-primary)]">
+                {t('rules.autoApplyLaunchTitle')}
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {t('rules.autoApplyLaunchDesc')}
+              </p>
+            </div>
+            <Switch
+              checked={appRules.autoApplyRememberedOnLaunch}
+              disabled={!appRules.autoRememberLastState}
+              aria-label={t('rules.autoApplyLaunchTitle')}
+              data-testid="rules-auto-apply-launch-switch"
+              onCheckedChange={(autoApplyRememberedOnLaunch) =>
+                updateAppRules({ autoApplyRememberedOnLaunch })
+              }
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-2.5">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                <ShieldAlert className="h-3.5 w-3.5 text-[var(--status-warning)]" aria-hidden="true" />
+                <span>{t('rules.skipClickThroughTitle')}</span>
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {t('rules.skipClickThroughDesc')}
+              </p>
+            </div>
+            <Switch
+              checked={appRules.skipClickThroughOnAutoRestore}
+              disabled={!appRules.autoRememberLastState}
+              aria-label={t('rules.skipClickThroughTitle')}
+              data-testid="rules-skip-click-through-switch"
+              onCheckedChange={(skipClickThroughOnAutoRestore) =>
+                updateAppRules({ skipClickThroughOnAutoRestore })
+              }
+            />
+          </div>
+        </div>
+      </SettingCard>
+
       <Tabs value={activeTab} onValueChange={handleTabChange}>
         <TabsList>
+          <TabsTrigger value="memory" data-testid="tab-auto-memory">
+            {t('rules.tabMemory', { count: appRules.rememberedApps.length })}
+          </TabsTrigger>
           <TabsTrigger value="profiles" data-testid="tab-saved-profiles">
-            {t('rules.tabProfiles', { count: appRules.savedProfiles.length })}
+            {t('rules.tabPinned', { count: appRules.savedProfiles.length })}
           </TabsTrigger>
           <TabsTrigger value="exclusions" data-testid="tab-exclusions">
             {t('rules.tabExclusions', { count: activeList.length })}
           </TabsTrigger>
         </TabsList>
+
+        {/* Tab 0: Automatically Remembered Per-App Window States */}
+        <TabsContent value="memory" className="space-y-4">
+          <SettingSection
+            title={t('rules.autoRememberTitle')}
+            subtitle={t('rules.autoApplyLaunchDesc')}
+            icon={<History className="h-4 w-4" />}
+            action={
+              appRules.rememberedApps.length > 0 ? (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  data-testid="app-rules-clear-memory-btn"
+                  onClick={() => updateAppRules({ rememberedApps: [] })}
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t('rules.memoryClearAllBtn')}</span>
+                </Button>
+              ) : undefined
+            }
+          >
+            {appRules.rememberedApps.length === 0 ? (
+              <div className="rounded-[var(--radius-card)] border border-dashed border-[var(--border-strong)] bg-[var(--surface-card)] px-6 py-10 text-center">
+                <History
+                  className="mx-auto mb-2.5 h-8 w-8 text-[var(--text-muted)]"
+                  aria-hidden="true"
+                />
+                <p className="text-sm font-medium text-[var(--text-primary)]">
+                  {t('rules.memoryEmptyTitle')}
+                </p>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  {t('rules.memoryEmptyDesc')}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {appRules.rememberedApps.map((record) => {
+                  const exeKey =
+                    normalizeExeName(record.exeName) ?? record.exeName.trim().toLowerCase();
+                  const iconUrl = iconByExe.get(exeKey);
+                  const m = record.state?.modules ?? {};
+                  const topmostOn = Boolean((m.topmost as { enabled?: boolean } | undefined)?.enabled);
+                  const opacityPct = (m.opacity as { percent?: number } | undefined)?.percent;
+                  const clickThroughOn = Boolean(
+                    (m.clickThrough as { enabled?: boolean } | undefined)?.enabled,
+                  );
+                  const shaders = (m.shaderEffects as Partial<WindowShaderEffects> | undefined) ?? {};
+                  const acrylicOn = Boolean((m.acrylic as { enabled?: boolean } | undefined)?.enabled);
+                  const spotlightOn = Boolean(
+                    (m.spotlight as { enabled?: boolean } | undefined)?.enabled,
+                  );
+
+                  return (
+                    <div
+                      key={record.exeName}
+                      data-testid={`remembered-app-${record.exeName}`}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-3 shadow-[var(--shadow-card)]"
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--surface-control)]">
+                          {iconUrl ? (
+                            <img src={iconUrl} alt="" className="h-5 w-5 object-contain" />
+                          ) : (
+                            <AppWindow className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate text-sm font-medium text-[var(--text-primary)]">
+                              {record.displayName || record.exeName}
+                            </span>
+                            <span className="font-mono text-xs text-[var(--text-muted)]">
+                              {record.exeName}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {topmostOn && (
+                              <Badge variant="default">{t('rules.badgeTopmost')}</Badge>
+                            )}
+                            {typeof opacityPct === 'number' && (
+                              <Badge variant={opacityPct < 15 ? 'warning' : 'secondary'}>
+                                {t('rules.badgeOpacity', { percent: opacityPct })}
+                              </Badge>
+                            )}
+                            {clickThroughOn && (
+                              <Badge variant="warning">
+                                {t('rules.badgeClickThrough')}
+                                {appRules.skipClickThroughOnAutoRestore
+                                  ? ` · ${t('rules.memorySkippedCtHint')}`
+                                  : ''}
+                              </Badge>
+                            )}
+                            {shaders.smartDark && (
+                              <Badge variant="secondary">{t('rules.badgeSmartDark')}</Badge>
+                            )}
+                            {shaders.monochrome && (
+                              <Badge variant="secondary">{t('rules.badgeMonochrome')}</Badge>
+                            )}
+                            {shaders.paperTint && (
+                              <Badge variant="secondary">{t('rules.badgePaperTint')}</Badge>
+                            )}
+                            {shaders.dimmer && (
+                              <Badge variant="secondary">{t('rules.badgeDimmer')}</Badge>
+                            )}
+                            {acrylicOn && (
+                              <Badge variant="secondary">{t('rules.badgeAcrylic')}</Badge>
+                            )}
+                            {spotlightOn && (
+                              <Badge variant="default">{t('rules.badgeSpotlight')}</Badge>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                          <span>{t('rules.memoryAutoLaunchToggle')}</span>
+                          <Switch
+                            checked={record.autoApplyOnLaunch}
+                            aria-label={`${record.exeName} ${t('rules.memoryAutoLaunchToggle')}`}
+                            data-testid={`remembered-auto-${record.exeName}`}
+                            onCheckedChange={(checked) =>
+                              handleToggleRememberedAutoLaunch(record.exeName, checked)
+                            }
+                          />
+                        </label>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          data-testid={`remembered-pin-${record.exeName}`}
+                          onClick={() => {
+                            void handlePromoteRememberedToPinned(record);
+                          }}
+                        >
+                          <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{t('rules.memoryPinBtn')}</span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={t('rules.memoryClearBtn')}
+                          data-testid={`remembered-clear-${record.exeName}`}
+                          onClick={() => handleRemoveRememberedApp(record.exeName)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-[var(--status-danger)]" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </SettingSection>
+        </TabsContent>
 
         {/* Tab 1: Saved App Profiles */}
         <TabsContent value="profiles" className="space-y-4">
@@ -418,10 +801,10 @@ export function AppRulesPage() {
                   aria-hidden="true"
                 />
                 <p className="text-sm font-medium text-[var(--text-primary)]">
-                  尚未保存任何单应用专属规则
+                  {t('rules.emptyProfilesTitle')}
                 </p>
                 <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  点击右上角「新增应用规则」为常用编辑器、浏览器或参考文档定制自动套用的窗口状态。
+                  {t('rules.emptyProfilesDesc')}
                 </p>
               </div>
             ) : (
@@ -475,29 +858,50 @@ export function AppRulesPage() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {profile.topmost && <Badge variant="default">置顶</Badge>}
-                            {profile.opacityPercent !== null && (
-                              <Badge variant="default">透明度 {profile.opacityPercent}%</Badge>
+                            {profile.topmost && (
+                              <Badge variant="default">{t('rules.badgeTopmost')}</Badge>
                             )}
-                            {profile.clickThrough && <Badge variant="warning">点击穿透</Badge>}
-                            {profile.darkMode && <Badge variant="secondary">智能暗黑</Badge>}
-                            {profile.glassMode && <Badge variant="secondary">毛玻璃</Badge>}
+                            {profile.opacityPercent !== null && (
+                              <Badge variant="default">
+                                {t('rules.badgeOpacity', { percent: profile.opacityPercent })}
+                              </Badge>
+                            )}
+                            {profile.clickThrough && (
+                              <Badge variant="warning">{t('rules.badgeClickThrough')}</Badge>
+                            )}
+                            {SHADER_EFFECT_CONTROLS.map(
+                              (shader) =>
+                                profile.shaderEffects?.[shader.key] && (
+                                  <Badge key={shader.key} variant="secondary">
+                                    {t(shader.badgeKey)}
+                                  </Badge>
+                                ),
+                            )}
+                            {profile.acrylicMode && (
+                              <Badge variant="secondary">{t('rules.badgeAcrylic')}</Badge>
+                            )}
+                            {profile.spotlightEnabled && (
+                              <Badge variant="default">{t('rules.badgeSpotlight')}</Badge>
+                            )}
                             {profile.pipCropNorm && (
                               <Badge
                                 variant="secondary"
                                 data-testid={`profile-crop-badge-${profile.id}`}
                               >
-                                PiP 裁剪区 {formatCropSummary(profile.pipCropNorm)}
+                                {t('rules.badgePipCrop', {
+                                  summary: formatCropSummary(profile.pipCropNorm),
+                                })}
                               </Badge>
                             )}
                             {!profile.topmost &&
                               profile.opacityPercent === null &&
                               !profile.clickThrough &&
-                              !profile.darkMode &&
-                              !profile.glassMode &&
+                              !hasAnyShaderEffect(profile.shaderEffects ?? emptyShaderEffects()) &&
+                              !profile.acrylicMode &&
+                              !profile.spotlightEnabled &&
                               !profile.pipCropNorm && (
                                 <span className="text-xs text-[var(--text-muted)]">
-                                  未勾选自动状态动作
+                                  {t('rules.noActionSelected')}
                                 </span>
                               )}
                           </div>
@@ -507,7 +911,7 @@ export function AppRulesPage() {
                       <div className="flex shrink-0 items-center gap-2">
                         <Switch
                           checked={profile.enabled}
-                          aria-label={`启用 ${profile.exeName} 规则`}
+                          aria-label={t('rules.toggleProfileAria', { exe: profile.exeName })}
                           data-testid={`toggle-profile-${profile.id}`}
                           onCheckedChange={(enabled) => {
                             void saveAppProfile({ ...profile, enabled });
@@ -516,24 +920,24 @@ export function AppRulesPage() {
                         <Button
                           size="sm"
                           variant="secondary"
-                          aria-label={`编辑 ${profile.exeName} 规则`}
+                          aria-label={t('rules.editProfileAria', { exe: profile.exeName })}
                           data-testid={`edit-profile-${profile.id}`}
                           onClick={() => handleOpenEditProfile(profile)}
                         >
                           <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>编辑</span>
+                          <span>{t('rules.editBtn')}</span>
                         </Button>
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label={`删除 ${profile.exeName} 规则`}
+                          aria-label={t('rules.deleteProfileAria', { exe: profile.exeName })}
                           data-testid={`delete-profile-${profile.id}`}
                           onClick={() => {
                             void deleteAppProfile(profile.id);
                           }}
                         >
                           <Trash2 className="h-3.5 w-3.5 text-[var(--status-danger)]" aria-hidden="true" />
-                          <span>删除</span>
+                          <span>{t('rules.deleteBtn')}</span>
                         </Button>
                       </div>
                     </div>
@@ -547,11 +951,15 @@ export function AppRulesPage() {
         {/* Tab 2: Blacklist / Whitelist Exclusions */}
         <TabsContent value="exclusions" className="space-y-6">
           <SettingSection
-            title="过滤引擎模式"
-            subtitle="在全局排除黑名单与专注白名单之间切换进程作用域"
+            title={t('rules.secFilterModeTitle')}
+            subtitle={t('rules.secFilterModeSub')}
             icon={<Filter className="h-4 w-4" />}
           >
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="过滤引擎模式">
+            <div
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+              role="radiogroup"
+              aria-label={t('rules.secFilterModeTitle')}
+            >
               {(
                 [
                   {
@@ -599,7 +1007,7 @@ export function AppRulesPage() {
                         <Icon className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
                         <span>{option.title}</span>
                       </span>
-                      {selected && <Badge variant="default">当前启用</Badge>}
+                      {selected && <Badge variant="default">{t('rules.filterModeActiveBadge')}</Badge>}
                     </div>
                     <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
                       {option.description}
@@ -613,23 +1021,23 @@ export function AppRulesPage() {
           <SettingSection
             title={
               appRules.filterMode === 'whitelist'
-                ? '白名单进程名录'
-                : '黑名单排除进程名录'
+                ? t('rules.whitelistSectionTitle')
+                : t('rules.blacklistSectionTitle')
             }
-            subtitle="支持手动键入进程名（不区分大小写自动去重）或直接从下方运行中应用一键拾取"
+            subtitle={t('rules.listSectionSub')}
             icon={<AppWindow className="h-4 w-4" />}
           >
             <SettingCard
-              title="手动添加进程名"
-              description="输入可执行文件名（如 mstsc.exe、cs2.exe），添加后立即同步过滤引擎。"
+              title={t('rules.manualAddTitle')}
+              description={t('rules.manualAddDesc')}
             >
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
                   <Input
                     value={manualExe}
                     invalid={manualExeError !== null}
-                    placeholder="输入进程名，例如 winword.exe"
-                    aria-label="手动输入进程名称"
+                    placeholder={t('rules.manualInputPlaceholder')}
+                    aria-label={t('rules.manualInputAria')}
                     data-testid="exclusion-manual-input"
                     onChange={(event) => {
                       setManualExe(event.target.value);
@@ -654,7 +1062,7 @@ export function AppRulesPage() {
                     }}
                   >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>添加</span>
+                    <span>{t('rules.addBtn')}</span>
                   </Button>
                 </div>
 
@@ -666,7 +1074,7 @@ export function AppRulesPage() {
 
                 {activeList.length === 0 ? (
                   <p className="rounded-[var(--radius-control)] border border-dashed border-[var(--border-strong)] px-3 py-4 text-center text-xs text-[var(--text-muted)]">
-                    当前名录为空，请手动输入或从下方运行中的应用一键加入。
+                    {t('rules.emptyListHint')}
                   </p>
                 ) : (
                   <div className="flex flex-wrap gap-2">
@@ -679,7 +1087,7 @@ export function AppRulesPage() {
                         <span>{exeName}</span>
                         <button
                           type="button"
-                          aria-label={`移除 ${exeName}`}
+                          aria-label={t('rules.removeExeAria', { exe: exeName })}
                           data-testid={`exclusion-remove-${exeName}`}
                           onClick={() => handleRemoveExclusion(exeName)}
                           className="inline-flex h-4.5 w-4.5 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--status-danger-subtle)] hover:text-[var(--status-danger)]"
@@ -694,8 +1102,8 @@ export function AppRulesPage() {
             </SettingCard>
 
             <SettingCard
-              title="当前运行窗口一键拾取器"
-              description="实时读取桌面正在运行的软件真实图标与进程名，点击即可一键加入当前名录。"
+              title={t('rules.runningPickerTitle')}
+              description={t('rules.runningPickerDesc')}
             >
               <RunningAppPicker
                 apps={uniqueRunningApps}
@@ -716,19 +1124,22 @@ export function AppRulesPage() {
 
       {/* Add / Edit Saved Profile Dialog */}
       <Dialog open={profileDialogOpen} onOpenChange={handleProfileDialogOpenChange}>
-        <DialogContent data-testid="app-profile-dialog" className="max-w-lg">
+        <DialogContent
+          data-testid="app-profile-dialog"
+          className="max-h-[85vh] max-w-lg overflow-y-auto"
+        >
           <DialogHeader>
-            <DialogTitle>{editingProfileId ? '编辑应用规则' : '新增应用规则'}</DialogTitle>
-            <DialogDescription>
-              指定目标进程与可选匹配条件，窗口下次出现时将自动套用所选增强状态。
-            </DialogDescription>
+            <DialogTitle>
+              {editingProfileId ? t('rules.dialogEditTitle') : t('rules.dialogAddTitle')}
+            </DialogTitle>
+            <DialogDescription>{t('rules.dialogDesc')}</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4">
             {uniqueRunningApps.length > 0 && (
               <div className="space-y-1.5">
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
-                  从当前运行中的应用快速填充
+                  {t('rules.quickFillLabel')}
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {uniqueRunningApps.slice(0, 6).map((app) => {
@@ -746,7 +1157,7 @@ export function AppRulesPage() {
                         <span>{app.exeName}</span>
                         {app.activeProfileSnapshot && (
                           <Badge variant="default" className="h-4 px-1 text-[10px]">
-                            可捕获状态
+                            {t('rules.capturableBadge')}
                           </Badge>
                         )}
                       </Button>
@@ -761,13 +1172,13 @@ export function AppRulesPage() {
                 htmlFor="profile-exe-input"
                 className="text-xs font-medium text-[var(--text-primary)]"
               >
-                进程名称（必填，如 notepad.exe）
+                {t('rules.exeInputLabel')}
               </label>
               <Input
                 id="profile-exe-input"
                 value={draft.exeName}
                 invalid={draftErrorField === 'exe'}
-                placeholder="例如 Code.exe"
+                placeholder={t('rules.exeInputPlaceholder')}
                 data-testid="profile-exe-input"
                 onChange={(event) => {
                   setDraft((prev) => ({ ...prev, exeName: event.target.value }));
@@ -779,58 +1190,65 @@ export function AppRulesPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="profile-class-input"
-                  className="text-xs font-medium text-[var(--text-primary)]"
-                >
-                  窗口类名（可选）
-                </label>
-                <Input
-                  id="profile-class-input"
-                  value={draft.classPattern}
-                  placeholder="例如 Chrome_WidgetWin_1"
-                  data-testid="profile-class-input"
-                  onChange={(event) => {
-                    setDraft((prev) => ({ ...prev, classPattern: event.target.value }));
-                    if (draftError) {
-                      setDraftError(null);
-                      setDraftErrorField(null);
-                    }
-                  }}
-                />
+            <details className="rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-control)] px-3 py-2">
+              <summary className="cursor-pointer text-xs font-medium text-[var(--text-secondary)] select-none">
+                {t('rules.advancedMatchSummary')}
+              </summary>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="profile-class-input"
+                    className="text-xs font-medium text-[var(--text-primary)]"
+                  >
+                    {t('rules.classInputLabel')}
+                  </label>
+                  <Input
+                    id="profile-class-input"
+                    value={draft.classPattern}
+                    placeholder={t('rules.classInputPlaceholder')}
+                    data-testid="profile-class-input"
+                    onChange={(event) => {
+                      setDraft((prev) => ({ ...prev, classPattern: event.target.value }));
+                      if (draftError) {
+                        setDraftError(null);
+                        setDraftErrorField(null);
+                      }
+                    }}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="profile-title-regex-input"
+                    className="text-xs font-medium text-[var(--text-primary)]"
+                  >
+                    {t('rules.regexInputLabel')}
+                  </label>
+                  <Input
+                    id="profile-title-regex-input"
+                    value={draft.titleRegex}
+                    invalid={draftErrorField === 'regex'}
+                    placeholder={t('rules.regexInputPlaceholder')}
+                    data-testid="profile-title-regex-input"
+                    onChange={(event) => {
+                      setDraft((prev) => ({ ...prev, titleRegex: event.target.value }));
+                      if (draftError) {
+                        setDraftError(null);
+                        setDraftErrorField(null);
+                      }
+                    }}
+                  />
+                </div>
               </div>
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="profile-title-regex-input"
-                  className="text-xs font-medium text-[var(--text-primary)]"
-                >
-                  标题正则匹配（可选）
-                </label>
-                <Input
-                  id="profile-title-regex-input"
-                  value={draft.titleRegex}
-                  invalid={draftErrorField === 'regex'}
-                  placeholder="例如 .*文档.*"
-                  data-testid="profile-title-regex-input"
-                  onChange={(event) => {
-                    setDraft((prev) => ({ ...prev, titleRegex: event.target.value }));
-                    if (draftError) {
-                      setDraftError(null);
-                      setDraftErrorField(null);
-                    }
-                  }}
-                />
-              </div>
-            </div>
+            </details>
 
             <div className="space-y-2.5 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-control)] p-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--text-primary)]">自动置顶</span>
+                <span className="text-xs font-medium text-[var(--text-primary)]">
+                  {t('rules.autoTopmost')}
+                </span>
                 <Switch
                   checked={draft.topmost}
-                  aria-label="规则自动置顶"
+                  aria-label={t('rules.autoTopmostAria')}
                   data-testid="profile-topmost-switch"
                   onCheckedChange={(topmost) => setDraft((prev) => ({ ...prev, topmost }))}
                 />
@@ -840,7 +1258,7 @@ export function AppRulesPage() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium text-[var(--text-primary)]">
-                      自定义不透明度
+                      {t('rules.customOpacity')}
                     </span>
                     {draft.customOpacityEnabled && (
                       <Badge variant="secondary">{draft.opacityPercent}%</Badge>
@@ -848,7 +1266,7 @@ export function AppRulesPage() {
                   </div>
                   <Switch
                     checked={draft.customOpacityEnabled}
-                    aria-label="规则自定义不透明度"
+                    aria-label={t('rules.customOpacityAria')}
                     data-testid="profile-opacity-switch"
                     onCheckedChange={(customOpacityEnabled) =>
                       setDraft((prev) => ({ ...prev, customOpacityEnabled }))
@@ -857,11 +1275,11 @@ export function AppRulesPage() {
                 </div>
                 {draft.customOpacityEnabled && (
                   <Slider
-                    min={10}
-                    max={100}
+                    min={OPACITY_MIN_PERCENT}
+                    max={OPACITY_MAX_PERCENT}
                     step={1}
                     value={[draft.opacityPercent]}
-                    aria-label="规则目标不透明度"
+                    aria-label={t('rules.targetOpacityAria')}
                     data-testid="profile-opacity-slider"
                     onValueChange={([opacityPercent]) => {
                       if (typeof opacityPercent === 'number') {
@@ -874,11 +1292,11 @@ export function AppRulesPage() {
 
               <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5">
                 <span className="text-xs font-medium text-[var(--text-primary)]">
-                  自动点击穿透
+                  {t('rules.autoClickThrough')}
                 </span>
                 <Switch
                   checked={draft.clickThrough}
-                  aria-label="规则自动点击穿透"
+                  aria-label={t('rules.autoClickThroughAria')}
                   data-testid="profile-click-through-switch"
                   onCheckedChange={(clickThrough) =>
                     setDraft((prev) => ({ ...prev, clickThrough }))
@@ -886,44 +1304,73 @@ export function AppRulesPage() {
                 />
               </div>
 
+              {SHADER_EFFECT_CONTROLS.map((shader) => (
+                <div
+                  key={shader.key}
+                  className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5"
+                >
+                  <div className="space-y-0.5 pr-3">
+                    <span className="text-xs font-medium text-[var(--text-primary)]">
+                      {t(shader.labelKey)}
+                    </span>
+                    <p className="text-[11px] text-[var(--text-muted)]">{t(shader.descKey)}</p>
+                  </div>
+                  <Switch
+                    checked={draft.shaderEffects[shader.key]}
+                    aria-label={t(shader.ariaKey)}
+                    data-testid={shader.testId}
+                    onCheckedChange={(checked) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        shaderEffects: {
+                          ...prev.shaderEffects,
+                          [shader.key]: checked,
+                        },
+                        acrylicMode: checked ? false : prev.acrylicMode,
+                      }))
+                    }
+                  />
+                </div>
+              ))}
+
               <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5">
-                <div className="space-y-0.5">
+                <div className="space-y-0.5 pr-3">
                   <span className="text-xs font-medium text-[var(--text-primary)]">
-                    自动智能暗黑
+                    {t('rules.autoAcrylicMode')}
                   </span>
-                  <p className="text-[11px] text-[var(--text-muted)]">与毛玻璃滤镜互斥，开启将自动关闭毛玻璃</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {t('rules.autoAcrylicModeDesc')}
+                  </p>
                 </div>
                 <Switch
-                  checked={draft.darkMode}
-                  aria-label="规则自动智能暗黑"
-                  data-testid="profile-dark-switch"
-                  onCheckedChange={(darkMode) =>
+                  checked={draft.acrylicMode}
+                  aria-label={t('rules.autoAcrylicModeAria')}
+                  data-testid="profile-acrylic-switch"
+                  onCheckedChange={(acrylicMode) =>
                     setDraft((prev) => ({
                       ...prev,
-                      darkMode,
-                      glassMode: darkMode ? false : prev.glassMode,
+                      acrylicMode,
+                      shaderEffects: acrylicMode ? emptyShaderEffects() : prev.shaderEffects,
                     }))
                   }
                 />
               </div>
 
               <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5">
-                <div className="space-y-0.5">
+                <div className="space-y-0.5 pr-3">
                   <span className="text-xs font-medium text-[var(--text-primary)]">
-                    自动毛玻璃滤镜
+                    {t('rules.autoSpotlight')}
                   </span>
-                  <p className="text-[11px] text-[var(--text-muted)]">与智能暗黑互斥，开启将自动关闭智能暗黑</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {t('rules.autoSpotlightDesc')}
+                  </p>
                 </div>
                 <Switch
-                  checked={draft.glassMode}
-                  aria-label="规则自动毛玻璃滤镜"
-                  data-testid="profile-glass-switch"
-                  onCheckedChange={(glassMode) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      glassMode,
-                      darkMode: glassMode ? false : prev.darkMode,
-                    }))
+                  checked={draft.spotlightEnabled}
+                  aria-label={t('rules.autoSpotlightAria')}
+                  data-testid="profile-spotlight-switch"
+                  onCheckedChange={(spotlightEnabled) =>
+                    setDraft((prev) => ({ ...prev, spotlightEnabled }))
                   }
                 />
               </div>
@@ -935,10 +1382,12 @@ export function AppRulesPage() {
                 >
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium text-[var(--text-primary)]">
-                      画中画裁剪区
+                      {t('rules.pipCropLabel')}
                     </span>
                     <Badge variant="secondary" data-testid="profile-draft-crop-badge">
-                      PiP 裁剪区 {formatCropSummary(draft.pipCropNorm)}
+                      {t('rules.badgePipCrop', {
+                        summary: formatCropSummary(draft.pipCropNorm),
+                      })}
                     </Badge>
                   </div>
                   <Button
@@ -950,7 +1399,7 @@ export function AppRulesPage() {
                     className="h-7 px-2 text-xs text-[var(--status-danger)]"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>清除裁剪框</span>
+                    <span>{t('rules.clearCropBtn')}</span>
                   </Button>
                 </div>
               )}
@@ -971,7 +1420,7 @@ export function AppRulesPage() {
               data-testid="profile-cancel-btn"
               onClick={() => handleProfileDialogOpenChange(false)}
             >
-              取消
+              {t('rules.cancelBtn')}
             </Button>
             <Button
               size="sm"
@@ -981,7 +1430,7 @@ export function AppRulesPage() {
                 void handleSaveProfile();
               }}
             >
-              {savingProfile ? '正在保存...' : '保存规则'}
+              {savingProfile ? t('rules.savingBtn') : t('rules.saveBtn')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -991,10 +1440,10 @@ export function AppRulesPage() {
       <ConfirmDialog
         open={clearConfirmOpen}
         onOpenChange={setClearConfirmOpen}
-        title="确认清空全部已记忆的应用规则？"
-        description="将移除所有单应用自动置顶、透明与滤镜预设配置，此操作不可撤销（不影响黑白名单）。"
-        confirmLabel="确认清空"
-        cancelLabel="取消"
+        title={t('rules.clearConfirmTitle')}
+        description={t('rules.clearConfirmDesc')}
+        confirmLabel={t('rules.clearConfirmBtn')}
+        cancelLabel={t('rules.cancelBtn')}
         variant="destructive"
         onConfirm={handleClearAllProfiles}
         testId="confirm-clear-profiles"
