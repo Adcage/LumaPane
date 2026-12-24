@@ -6,9 +6,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lumapane_core::{
-    AppConfig, BatchMacroAction, FiltersConfig, HwndId, RecoveryLedgerStore, RectI32, WindowAction,
+    AppConfig, BatchMacroAction, FiltersConfig, HwndId, PaperPreset, RecoveryLedgerStore, RectI32,
+    SpotlightScope, SpotlightShape, WindowAction, WindowFilterToggleKind, WindowShaderEffects,
 };
-use lumapane_overlay::d2d::PixelSize;
+use lumapane_overlay::acrylic::AcrylicBackdropManager;
+use lumapane_overlay::d2d::{D2dContext, PixelSize};
 use lumapane_overlay::d3d_pipeline::{D3d11Context, GpuTextureSurface, FILTER_OVERLAY_CLASS_NAME};
 use lumapane_overlay::filter_overlay::{
     compute_average_luminance_bgra, D3dShaderProgram, FilterOverlayManager,
@@ -16,9 +18,12 @@ use lumapane_overlay::filter_overlay::{
 };
 use lumapane_overlay::manager::OverlayManager;
 use lumapane_overlay::pip::PIP_HOST_CLASS_NAME;
+use lumapane_overlay::spotlight::{
+    render_spotlight_surface_for_test, SpotlightManager, SpotlightRenderSpec,
+};
 use lumapane_win32::{
     get_extended_frame_bounds, get_window_class_name, get_window_rect_raw, hwnd_from_id,
-    id_from_hwnd, is_valid_window, is_window_visible, percent_to_alpha, FilterKind, KernelHandle,
+    id_from_hwnd, is_valid_window, is_window_visible, percent_to_alpha, KernelHandle,
     KernelSpawnOptions, OverlayController, ToggleOrSet, WindowStateRegistry,
 };
 use windows::core::PCWSTR;
@@ -28,18 +33,25 @@ use windows::Win32::Graphics::Gdi::{
     HGDIOBJ, PAINTSTRUCT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS,
+};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClientRect,
-    GetLayeredWindowAttributes, GetMessageW, GetWindowDisplayAffinity, GetWindowLongPtrW,
-    GetWindowThreadProcessId, IsWindow, PeekMessageW, PostMessageW, PostQuitMessage,
-    RegisterClassW, ShowWindow, TranslateMessage, UnregisterClassW, CS_HREDRAW, CS_VREDRAW,
-    GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
-    WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_APP, WM_ERASEBKGND, WM_NCDESTROY, WM_PAINT,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    GetLayeredWindowAttributes, GetMessageW, GetWindow, GetWindowDisplayAffinity,
+    GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PeekMessageW,
+    PostMessageW, PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage, UnregisterClassW,
+    CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, GW_HWNDNEXT, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
+    MSG, PM_REMOVE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_APP,
+    WM_ERASEBKGND, WM_NCDESTROY, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOPMOST,
+    WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
+
+const ACRYLIC_BACKDROP_CLASS_NAME: &str = "LumaPane.AcrylicBackdrop";
+const SPOTLIGHT_OVERLAY_CLASS_NAME: &str = "LumaPane.Spotlight";
 
 static DPI_INIT: Once = Once::new();
 static TEST_CLASS_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -456,9 +468,14 @@ fn smart_dark_hlsl_gpu_pixel_sampling_preserves_images_inverts_ui_and_exempts_na
             .expect("upload 4-quadrant source texture");
         let dst = GpuTextureSurface::new(ctx, size).expect("allocate dark dst texture");
 
+        let smart_dark_fx = WindowShaderEffects {
+            smart_dark: true,
+            ..WindowShaderEffects::default()
+        };
+        let dark_cfg = FiltersConfig::default();
         filter_mgr
-            .render_dark_offscreen(ctx, &src, &dst, true, false)
-            .expect("render_dark_offscreen");
+            .render_effects_offscreen(ctx, &src, &dst, smart_dark_fx, &dark_cfg, false, None)
+            .expect("render_effects_offscreen smart_dark");
 
         let out = ctx
             .readback_texture_bgra(dst.texture())
@@ -539,9 +556,21 @@ fn smart_dark_hlsl_gpu_pixel_sampling_preserves_images_inverts_ui_and_exempts_na
         let dark_src = ctx
             .create_texture_from_bgra_bytes(size, &dark_surface_bgra)
             .expect("upload native-dark texture");
+        let dark_fx_exempt = WindowShaderEffects {
+            smart_dark: true,
+            ..WindowShaderEffects::default()
+        };
         filter_mgr
-            .render_dark_offscreen(ctx, &dark_src, &dst, true, true)
-            .expect("render_dark_offscreen with native_dark_exempt = true");
+            .render_effects_offscreen(
+                ctx,
+                &dark_src,
+                &dst,
+                dark_fx_exempt,
+                &dark_cfg,
+                true,
+                None,
+            )
+            .expect("render_effects_offscreen with native_dark_exempt = true");
         let exempt_out = ctx
             .readback_texture_bgra(dst.texture())
             .expect("readback native-dark exempt texture");
@@ -554,8 +583,22 @@ fn smart_dark_hlsl_gpu_pixel_sampling_preserves_images_inverts_ui_and_exempts_na
     }
 }
 
+fn next_visible_window_below(hwnd: HWND) -> Option<HWND> {
+    let mut cur = unsafe { GetWindow(hwnd, GW_HWNDNEXT) }.ok()?;
+    while !cur.0.is_null() {
+        if unsafe { IsWindowVisible(cur) }.as_bool() {
+            return Some(cur);
+        }
+        cur = match unsafe { GetWindow(cur, GW_HWNDNEXT) } {
+            Ok(next) => next,
+            Err(_) => break,
+        };
+    }
+    None
+}
+
 #[test]
-fn semantic_glass_hlsl_three_layer_segmentation_and_premultiplied_alpha_assertions() {
+fn window_effects_hlsl_single_and_combo_shader_stages_pixel_assertions() {
     let _guard = SHADER_MANAGER_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -564,92 +607,175 @@ fn semantic_glass_hlsl_three_layer_segmentation_and_premultiplied_alpha_assertio
     let warp_ctx = D3d11Context::new_warp_for_test().expect("WARP D3d11Context");
     let (size, src_bytes) = build_four_quadrant_synthetic_bgra();
 
-    let filters_cfg = FiltersConfig {
-        dark_auto_exempt_native_dark: true,
-        dark_smart_preserve_images: true,
-        glass_blur_radius: 18.0,
-        glass_bg_opacity: 0.45,
-        glass_text_opacity: 1.0,
-        glass_image_opacity: 0.95,
-    };
-
     for (label, ctx) in [("hardware", &hw_ctx), ("warp", &warp_ctx)] {
         let filter_mgr = FilterOverlayManager::new(ctx).expect("FilterOverlayManager::new");
         let src = ctx
             .create_texture_from_bgra_bytes(size, &src_bytes)
             .expect("upload 4-quadrant source texture");
-        let dst = GpuTextureSurface::new(ctx, size).expect("allocate glass dst texture");
+        let dst = GpuTextureSurface::new(ctx, size).expect("allocate effects dst texture");
 
+        // 1. Monochrome (E-ink): high-saturation crimson block becomes neutral grayscale, opaque alpha=255.
+        let cfg_mono = FiltersConfig {
+            eink_contrast: 125,
+            ..Default::default()
+        };
+        let mono_fx = WindowShaderEffects {
+            monochrome: true,
+            ..WindowShaderEffects::default()
+        };
         filter_mgr
-            .render_glass_offscreen(ctx, &src, &dst, &filters_cfg, None)
-            .expect("render_glass_offscreen");
-
-        let out = ctx
+            .render_effects_offscreen(ctx, &src, &dst, mono_fx, &cfg_mono, false, None)
+            .expect("render Monochrome");
+        let mono_out = ctx
             .readback_texture_bgra(dst.texture())
-            .expect("readback glass output texture");
-
-        // Layer 3: Flat #FFFFFF background center pixel -> alpha ~0.45 (105..=125) and premultiplied RGB!
-        let flat_bg_px = pixel_bgra(&out, size.width, 24, 16);
+            .expect("readback Monochrome");
+        let mono_red = pixel_bgra(&mono_out, size.width, 32, 48);
+        assert_eq!(mono_red[3], 255);
         assert!(
-            (105..=125).contains(&flat_bg_px[3]),
-            "[{label}] expected flat #FFFFFF background alpha in 105..=125 (~0.45), got BGRA={flat_bg_px:?}"
+            (i32::from(mono_red[2]) - i32::from(mono_red[1])).abs() <= 2
+                && (i32::from(mono_red[2]) - i32::from(mono_red[0])).abs() <= 2,
+            "[{label}] Monochrome must convert #E11D48 to grayscale, got BGRA={mono_red:?}"
         );
-        for &ch in &flat_bg_px[..3] {
+
+        // 2. PaperTint (Kindle / Sage / Amber): warms white background cleanly without crushing dark text.
+        for preset in [PaperPreset::Kindle, PaperPreset::Sage, PaperPreset::Amber] {
+            let cfg_paper = FiltersConfig {
+                paper_preset: preset,
+                paper_warmth: 75,
+                paper_dim_white: 20,
+                paper_soft_contrast: 10,
+                ..Default::default()
+            };
+            let paper_fx = WindowShaderEffects {
+                paper_tint: true,
+                ..WindowShaderEffects::default()
+            };
+            filter_mgr
+                .render_effects_offscreen(ctx, &src, &dst, paper_fx, &cfg_paper, false, None)
+                .expect("render PaperTint");
+            let paper_out = ctx
+                .readback_texture_bgra(dst.texture())
+                .expect("readback PaperTint");
+            let paper_white = pixel_bgra(&paper_out, size.width, 24, 16);
+            let paper_text = pixel_bgra(&paper_out, size.width, 81, 10);
+            assert_eq!(paper_white[3], 255);
             assert!(
-                (105..=125).contains(&ch),
-                "[{label}] expected premultiplied #FFFFFF channel in 105..=125 (~0.45 * 255), got BGRA={flat_bg_px:?}"
+                srgb_luminance(paper_white) < 0.96 && srgb_luminance(paper_white) > 0.45,
+                "[{label}] PaperTint({preset:?}) should soften #FFFFFF gently, got BGRA={paper_white:?}"
             );
+            assert!(
+                srgb_luminance(paper_text) < 0.25,
+                "[{label}] PaperTint({preset:?}) should keep #111111 text dark, got BGRA={paper_text:?}"
+            );
+            if matches!(preset, PaperPreset::Kindle | PaperPreset::Amber) {
+                assert!(
+                    paper_white[2] > paper_white[0] + 10,
+                    "[{label}] PaperTint({preset:?}) should tint R > B, got BGRA={paper_white:?}"
+                );
+            }
         }
 
-        // Layer 2: Sharp #111111 text stroke/edge pixels -> razor-sharp opaque alpha ~1.0 (>= 245)!
-        let text_edge_px = pixel_bgra(&out, size.width, 80, 10);
+        // 3. Dimmer: smooth luminance attenuation on bright surfaces with opaque output.
+        let cfg_dim = FiltersConfig {
+            dimmer_level: 60,
+            ..Default::default()
+        };
+        let dim_fx = WindowShaderEffects {
+            dimmer: true,
+            ..WindowShaderEffects::default()
+        };
+        filter_mgr
+            .render_effects_offscreen(ctx, &src, &dst, dim_fx, &cfg_dim, false, None)
+            .expect("render Dimmer");
+        let dim_out = ctx
+            .readback_texture_bgra(dst.texture())
+            .expect("readback Dimmer");
+        let dim_white = pixel_bgra(&dim_out, size.width, 24, 16);
+        let dim_luma = srgb_luminance(dim_white);
+        assert_eq!(dim_white[3], 255);
         assert!(
-            text_edge_px[3] >= 245,
-            "[{label}] expected sharp #111111 text edge alpha >= 245 (~1.0), got BGRA={text_edge_px:?}"
-        );
-        assert!(
-            text_edge_px[0] <= 32 && text_edge_px[1] <= 32 && text_edge_px[2] <= 32,
-            "[{label}] expected sharp #111111 text edge RGB to stay dark crisp ink, got BGRA={text_edge_px:?}"
+            (0.40..=0.72).contains(&dim_luma),
+            "[{label}] Dimmer(60%) expected luminance in 0.40..=0.72, got {dim_luma:.4} ({dim_white:?})"
         );
 
-        let thin_1px_text = pixel_bgra(&out, size.width, 96, 10);
+        // 4. Combo: SmartDark + PaperTint -> keeps dark UI slate background while warming highlights.
+        let cfg_combo = FiltersConfig {
+            dark_smart_preserve_images: true,
+            paper_preset: PaperPreset::Amber,
+            paper_warmth: 80,
+            ..Default::default()
+        };
+        let dark_paper_fx = WindowShaderEffects {
+            smart_dark: true,
+            paper_tint: true,
+            ..WindowShaderEffects::default()
+        };
+        filter_mgr
+            .render_effects_offscreen(ctx, &src, &dst, dark_paper_fx, &cfg_combo, false, None)
+            .expect("render SmartDark + PaperTint");
+        let dark_paper_out = ctx
+            .readback_texture_bgra(dst.texture())
+            .expect("readback SmartDark + PaperTint");
+        let dp_bg = pixel_bgra(&dark_paper_out, size.width, 24, 16);
+        let dp_text = pixel_bgra(&dark_paper_out, size.width, 81, 10);
         assert!(
-            thin_1px_text[3] >= 245,
-            "[{label}] expected 1px #111111 text stroke alpha >= 245 (~1.0), got BGRA={thin_1px_text:?}"
+            srgb_luminance(dp_bg) < 0.22,
+            "[{label}] SmartDark + PaperTint must keep inverted background dark slate, got {dp_bg:?}"
+        );
+        assert!(
+            dp_text[2] >= dp_text[0] && srgb_luminance(dp_text) > 0.65,
+            "[{label}] SmartDark + PaperTint must keep inverted text bright & warm, got {dp_text:?}"
         );
 
-        // Flat white pixel 2px away from dark text must not suffer dark halo bleed from Gaussian blur.
-        let near_text_bg_px = pixel_bgra(&out, size.width, 77, 10);
+        // 5. Combo: PaperTint + Monochrome + Dimmer (light reading combo) + All-4 combo.
+        let light_triple_fx = WindowShaderEffects {
+            monochrome: true,
+            paper_tint: true,
+            dimmer: true,
+            ..WindowShaderEffects::default()
+        };
+        filter_mgr
+            .render_effects_offscreen(ctx, &src, &dst, light_triple_fx, &cfg_combo, false, Some(70))
+            .expect("render PaperTint + Monochrome + Dimmer");
+        let triple_out = ctx
+            .readback_texture_bgra(dst.texture())
+            .expect("readback light triple combo");
+        let triple_red = pixel_bgra(&triple_out, size.width, 32, 48);
+        assert_eq!(triple_red[3], 255);
         assert!(
-            near_text_bg_px[2] >= 100,
-            "[{label}] flat white pixel near text should avoid dark blur halo bleed, got BGRA={near_text_bg_px:?}"
+            triple_red[2] >= triple_red[0] && srgb_luminance(triple_red) < 0.65,
+            "[{label}] Monochrome+PaperTint+Dimmer should desaturate crimson, warm tint (R>=B), and dim, got {triple_red:?}"
         );
 
-        // Layer 1: #E11D48 colorful image block center pixel -> alpha ~0.95 (232..=250)!
-        let red_img_px = pixel_bgra(&out, size.width, 32, 48);
+        let all_four_fx = WindowShaderEffects {
+            smart_dark: true,
+            monochrome: true,
+            paper_tint: true,
+            dimmer: true,
+        };
+        filter_mgr
+            .render_effects_offscreen(ctx, &src, &dst, all_four_fx, &cfg_combo, false, None)
+            .expect("render all-4 shader combo");
+        let all_out = ctx
+            .readback_texture_bgra(dst.texture())
+            .expect("readback all-4 shader combo");
+        let all_bg = pixel_bgra(&all_out, size.width, 24, 16);
+        let all_text = pixel_bgra(&all_out, size.width, 81, 10);
+        assert_eq!(all_bg[3], 255);
         assert!(
-            (232..=250).contains(&red_img_px[3]),
-            "[{label}] expected #E11D48 image block alpha in 232..=250 (~0.95), got BGRA={red_img_px:?}"
-        );
-        let (img_b, img_g, img_r) = (
-            i32::from(red_img_px[0]),
-            i32::from(red_img_px[1]),
-            i32::from(red_img_px[2]),
-        );
-        assert!(
-            img_r > img_g + 75 && img_r > img_b + 55,
-            "[{label}] expected premultiplied #E11D48 image block to preserve crimson hue, got BGRA={red_img_px:?}"
+            srgb_luminance(all_bg) < srgb_luminance(all_text),
+            "[{label}] all-4 shader combo must keep inverted background darker than text"
         );
     }
 }
 
 #[test]
-fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle() {
+fn live_filter_overlay_manager_acrylic_and_unified_kernel_overlay_manager_full_lifecycle() {
     let _guard = SHADER_MANAGER_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-    // Part A: Direct FilterOverlayManager lifecycle & WindowStateRegistry baseline restoration.
+    // Part A: Direct FilterOverlayManager + AcrylicBackdropManager lifecycle & WindowStateRegistry baseline restoration.
     {
         let temp_dir = TempDirGuard::new("direct_filter_mgr");
         let mut registry =
@@ -658,31 +784,27 @@ fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle
         let d3d_ctx = D3d11Context::new().expect("D3d11Context::new");
         let mut filter_mgr =
             FilterOverlayManager::new(&d3d_ctx).expect("FilterOverlayManager::new");
+        let mut acrylic_mgr = AcrylicBackdropManager::new();
+        let mut d2d = D2dContext::new().expect("D2dContext::new");
 
         let target =
             ThreadedTargetWindow::spawn("Direct Filter Target", RectI32::new(140, 140, 520, 400));
         let baseline_ex_style = unsafe { GetWindowLongPtrW(target.raw(), GWL_EXSTYLE) } as u32;
 
-        // Enable Dark Mode
+        // Enable SmartDark shader effect
+        let dark_fx = WindowShaderEffects {
+            smart_dark: true,
+            ..WindowShaderEffects::default()
+        };
         let active = filter_mgr
-            .set_filter(
-                &d3d_ctx,
-                target.id(),
-                FilterKind::Dark,
-                ToggleOrSet::Toggle,
-                &config,
-                &mut registry,
-            )
-            .expect("enable Dark filter");
-        assert_eq!(active, Some(FilterKind::Dark));
-        assert_eq!(
-            filter_mgr.active_filter_for(target.id()),
-            Some(FilterKind::Dark)
-        );
+            .set_shader_effects(&d3d_ctx, target.id(), dark_fx, &config, &mut registry)
+            .expect("enable SmartDark filter");
+        assert_eq!(active, dark_fx);
+        assert_eq!(filter_mgr.active_effects_for(target.id()), dark_fx);
         assert_eq!(filter_mgr.active_filter_count(), 1);
         assert_eq!(filter_mgr.is_native_dark_exempt(target.id()), Some(false));
-        assert!(registry.is_dark_mode(target.id()));
-        assert!(!registry.is_glass_mode(target.id()));
+        assert!(registry.shader_effects(target.id()).smart_dark);
+        assert!(!registry.is_acrylic_mode(target.id()));
 
         // Verify live 16x16 GPU downsample native-dark auto-exemption on a real dark #18181B window.
         let native_dark_target = ThreadedTargetWindow::spawn_native_dark_popup(
@@ -690,15 +812,14 @@ fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle
             RectI32::new(560, 140, 820, 340),
         );
         filter_mgr
-            .set_filter(
+            .set_shader_effects(
                 &d3d_ctx,
                 native_dark_target.id(),
-                FilterKind::Dark,
-                ToggleOrSet::Set(true),
+                dark_fx,
                 &config,
                 &mut registry,
             )
-            .expect("enable Dark on native dark window");
+            .expect("enable SmartDark on native dark window");
         assert_eq!(
             filter_mgr.is_native_dark_exempt(native_dark_target.id()),
             Some(true),
@@ -727,47 +848,59 @@ fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle
         let overlay_raw = get_window_rect_raw(overlay_hwnd).expect("overlay raw rect");
         assert_eq!(overlay_raw, target_ext);
 
-        // Switch directly to Glass Mode
-        filter_mgr.set_glass_blur_override(Some(24.0));
-        assert_eq!(filter_mgr.glass_blur_override(), Some(24.0));
+        // Stack PaperTint on top of SmartDark with live warmth override!
+        filter_mgr.set_paper_warmth_override(Some(80));
+        assert_eq!(filter_mgr.paper_warmth_override(), Some(80));
+        let stacked_fx = WindowShaderEffects {
+            smart_dark: true,
+            paper_tint: true,
+            ..WindowShaderEffects::default()
+        };
+        let stacked = filter_mgr
+            .set_shader_effects(&d3d_ctx, target.id(), stacked_fx, &config, &mut registry)
+            .expect("stack SmartDark + PaperTint");
+        assert_eq!(stacked, stacked_fx);
+        assert!(registry.shader_effects(target.id()).paper_tint);
 
-        let switched = filter_mgr
-            .set_filter(
-                &d3d_ctx,
-                target.id(),
-                FilterKind::Glass,
-                ToggleOrSet::Toggle,
-                &config,
-                &mut registry,
-            )
-            .expect("switch Dark -> Glass");
-        assert_eq!(switched, Some(FilterKind::Glass));
-        assert_eq!(
-            filter_mgr.active_filter_for(target.id()),
-            Some(FilterKind::Glass)
-        );
-        assert_eq!(filter_mgr.active_filter_count(), 1);
-        assert!(!registry.is_dark_mode(target.id()));
-        assert!(registry.is_glass_mode(target.id()));
-
-        filter_mgr
-            .tick(&d3d_ctx, 1_200, &config, &mut registry)
-            .expect("filter_mgr.tick");
-
-        // Toggle Glass Mode off -> must restore target window 100% to baseline!
+        // Clear Layer 1A and verify Layer 1B Acrylic sits immediately behind target!
         let cleared = filter_mgr
-            .set_filter(
+            .set_shader_effects(
                 &d3d_ctx,
                 target.id(),
-                FilterKind::Glass,
-                ToggleOrSet::Toggle,
+                WindowShaderEffects::default(),
                 &config,
                 &mut registry,
             )
-            .expect("toggle Glass off");
-        assert_eq!(cleared, None);
+            .expect("clear shader filters");
+        assert_eq!(cleared, WindowShaderEffects::default());
         assert_eq!(filter_mgr.active_filter_count(), 0);
         assert!(!is_valid_window(overlay_hwnd));
+
+        let acrylic_on = acrylic_mgr
+            .set_acrylic(&mut d2d, target.id(), true, &config, &mut registry)
+            .expect("enable AcrylicBackdrop");
+        assert!(acrylic_on);
+        assert!(registry.is_acrylic_mode(target.id()));
+        let backdrop_hwnd = acrylic_mgr
+            .backdrop_hwnd_for(target.id())
+            .expect("backdrop hwnd");
+        assert!(is_window_visible(backdrop_hwnd));
+        assert_eq!(
+            get_window_class_name(backdrop_hwnd),
+            ACRYLIC_BACKDROP_CLASS_NAME
+        );
+        assert_eq!(
+            next_visible_window_below(target.raw()),
+            Some(hwnd_from_id(backdrop_hwnd)),
+            "LumaPane.AcrylicBackdrop must sit immediately behind target HWND"
+        );
+
+        let acrylic_off = acrylic_mgr
+            .set_acrylic(&mut d2d, target.id(), false, &config, &mut registry)
+            .expect("disable AcrylicBackdrop");
+        assert!(!acrylic_off);
+        assert_eq!(acrylic_mgr.active_count(), 0);
+        assert!(!is_valid_window(backdrop_hwnd));
         assert!(registry.is_empty());
 
         let restored_ex_style = unsafe { GetWindowLongPtrW(target.raw(), GWL_EXSTYLE) } as u32;
@@ -791,18 +924,20 @@ fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle
             excluded_pid: None,
             reconcile_crash_ledger: false,
             on_overlay_config_mutation: None,
+            on_remembered_app_state_changed: None,
         };
 
         let kernel = KernelHandle::spawn(spawn_opts, |cfg| OverlayManager::new(None, cfg))
             .expect("KernelHandle::spawn with unified OverlayManager");
 
-        let gpu = kernel
+        // Probed GpuAdapterInfo is available immediately while full D3D11 shader pipeline stays lazy.
+        let gpu_probed = kernel
             .gpu_adapter()
-            .expect("OverlayManager should report D3D11 GpuAdapterInfo");
-        assert!(gpu.d3d11_supported);
-        assert!(!gpu.name.is_empty());
+            .expect("OverlayManager should report probed GpuAdapterInfo");
+        assert!(gpu_probed.d3d11_supported);
+        assert!(!gpu_probed.name.is_empty());
 
-        // 1. Toggle Topmost -> topmost_window_count == 1 and BorderOverlay is live
+        // 1. Toggle Topmost -> topmost_window_count == 1 and BorderOverlay is live above target
         kernel
             .act_on_window(target.id(), WindowAction::ToggleTopmost)
             .expect("send ToggleTopmost");
@@ -814,29 +949,69 @@ fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle
         assert_ne!(topmost_ex & WS_EX_TOPMOST.0, 0);
         let border_overlays =
             find_current_process_visible_overlays_by_class("LumaPane.TopmostBorder");
-        assert!(
-            !border_overlays.is_empty(),
-            "expected visible LumaPane.TopmostBorder overlay after ToggleTopmost"
+        assert_eq!(border_overlays.len(), 1);
+
+        // 2. Enable Acrylic -> verify Target -> AcrylicBackdrop -> TopmostBorder Z-order
+        kernel
+            .act_on_window(
+                target.id(),
+                WindowAction::ToggleWindowFilter(WindowFilterToggleKind::Acrylic),
+            )
+            .expect("enable Acrylic via KernelHandle");
+        let _ = kernel
+            .query_stats()
+            .expect("sync barrier after ToggleWindowFilter(Acrylic)");
+        let backdrop_overlays =
+            find_current_process_visible_overlays_by_class(ACRYLIC_BACKDROP_CLASS_NAME);
+        assert_eq!(backdrop_overlays.len(), 1);
+        assert_eq!(
+            next_visible_window_below(target.raw()),
+            Some(hwnd_from_id(backdrop_overlays[0])),
+            "AcrylicBackdrop must sit directly behind target even while TopmostBorder is active"
+        );
+        assert_eq!(
+            next_visible_window_below(hwnd_from_id(backdrop_overlays[0])),
+            Some(hwnd_from_id(border_overlays[0])),
+            "TopmostBorder must sit directly behind AcrylicBackdrop (Target -> AcrylicBackdrop -> TopmostBorder)"
         );
 
-        // 2. Toggle Dark Mode -> filter_overlay_count == 1
+        // 3. Switch to SmartDark + PaperTint via SetWindowShaderEffects -> filter_overlay_count == 1 and D3D11 initializes lazily
+        let combo_fx = WindowShaderEffects {
+            smart_dark: true,
+            paper_tint: true,
+            ..WindowShaderEffects::default()
+        };
         kernel
-            .act_on_window(target.id(), WindowAction::ToggleDark)
-            .expect("send ToggleDark");
-        let stats_dark = kernel.query_stats().expect("query_stats after ToggleDark");
-        assert_eq!(stats_dark.filter_overlay_count, 1);
+            .act_on_window(target.id(), WindowAction::SetWindowShaderEffects(combo_fx))
+            .expect("send SetWindowShaderEffects");
+        let stats_filters = kernel
+            .query_stats()
+            .expect("query_stats after SetWindowShaderEffects");
+        assert_eq!(stats_filters.filter_overlay_count, 1);
+        let gpu = kernel
+            .gpu_adapter()
+            .expect("OverlayManager should lazily report D3D11 GpuAdapterInfo after shader filter use");
+        assert!(gpu.d3d11_supported);
         let filter_overlays =
             find_current_process_visible_overlays_by_class(FILTER_OVERLAY_CLASS_NAME);
         assert_eq!(filter_overlays.len(), 1);
 
-        // 3. Switch to Glass Mode -> filter_overlay_count == 1
+        // 4. Toggle Desktop Spotlight & Trigger Pulse -> LumaPane.Spotlight becomes active
         kernel
-            .act_on_window(target.id(), WindowAction::ToggleGlass)
-            .expect("send ToggleGlass");
-        let stats_glass = kernel.query_stats().expect("query_stats after ToggleGlass");
-        assert_eq!(stats_glass.filter_overlay_count, 1);
+            .run_batch_macro(BatchMacroAction::ToggleDesktopSpotlight)
+            .expect("ToggleDesktopSpotlight");
+        kernel
+            .run_batch_macro(BatchMacroAction::TriggerSpotlightPulse)
+            .expect("TriggerSpotlightPulse");
+        let _ = kernel
+            .query_stats()
+            .expect("sync barrier after Spotlight macros");
+        assert!(
+            !find_current_process_visible_overlays_by_class(SPOTLIGHT_OVERLAY_CLASS_NAME).is_empty(),
+            "expected visible LumaPane.Spotlight surface after ToggleDesktopSpotlight"
+        );
 
-        // 4. Toggle PiP -> pip_window_count == 1
+        // 5. Toggle PiP -> pip_window_count == 1
         kernel
             .act_on_window(target.id(), WindowAction::TogglePip)
             .expect("send TogglePip");
@@ -852,7 +1027,7 @@ fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle
             thread::sleep(Duration::from_millis(20));
         }
 
-        // 5. Run BatchMacroAction::ExitAllPip -> PiP session tears down cleanly
+        // 6. Run BatchMacroAction::ExitAllPip -> PiP session tears down cleanly
         kernel
             .run_batch_macro(BatchMacroAction::ExitAllPip)
             .expect("run ExitAllPip");
@@ -860,7 +1035,7 @@ fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle
         assert_eq!(stats_after_exit_pip.pip_window_count, 0);
         assert!(find_current_process_visible_overlays_by_class(PIP_HOST_CLASS_NAME).is_empty());
 
-        // 6. Shutdown KernelHandle -> all overlays tear down and target window returns 100% to baseline!
+        // 7. Shutdown KernelHandle -> all overlays tear down and target window returns 100% to baseline!
         kernel.shutdown().expect("KernelHandle::shutdown");
         pump_thread_messages();
 
@@ -869,6 +1044,12 @@ fn live_filter_overlay_manager_and_unified_kernel_overlay_manager_full_lifecycle
         );
         assert!(
             find_current_process_visible_overlays_by_class(FILTER_OVERLAY_CLASS_NAME).is_empty()
+        );
+        assert!(
+            find_current_process_visible_overlays_by_class(ACRYLIC_BACKDROP_CLASS_NAME).is_empty()
+        );
+        assert!(
+            find_current_process_visible_overlays_by_class(SPOTLIGHT_OVERLAY_CLASS_NAME).is_empty()
         );
         assert!(find_current_process_visible_overlays_by_class(PIP_HOST_CLASS_NAME).is_empty());
 
@@ -902,7 +1083,7 @@ fn idle_cpu_periodic_tick_gating_and_user_custom_opacity_preservation_across_fil
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-    // 1. Idle 0.00% CPU periodic timer gating with auto_move_callback and suspended auto-anchors.
+    // 1. Idle 0.00% CPU periodic & high-freq timer gating.
     {
         let temp_dir = TempDirGuard::new("idle_tick_gating");
         let mut registry =
@@ -915,6 +1096,10 @@ fn idle_cpu_periodic_tick_gating_and_user_custom_opacity_preservation_across_fil
         cfg.anchors.auto_enabled = false;
 
         let mut mgr = OverlayManager::new(None, &cfg).expect("OverlayManager::new");
+        assert!(
+            mgr.d3d_context().is_none(),
+            "D3D11 shader pipeline must stay lazy-initialized until shader filter use"
+        );
         let callback_invocations = Arc::new(AtomicU64::new(0));
         let callback_counter = Arc::clone(&callback_invocations);
         mgr.set_auto_move_callback(move |_now_ms, _cfg, _pip, _anchors| {
@@ -924,6 +1109,10 @@ fn idle_cpu_periodic_tick_gating_and_user_custom_opacity_preservation_across_fil
         assert!(
             !mgr.needs_periodic_ui_tick(&cfg, &registry),
             "idle OverlayManager with registered auto_move_callback and zero active overlays must not request 50ms periodic timer"
+        );
+        assert!(
+            !mgr.needs_high_freq_ui_tick(),
+            "idle OverlayManager with no active spotlight/slide must not request 60fps cursor timer"
         );
 
         let _ = mgr.on_periodic_ui_tick(250, &cfg, &mut registry);
@@ -953,10 +1142,18 @@ fn idle_cpu_periodic_tick_gating_and_user_custom_opacity_preservation_across_fil
         assert!(!mgr.anchors().is_globally_suspended());
         assert!(mgr.needs_periodic_ui_tick(&cfg, &registry));
 
+        // Desktop spotlight activates 60fps tick only while active, then releases back to 0 when turned off.
+        mgr.handle_batch_macro(BatchMacroAction::ToggleDesktopSpotlight, &cfg, &mut registry)
+            .expect("enable desktop spotlight");
+        assert!(mgr.needs_high_freq_ui_tick());
+        mgr.handle_batch_macro(BatchMacroAction::ToggleDesktopSpotlight, &cfg, &mut registry)
+            .expect("disable desktop spotlight");
+        assert!(!mgr.needs_high_freq_ui_tick());
+
         mgr.shutdown_all(&mut registry);
     }
 
-    // 2. Pre-existing user custom opacity (70%) preserved intact across Glass -> Dark -> Off.
+    // 2. Pre-existing user custom opacity (70%) preserved intact across Acrylic -> SmartDark+PaperTint -> Off.
     {
         let temp_dir = TempDirGuard::new("preserve_custom_opacity");
         let mut registry =
@@ -965,6 +1162,8 @@ fn idle_cpu_periodic_tick_gating_and_user_custom_opacity_preservation_across_fil
         let d3d_ctx = D3d11Context::new().expect("D3d11Context::new");
         let mut filter_mgr =
             FilterOverlayManager::new(&d3d_ctx).expect("FilterOverlayManager::new");
+        let mut acrylic_mgr = AcrylicBackdropManager::new();
+        let mut d2d = D2dContext::new().expect("D2dContext::new");
 
         let target = ThreadedTargetWindow::spawn(
             "Custom Opacity Preservation Target",
@@ -975,61 +1174,54 @@ fn idle_cpu_periodic_tick_gating_and_user_custom_opacity_preservation_across_fil
             .set_opacity_alpha(target.id(), alpha_70)
             .expect("set custom 70% opacity");
 
-        // Enable Glass -> must NOT clobber user's 70% opacity with Glass host alpha (26).
-        let glass_on = filter_mgr
-            .set_filter(
-                &d3d_ctx,
-                target.id(),
-                FilterKind::Glass,
-                ToggleOrSet::Set(true),
-                &config,
-                &mut registry,
-            )
-            .expect("enable Glass over 70% custom opacity");
-        assert_eq!(glass_on, Some(FilterKind::Glass));
-        let entry_during_glass = registry
+        // Enable Acrylic -> keeps user's 70% opacity intact while setting acrylic_mode=true.
+        assert!(acrylic_mgr
+            .set_acrylic(&mut d2d, target.id(), true, &config, &mut registry)
+            .expect("enable Acrylic over 70% custom opacity"));
+        let entry_during_acrylic = registry
             .entry(target.id())
-            .expect("managed entry during Glass");
-        assert!(entry_during_glass.opacity_enabled);
-        assert_eq!(entry_during_glass.target_alpha, alpha_70);
+            .expect("managed entry during Acrylic");
+        assert!(entry_during_acrylic.opacity_enabled);
+        assert!(entry_during_acrylic.acrylic_mode);
+        assert_eq!(entry_during_acrylic.target_alpha, alpha_70);
 
-        // Switch Glass -> Dark -> 70% custom opacity must remain intact.
-        let dark_on = filter_mgr
-            .set_filter(
-                &d3d_ctx,
-                target.id(),
-                FilterKind::Dark,
-                ToggleOrSet::Set(true),
-                &config,
-                &mut registry,
-            )
-            .expect("switch Glass -> Dark");
-        assert_eq!(dark_on, Some(FilterKind::Dark));
-        let entry_during_dark = registry
+        // Disable Acrylic & switch to SmartDark + PaperTint -> 70% custom opacity remains intact!
+        let _ = acrylic_mgr
+            .set_acrylic(&mut d2d, target.id(), false, &config, &mut registry)
+            .expect("disable Acrylic");
+        let dark_paper = WindowShaderEffects {
+            smart_dark: true,
+            paper_tint: true,
+            ..WindowShaderEffects::default()
+        };
+        let fx_on = filter_mgr
+            .set_shader_effects(&d3d_ctx, target.id(), dark_paper, &config, &mut registry)
+            .expect("switch Acrylic -> SmartDark+PaperTint");
+        assert_eq!(fx_on, dark_paper);
+        let entry_during_fx = registry
             .entry(target.id())
-            .expect("managed entry during Dark");
-        assert!(entry_during_dark.dark_mode);
-        assert!(!entry_during_dark.glass_mode);
-        assert!(entry_during_dark.opacity_enabled);
-        assert_eq!(entry_during_dark.target_alpha, alpha_70);
+            .expect("managed entry during shader effects");
+        assert_eq!(entry_during_fx.shader_effects, dark_paper);
+        assert!(!entry_during_fx.acrylic_mode);
+        assert!(entry_during_fx.opacity_enabled);
+        assert_eq!(entry_during_fx.target_alpha, alpha_70);
 
-        // Disable Dark -> Off -> 70% custom opacity must still remain intact on both registry and Win32 HWND!
+        // Disable shader effects -> Off -> 70% custom opacity must still remain intact on both registry and Win32 HWND!
         let off = filter_mgr
-            .set_filter(
+            .set_shader_effects(
                 &d3d_ctx,
                 target.id(),
-                FilterKind::Dark,
-                ToggleOrSet::Set(false),
+                WindowShaderEffects::default(),
                 &config,
                 &mut registry,
             )
-            .expect("disable Dark");
-        assert_eq!(off, None);
+            .expect("disable shader effects");
+        assert_eq!(off, WindowShaderEffects::default());
         let entry_after_off = registry
             .entry(target.id())
             .expect("managed entry retained for 70% custom opacity");
-        assert!(!entry_after_off.dark_mode);
-        assert!(!entry_after_off.glass_mode);
+        assert_eq!(entry_after_off.shader_effects, WindowShaderEffects::default());
+        assert!(!entry_after_off.acrylic_mode);
         assert!(entry_after_off.opacity_enabled);
         assert_eq!(entry_after_off.target_alpha, alpha_70);
 
@@ -1075,6 +1267,10 @@ fn idle_cpu_periodic_tick_gating_and_user_custom_opacity_preservation_across_fil
             "Embedded AutoMove Target",
             RectI32::new(220, 180, 620, 440),
         );
+        let _occluder = ThreadedTargetWindow::spawn(
+            "Embedded AutoMove Occluder",
+            RectI32::new(200, 160, 660, 480),
+        );
         mgr.handle_anchor_toggle(target.id(), &cfg, &mut registry)
             .expect("enable manual anchor for auto-move test");
         assert!(mgr.anchors().active_target_hwnds().contains(&target.id()));
@@ -1092,5 +1288,447 @@ fn idle_cpu_periodic_tick_gating_and_user_custom_opacity_preservation_across_fil
         mgr.shutdown_all(&mut registry);
         assert!(!mgr.auto_move().has_active_slides());
         assert!(!mgr.needs_periodic_ui_tick(&cfg, &registry));
+    }
+}
+
+#[test]
+fn spotlight_mask_pixel_alpha_and_100_cycle_acrylic_spotlight_zero_handle_leak() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+
+    // 1. Verify exact premultiplied alpha inside & outside Circle, ReadingRuler, WindowCutout.
+    let circle_spec = SpotlightRenderSpec {
+        surface_rect: RectI32::new(0, 0, 200, 200),
+        shape: SpotlightShape::Circle,
+        dim_opacity: 0.72,
+        cursor_screen: Some((100, 100)),
+        circle_radius_px: 48.0,
+        feather_px: 20.0,
+        band_height_px: 64.0,
+        laser_ring_enabled: true,
+        pulse_progress: Some(0.5),
+        cutout_rect_screen: None,
+        cutout_corner_radius_px: 0.0,
+    };
+    let circle_surf = render_spotlight_surface_for_test(&mut d2d, &circle_spec)
+        .expect("render circle spotlight");
+    assert_eq!(circle_surf.pixel_bgra(100, 100).expect("center")[3], 0);
+    assert!(circle_surf.pixel_bgra(10, 10).expect("corner")[3] >= 165);
+
+    let ruler_spec = SpotlightRenderSpec {
+        shape: SpotlightShape::ReadingRuler,
+        laser_ring_enabled: false,
+        pulse_progress: None,
+        ..circle_spec.clone()
+    };
+    let ruler_surf = render_spotlight_surface_for_test(&mut d2d, &ruler_spec)
+        .expect("render reading ruler spotlight");
+    assert_eq!(ruler_surf.pixel_bgra(100, 100).expect("ruler center")[3], 0);
+    assert!(ruler_surf.pixel_bgra(100, 10).expect("above ruler")[3] >= 165);
+    assert!(ruler_surf.pixel_bgra(100, 190).expect("below ruler")[3] >= 165);
+
+    let cutout_spec = SpotlightRenderSpec {
+        shape: SpotlightShape::WindowCutout,
+        cutout_rect_screen: Some(RectI32::new(50, 50, 150, 150)),
+        cutout_corner_radius_px: 0.0,
+        pulse_progress: None,
+        ..circle_spec
+    };
+    let cutout_surf = render_spotlight_surface_for_test(&mut d2d, &cutout_spec)
+        .expect("render window cutout spotlight");
+    assert_eq!(cutout_surf.pixel_bgra(100, 100).expect("cutout inside")[3], 0);
+    assert!(cutout_surf.pixel_bgra(15, 15).expect("cutout outside")[3] >= 165);
+
+    // 2. 100-cycle AcrylicBackdropManager + SpotlightManager zero USER/GDI handle leak check.
+    let temp_dir = TempDirGuard::new("acrylic_spotlight_100_cycles");
+    let mut registry =
+        WindowStateRegistry::new(temp_dir.ledger_store()).expect("WindowStateRegistry::new");
+    let config = AppConfig::default();
+    let target = ThreadedTargetWindow::spawn(
+        "100-Cycle Acrylic & Spotlight Target",
+        RectI32::new(160, 160, 520, 420),
+    );
+    let mut acrylic = AcrylicBackdropManager::new();
+    let mut spotlight = SpotlightManager::new();
+
+    // Warm up 1 cycle so singleton D2D/system resources stabilize before taking baseline handle count.
+    let _ = acrylic
+        .set_acrylic(&mut d2d, target.id(), true, &config, &mut registry)
+        .expect("warmup acrylic on");
+    let _ = acrylic
+        .set_acrylic(&mut d2d, target.id(), false, &config, &mut registry)
+        .expect("warmup acrylic off");
+    let _ = spotlight
+        .set_window_spotlight(
+            &mut d2d,
+            target.id(),
+            ToggleOrSet::Set(true),
+            &config,
+            &mut registry,
+            1_000,
+            Some((300, 260)),
+            |_| None,
+            |_| None,
+        )
+        .expect("warmup spotlight on");
+    let _ = spotlight
+        .set_window_spotlight(
+            &mut d2d,
+            target.id(),
+            ToggleOrSet::Set(false),
+            &config,
+            &mut registry,
+            1_010,
+            None,
+            |_| None,
+            |_| None,
+        )
+        .expect("warmup spotlight off");
+    pump_thread_messages();
+
+    let proc_handle = unsafe { GetCurrentProcess() };
+    let baseline_user = unsafe { GetGuiResources(proc_handle, GR_USEROBJECTS) };
+    let baseline_gdi = unsafe { GetGuiResources(proc_handle, GR_GDIOBJECTS) };
+
+    for i in 0..100_u64 {
+        let now = 2_000 + i * 20;
+        let _ = acrylic
+            .set_acrylic(&mut d2d, target.id(), true, &config, &mut registry)
+            .expect("cycle acrylic on");
+        let _ = acrylic
+            .set_acrylic(&mut d2d, target.id(), false, &config, &mut registry)
+            .expect("cycle acrylic off");
+
+        let _ = spotlight
+            .set_window_spotlight(
+                &mut d2d,
+                target.id(),
+                ToggleOrSet::Set(true),
+                &config,
+                &mut registry,
+                now,
+                Some((280 + (i as i32 % 40), 250)),
+                |_| None,
+                |_| None,
+            )
+            .expect("cycle spotlight on");
+        let _ = spotlight
+            .set_window_spotlight(
+                &mut d2d,
+                target.id(),
+                ToggleOrSet::Set(false),
+                &config,
+                &mut registry,
+                now + 10,
+                None,
+                |_| None,
+                |_| None,
+            )
+            .expect("cycle spotlight off");
+        pump_thread_messages();
+    }
+
+    spotlight.shutdown_all(&mut registry);
+    acrylic.shutdown_all(&mut registry);
+    pump_thread_messages();
+
+    let final_user = unsafe { GetGuiResources(proc_handle, GR_USEROBJECTS) };
+    let final_gdi = unsafe { GetGuiResources(proc_handle, GR_GDIOBJECTS) };
+    assert!(
+        final_user <= baseline_user + 4,
+        "100-cycle Acrylic+Spotlight leaked USER handles: baseline={baseline_user}, final={final_user}"
+    );
+    assert!(
+        final_gdi <= baseline_gdi + 4,
+        "100-cycle Acrylic+Spotlight leaked GDI handles: baseline={baseline_gdi}, final={final_gdi}"
+    );
+    assert!(registry.is_empty());
+}
+
+#[test]
+fn spotlight_respects_default_scope_cleanly_turns_off_and_confines_reading_ruler_to_window() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let temp_dir = TempDirGuard::new("spotlight_scope_toggle_off");
+    let mut registry =
+        WindowStateRegistry::new(temp_dir.ledger_store()).expect("WindowStateRegistry::new");
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let target = ThreadedTargetWindow::spawn(
+        "Spotlight Scope & Ruler Target",
+        RectI32::new(240, 180, 680, 500),
+    );
+    let mut cfg = AppConfig::default();
+    assert!(!cfg.spotlight.laser_ring_enabled);
+
+    let mut spotlight = SpotlightManager::new();
+
+    // 1. When default_scope = Desktop, ToggleSpotlight activates full desktop (monitor surfaces only).
+    cfg.spotlight.default_scope = SpotlightScope::Desktop;
+    let on = spotlight
+        .handle_spotlight_command(
+            &mut d2d,
+            Some(target.id()),
+            ToggleOrSet::Toggle,
+            &cfg,
+            &mut registry,
+            100,
+            Some((400, 320)),
+            |_| None,
+            |_| None,
+        )
+        .expect("toggle spotlight on with Desktop default scope");
+    assert!(on);
+    assert!(spotlight.is_desktop_active());
+    assert!(!spotlight.is_window_enabled(target.id()));
+    assert!(!spotlight.pool().monitor_surface_hwnds().is_empty());
+    assert!(spotlight.pool().window_surface_hwnd_for(target.id()).is_none());
+
+    // 2. Calling ToggleSpotlight again turns off Desktop spotlight cleanly (0 visible surfaces).
+    let off = spotlight
+        .handle_spotlight_command(
+            &mut d2d,
+            Some(target.id()),
+            ToggleOrSet::Toggle,
+            &cfg,
+            &mut registry,
+            120,
+            Some((400, 320)),
+            |_| None,
+            |_| None,
+        )
+        .expect("toggle spotlight off from Desktop scope");
+    assert!(!off);
+    assert!(!spotlight.is_desktop_active());
+    assert!(!spotlight.is_any_active());
+    assert_eq!(spotlight.active_surface_count(), 0);
+    assert!(spotlight.pool().monitor_surface_hwnds().is_empty());
+
+    // 3. Switch via toolbar from Desktop -> Window while ReadingRuler is active: clears monitors and
+    // confines ReadingRuler surface strictly to the target window bounds.
+    cfg.spotlight.default_scope = SpotlightScope::Window;
+    cfg.spotlight.default_shape = SpotlightShape::ReadingRuler;
+    spotlight
+        .switch_scope_from_toolbar(
+            &mut d2d,
+            SpotlightScope::Desktop,
+            Some(target.id()),
+            140,
+            Some((400, 320)),
+            &cfg,
+            &mut registry,
+            |_| None,
+            |_| None,
+        )
+        .expect("switch toolbar scope -> Desktop");
+    assert!(spotlight.is_desktop_active());
+    assert!(!spotlight.pool().monitor_surface_hwnds().is_empty());
+
+    spotlight
+        .switch_scope_from_toolbar(
+            &mut d2d,
+            SpotlightScope::Window,
+            Some(target.id()),
+            160,
+            Some((400, 320)),
+            &cfg,
+            &mut registry,
+            |_| None,
+            |_| None,
+        )
+        .expect("switch toolbar scope -> Window");
+    assert!(!spotlight.is_desktop_active());
+    assert!(spotlight.is_window_enabled(target.id()));
+    assert!(
+        spotlight.pool().monitor_surface_hwnds().is_empty(),
+        "switching back to Window must clear all full-desktop monitor surfaces"
+    );
+    let win_surface = spotlight
+        .pool()
+        .window_surface_hwnd_for(target.id())
+        .expect("window-scoped ReadingRuler surface");
+    let win_rect = get_window_rect_raw(win_surface).expect("window ruler surface rect");
+    let target_bounds = get_extended_frame_bounds(target.id()).expect("target extended bounds");
+    assert_eq!(
+        win_rect, target_bounds,
+        "window-scoped ReadingRuler surface must match target window bounds"
+    );
+
+    // 4. Toggle off from Window scope shuts down spotlight completely.
+    let off_win = spotlight
+        .handle_spotlight_command(
+            &mut d2d,
+            Some(target.id()),
+            ToggleOrSet::Toggle,
+            &cfg,
+            &mut registry,
+            180,
+            Some((400, 320)),
+            |_| None,
+            |_| None,
+        )
+        .expect("toggle off Window ReadingRuler");
+    assert!(!off_win);
+    assert!(!spotlight.is_any_active());
+    assert_eq!(spotlight.active_surface_count(), 0);
+    assert!(spotlight.pool().window_surface_hwnd_for(target.id()).is_none());
+
+    spotlight.shutdown_all(&mut registry);
+}
+
+#[test]
+fn cutout_clears_monitors_without_owner_and_toggle_dark_uses_quick_preset_or_clears_all() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    {
+        let temp_dir = TempDirGuard::new("cutout_and_quick_preset");
+        let mut registry =
+            WindowStateRegistry::new(temp_dir.ledger_store()).expect("WindowStateRegistry::new");
+        let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let target = ThreadedTargetWindow::spawn(
+        "Quick Preset & Cutout Target",
+        RectI32::new(260, 200, 700, 520),
+    );
+
+    // 1. AutoDimInactive / WindowCutout with no visible foreground owner must NOT black out screen.
+    let mut cfg = AppConfig::default();
+    cfg.hover_toolbar.enabled = false;
+    cfg.spotlight.default_scope = SpotlightScope::Desktop;
+    cfg.spotlight.default_shape = SpotlightShape::AutoDimInactive;
+    cfg.spotlight.auto_dim_inactive_enabled = true;
+
+    let mut spotlight = SpotlightManager::new();
+    spotlight.on_foreground_changed(
+        &mut d2d,
+        None,
+        false,
+        100,
+        &cfg,
+        &registry,
+        |_| None,
+        |_| None,
+    );
+    assert!(
+        spotlight.pool().monitor_surface_hwnds().is_empty(),
+        "AutoDimInactive without an eligible foreground owner must clear monitor surfaces instead of blacking out the screen"
+    );
+
+    spotlight.on_foreground_changed(
+        &mut d2d,
+        Some(target.id()),
+        false,
+        120,
+        &cfg,
+        &registry,
+        |_| None,
+        |_| None,
+    );
+    assert!(
+        !spotlight.pool().monitor_surface_hwnds().is_empty(),
+        "valid foreground window must create cutout monitor surfaces"
+    );
+
+    // Switching focus to desktop/taskbar/excluded window (`None`) removes the dark cutout veil immediately.
+    spotlight.on_foreground_changed(
+        &mut d2d,
+        None,
+        false,
+        140,
+        &cfg,
+        &registry,
+        |_| None,
+        |_| None,
+    );
+        assert!(
+            spotlight.pool().monitor_surface_hwnds().is_empty(),
+            "clearing foreground target must clear cutout monitor surfaces"
+        );
+        spotlight.shutdown_all(&mut registry);
+    }
+
+    // 2. ToggleDark (`WindowAction::ToggleDark` -> `handle_toggle_quick_filter_or_clear`) applies
+    //    `quick_shader_preset` when inactive and cleanly clears PaperTint / Acrylic when already active.
+    {
+        let temp_dir = TempDirGuard::new("quick_preset_toggle");
+        let mut init_cfg = AppConfig::default();
+        init_cfg.hover_toolbar.enabled = false;
+        init_cfg.spotlight.auto_dim_inactive_enabled = false;
+        init_cfg.filters.quick_shader_preset = WindowShaderEffects {
+            smart_dark: true,
+            monochrome: false,
+            paper_tint: true,
+            dimmer: false,
+        };
+        let target = ThreadedTargetWindow::spawn(
+            "Quick Preset Target",
+            RectI32::new(260, 200, 700, 520),
+        );
+        let spawn_opts = KernelSpawnOptions {
+            initial_config: Arc::new(init_cfg.clone()),
+            ledger_store: temp_dir.ledger_store(),
+            excluded_pid: None,
+            reconcile_crash_ledger: false,
+            on_overlay_config_mutation: None,
+            on_remembered_app_state_changed: None,
+        };
+        let kernel = KernelHandle::spawn(spawn_opts, |cfg| OverlayManager::new(None, cfg))
+            .expect("KernelHandle::spawn for quick preset test");
+
+        if kernel.gpu_adapter().is_some_and(|g| g.d3d11_supported) {
+            kernel
+                .act_on_window(target.id(), WindowAction::ToggleDark)
+                .expect("activate quick_shader_preset");
+            let profiles_on = kernel
+                .query_managed_profiles()
+                .expect("query profiles after ToggleDark on");
+            let snap_on = profiles_on
+                .get(&target.id())
+                .expect("target profile present after ToggleDark on");
+            assert_eq!(
+                snap_on.shader_effects,
+                init_cfg.filters.quick_shader_preset,
+                "ToggleDark on idle window must apply filters.quick_shader_preset"
+            );
+
+            kernel
+                .act_on_window(target.id(), WindowAction::ToggleDark)
+                .expect("clear active quick preset");
+            let stats_off = kernel.query_stats().expect("query stats after ToggleDark off");
+            assert_eq!(
+                stats_off.filter_overlay_count, 0,
+                "ToggleDark on filtered window must disable all active shader effects"
+            );
+        }
+
+        // Even when only Acrylic is active, clicking the main Visual Filter toggle clears Acrylic cleanly.
+        kernel
+            .act_on_window(
+                target.id(),
+                WindowAction::SetWindowFilter(WindowFilterToggleKind::Acrylic, true),
+            )
+            .expect("enable Acrylic");
+        assert_eq!(
+            kernel.query_stats().expect("stats after Acrylic").filter_overlay_count,
+            1
+        );
+
+        kernel
+            .act_on_window(target.id(), WindowAction::ToggleDark)
+            .expect("ToggleDark clears active Acrylic");
+        assert_eq!(
+            kernel
+                .query_stats()
+                .expect("stats after ToggleDark clears Acrylic")
+                .filter_overlay_count,
+            0
+        );
+
+        kernel.shutdown().expect("shutdown quick preset kernel");
     }
 }

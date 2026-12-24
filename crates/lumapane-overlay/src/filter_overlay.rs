@@ -1,9 +1,9 @@
-//! Direct3D 11 HLSL shader compiler (`smart_dark.hlsl` & `semantic_glass.hlsl`), `16x16`
-//! native-dark auto-exemption probe, DWM backdrop coordination, and per-window
-//! [`FilterOverlayManager`].
+//! Direct3D 11 HLSL single-pass composite shader compiler (`window_effects.hlsl`),
+//! `16x16` native-dark auto-exemption probe, and per-window [`FilterOverlayManager`].
 //!
-//! Coordinates all external target window state flags and glass host opacity strictly through
-//! [`lumapane_win32::WindowStateRegistry`] without ever touching external `GWL_EXSTYLE` directly.
+//! Coordinates all external target window state flags strictly through
+//! [`lumapane_win32::WindowStateRegistry`] without ever touching external `GWL_EXSTYLE`
+//! or layered opacity directly.
 
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -12,15 +12,20 @@ use std::mem::size_of;
 use std::ptr;
 use std::slice;
 
-use lumapane_core::{AppConfig, CoreError, FiltersConfig, HwndId};
+use lumapane_core::{
+    AppConfig, CoreError, FiltersConfig, HwndId, PaperPreset, WindowShaderEffects,
+    DIMMER_LEVEL_MAX, DIMMER_LEVEL_MIN, EINK_CONTRAST_MAX, EINK_CONTRAST_MIN,
+    PAPER_DIM_WHITE_MAX, PAPER_DIM_WHITE_MIN, PAPER_SOFT_CONTRAST_MAX, PAPER_SOFT_CONTRAST_MIN,
+    PAPER_WARMTH_MAX, PAPER_WARMTH_MIN,
+};
 use lumapane_win32::{
     get_extended_frame_bounds, get_window_rect_raw, hwnd_from_id, is_valid_window,
-    is_window_cloaked, is_window_minimized, is_window_visible, is_windows_11_or_newer, FilterKind,
-    ToggleOrSet, Win32Error, Win32Result, WindowStateRegistry,
+    is_window_cloaked, is_window_minimized, is_window_visible, Win32Error, Win32Result,
+    WindowStateRegistry,
 };
-use tracing::{debug, info, trace, warn};
-use windows::core::{s, Error as WinError, Interface, PCSTR};
-use windows::Win32::Foundation::{BOOL, E_POINTER, HWND};
+use tracing::{debug, info, trace};
+use windows::core::{s, Error as WinError, PCSTR};
+use windows::Win32::Foundation::{BOOL, E_POINTER};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
 use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
 use windows::Win32::Graphics::Direct3D11::{
@@ -29,11 +34,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_CONSTANT_BUFFER, D3D11_BUFFER_DESC, D3D11_CULL_NONE, D3D11_FILL_SOLID,
     D3D11_RASTERIZER_DESC, D3D11_USAGE_DEFAULT, D3D11_VIEWPORT,
 };
-use windows::Win32::Graphics::Dwm::{
-    DwmEnableBlurBehindWindow, DwmSetWindowAttribute, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
-    DWMWA_SYSTEMBACKDROP_TYPE, DWM_BB_ENABLE, DWM_BLURBEHIND, DWM_SYSTEMBACKDROP_TYPE,
-};
-use windows::Win32::Graphics::Gdi::{BitBlt, GdiFlush, GetWindowDC, ReleaseDC, HDC, HRGN, SRCCOPY};
+use windows::Win32::Graphics::Gdi::{BitBlt, GdiFlush, GetWindowDC, ReleaseDC, HDC, SRCCOPY};
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 
 use crate::d2d::{PixelSize, PremultipliedDibSurface};
@@ -43,8 +44,7 @@ use crate::d3d_pipeline::{
 
 const MODULE_NAME: &str = "overlay::filter_overlay";
 
-const SMART_DARK_HLSL: &str = include_str!("shaders/smart_dark.hlsl");
-const SEMANTIC_GLASS_HLSL: &str = include_str!("shaders/semantic_glass.hlsl");
+const WINDOW_EFFECTS_HLSL: &str = include_str!("shaders/window_effects.hlsl");
 
 /// Average sRGB luminance threshold (`0.28`) below which an application is auto-exempted as native dark.
 pub const NATIVE_DARK_LUMA_EXEMPT_THRESHOLD: f32 = 0.28;
@@ -55,31 +55,28 @@ pub const NATIVE_DARK_PROBE_INTERVAL_MS: u64 = 1_000;
 const DOWNSAMPLE_PROBE_AXIS_PX: u32 = 16;
 const FALLBACK_CAPTURE_INTERVAL_MS: u64 = 100;
 const PW_RENDERFULLCONTENT_FLAG: u32 = 2;
-const GLASS_HOST_BACKDROP_ALPHA: u8 = 26;
-const FULL_OPAQUE_ALPHA: u8 = 255;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-struct SmartDarkConstants {
+struct WindowEffectsConstants {
     texel_size: [f32; 2],
+    smart_dark: f32,
+    monochrome: f32,
+    paper_tint: f32,
+    dimmer: f32,
     preserve_images: f32,
     native_dark_exempt: f32,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-struct SemanticGlassConstants {
-    texel_size: [f32; 2],
-    bg_opacity: f32,
-    text_opacity: f32,
-    image_opacity: f32,
-    blur_radius: f32,
-    _pad: [f32; 2],
+    paper_warmth: f32,
+    paper_dim_white: f32,
+    paper_soft_contrast: f32,
+    eink_contrast: f32,
+    paper_rgb_tint: [f32; 3],
+    dimmer_level: f32,
 }
 
 const _: () = {
-    assert!(size_of::<SmartDarkConstants>() == 16);
-    assert!(size_of::<SemanticGlassConstants>() == 32);
+    assert!(size_of::<WindowEffectsConstants>() == 64);
+    assert!(size_of::<WindowEffectsConstants>().is_multiple_of(16));
 };
 
 /// Compiled Direct3D 11 `vs_5_0` fullscreen-triangle vertex shader and `ps_5_0` pixel shader pair.
@@ -197,25 +194,42 @@ pub fn compute_average_luminance_bgra(bgra_bytes: &[u8]) -> f32 {
     }
 }
 
+/// Computes normalized RGB tint multipliers for `preset` and normalized `warmth` (`0.0..=1.0`).
+#[must_use]
+pub fn compute_paper_rgb_tint(preset: PaperPreset, warmth: f32) -> [f32; 3] {
+    let w = warmth.clamp(0.0, 1.0);
+    match preset {
+        PaperPreset::Kindle => [
+            250.0 / 255.0,
+            (244.0 - w * 18.0) / 255.0,
+            (234.0 - w * 58.0) / 255.0,
+        ],
+        PaperPreset::Sage => [
+            (232.0 - w * 6.0) / 255.0,
+            (244.0 - w * 6.0) / 255.0,
+            (224.0 - w * 26.0) / 255.0,
+        ],
+        PaperPreset::Amber => [
+            252.0 / 255.0,
+            (236.0 - w * 30.0) / 255.0,
+            (210.0 - w * 84.0) / 255.0,
+        ],
+    }
+}
+
 struct ShaderPipelineResources {
-    dark_program: D3dShaderProgram,
-    glass_program: D3dShaderProgram,
-    dark_cbuffer: ID3D11Buffer,
-    glass_cbuffer: ID3D11Buffer,
+    effects_program: D3dShaderProgram,
+    effects_cbuffer: ID3D11Buffer,
     no_cull_rasterizer: ID3D11RasterizerState,
     downsample_16x16: GpuTextureSurface,
 }
 
 impl ShaderPipelineResources {
     fn new(d3d_ctx: &D3d11Context) -> Win32Result<Self> {
-        let dark_program = D3dShaderProgram::compile(d3d_ctx, "smart_dark.hlsl", SMART_DARK_HLSL)?;
-        let glass_program =
-            D3dShaderProgram::compile(d3d_ctx, "semantic_glass.hlsl", SEMANTIC_GLASS_HLSL)?;
-
-        let dark_cbuffer =
-            create_constant_buffer(d3d_ctx.device(), size_of::<SmartDarkConstants>() as u32)?;
-        let glass_cbuffer =
-            create_constant_buffer(d3d_ctx.device(), size_of::<SemanticGlassConstants>() as u32)?;
+        let effects_program =
+            D3dShaderProgram::compile(d3d_ctx, "window_effects.hlsl", WINDOW_EFFECTS_HLSL)?;
+        let effects_cbuffer =
+            create_constant_buffer(d3d_ctx.device(), size_of::<WindowEffectsConstants>() as u32)?;
         let no_cull_rasterizer = create_no_cull_rasterizer(d3d_ctx.device())?;
         let downsample_16x16 = GpuTextureSurface::new(
             d3d_ctx,
@@ -226,17 +240,15 @@ impl ShaderPipelineResources {
         )?;
 
         Ok(Self {
-            dark_program,
-            glass_program,
-            dark_cbuffer,
-            glass_cbuffer,
+            effects_program,
+            effects_cbuffer,
             no_cull_rasterizer,
             downsample_16x16,
         })
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_dark_to_rtv(
+    fn draw_effects_to_rtv(
         &self,
         d3d_ctx: &D3d11Context,
         ctx: &ID3D11DeviceContext,
@@ -244,69 +256,63 @@ impl ShaderPipelineResources {
         src_size: PixelSize,
         dst_rtv: &ID3D11RenderTargetView,
         dst_size: PixelSize,
-        preserve_images: bool,
-        native_dark_exempt: bool,
-    ) {
-        let constants = SmartDarkConstants {
-            texel_size: [
-                1.0 / (src_size.width.max(1) as f32),
-                1.0 / (src_size.height.max(1) as f32),
-            ],
-            preserve_images: if preserve_images { 1.0 } else { 0.0 },
-            native_dark_exempt: if native_dark_exempt { 1.0 } else { 0.0 },
-        };
-
-        unsafe {
-            ctx.UpdateSubresource(
-                &self.dark_cbuffer,
-                0,
-                None,
-                ptr::from_ref(&constants).cast(),
-                0,
-                0,
-            );
-        }
-
-        self.execute_fullscreen_triangle(
-            d3d_ctx,
-            ctx,
-            &self.dark_program,
-            &self.dark_cbuffer,
-            src_srv,
-            dst_rtv,
-            dst_size,
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_glass_to_rtv(
-        &self,
-        d3d_ctx: &D3d11Context,
-        ctx: &ID3D11DeviceContext,
-        src_srv: &ID3D11ShaderResourceView,
-        src_size: PixelSize,
-        dst_rtv: &ID3D11RenderTargetView,
-        dst_size: PixelSize,
+        effects: WindowShaderEffects,
         filters_cfg: &FiltersConfig,
-        blur_override: Option<f32>,
+        native_dark_exempt: bool,
+        paper_warmth_override: Option<u8>,
     ) {
-        let effective_blur =
-            sanitize_blur_radius(blur_override.unwrap_or(filters_cfg.glass_blur_radius));
-        let constants = SemanticGlassConstants {
+        let warmth_pct = paper_warmth_override
+            .unwrap_or(filters_cfg.paper_warmth)
+            .clamp(PAPER_WARMTH_MIN, PAPER_WARMTH_MAX);
+        let paper_warmth = f32::from(warmth_pct) / 100.0;
+        let paper_dim_white = f32::from(
+            filters_cfg
+                .paper_dim_white
+                .clamp(PAPER_DIM_WHITE_MIN, PAPER_DIM_WHITE_MAX),
+        ) / 100.0;
+        let paper_soft_contrast = f32::from(
+            filters_cfg
+                .paper_soft_contrast
+                .clamp(PAPER_SOFT_CONTRAST_MIN, PAPER_SOFT_CONTRAST_MAX),
+        ) / 100.0;
+        let eink_contrast = f32::from(
+            filters_cfg
+                .eink_contrast
+                .clamp(EINK_CONTRAST_MIN, EINK_CONTRAST_MAX),
+        ) / 100.0;
+        let dimmer_level = f32::from(
+            filters_cfg
+                .dimmer_level
+                .clamp(DIMMER_LEVEL_MIN, DIMMER_LEVEL_MAX),
+        ) / 100.0;
+        let paper_rgb_tint = compute_paper_rgb_tint(filters_cfg.paper_preset, paper_warmth);
+
+        let constants = WindowEffectsConstants {
             texel_size: [
                 1.0 / (src_size.width.max(1) as f32),
                 1.0 / (src_size.height.max(1) as f32),
             ],
-            bg_opacity: sanitize_unit_opacity(filters_cfg.glass_bg_opacity, 0.45),
-            text_opacity: sanitize_unit_opacity(filters_cfg.glass_text_opacity, 1.0),
-            image_opacity: sanitize_unit_opacity(filters_cfg.glass_image_opacity, 0.95),
-            blur_radius: effective_blur,
-            _pad: [0.0, 0.0],
+            smart_dark: if effects.smart_dark { 1.0 } else { 0.0 },
+            monochrome: if effects.monochrome { 1.0 } else { 0.0 },
+            paper_tint: if effects.paper_tint { 1.0 } else { 0.0 },
+            dimmer: if effects.dimmer { 1.0 } else { 0.0 },
+            preserve_images: if filters_cfg.dark_smart_preserve_images {
+                1.0
+            } else {
+                0.0
+            },
+            native_dark_exempt: if native_dark_exempt { 1.0 } else { 0.0 },
+            paper_warmth,
+            paper_dim_white,
+            paper_soft_contrast,
+            eink_contrast,
+            paper_rgb_tint,
+            dimmer_level,
         };
 
         unsafe {
             ctx.UpdateSubresource(
-                &self.glass_cbuffer,
+                &self.effects_cbuffer,
                 0,
                 None,
                 ptr::from_ref(&constants).cast(),
@@ -318,8 +324,8 @@ impl ShaderPipelineResources {
         self.execute_fullscreen_triangle(
             d3d_ctx,
             ctx,
-            &self.glass_program,
-            &self.glass_cbuffer,
+            &self.effects_program,
+            &self.effects_cbuffer,
             src_srv,
             dst_rtv,
             dst_size,
@@ -371,21 +377,24 @@ impl ShaderPipelineResources {
         d3d_ctx: &D3d11Context,
         src_srv: &ID3D11ShaderResourceView,
         src_size: PixelSize,
+        filters_cfg: &FiltersConfig,
     ) -> Win32Result<bool> {
         let ctx = d3d_ctx.device_context();
         let clear_zero = [0.0_f32; 4];
         unsafe {
             ctx.ClearRenderTargetView(self.downsample_16x16.rtv(), &clear_zero);
         }
-        self.draw_dark_to_rtv(
+        self.draw_effects_to_rtv(
             d3d_ctx,
             ctx,
             src_srv,
             src_size,
             self.downsample_16x16.rtv(),
             self.downsample_16x16.size(),
-            false,
+            WindowShaderEffects::default(),
+            filters_cfg,
             true,
+            None,
         );
         unsafe {
             ctx.OMSetRenderTargets(None, None);
@@ -405,7 +414,7 @@ impl ShaderPipelineResources {
 }
 
 struct ActiveFilterSession {
-    kind: FilterKind,
+    effects: WindowShaderEffects,
     wgc: Option<WgcWindowCaptureSession>,
     fallback_gpu_tex: Option<GpuTextureSurface>,
     overlay: FilterOverlaySurface,
@@ -413,32 +422,21 @@ struct ActiveFilterSession {
     last_luma_check_ms: u64,
     has_checked_luma: bool,
     last_fallback_capture_ms: Option<u64>,
-    applied_glass_host_hide: bool,
-    dwm_frost_enabled: Option<bool>,
 }
 
-impl ActiveFilterSession {
-    fn sync_dwm_backdrop(&mut self, enable_frost: bool) {
-        if self.dwm_frost_enabled == Some(enable_frost) {
-            return;
-        }
-        apply_overlay_dwm_backdrop(self.overlay.hwnd(), enable_frost);
-        self.dwm_frost_enabled = Some(enable_frost);
-    }
-}
-
-/// Manages per-window Direct3D 11 + DirectComposition smart-dark and semantic frosted-glass
-/// filter overlays, WGC / `PrintWindow` capture sessions, and `16x16` native-dark auto-exemption.
+/// Manages per-window Direct3D 11 + DirectComposition single-pass composite shader overlays
+/// (`SmartDark`, `Monochrome`, `PaperTint`, `Dimmer`), WGC / `PrintWindow` capture sessions,
+/// and `16x16` native-dark auto-exemption.
 pub struct FilterOverlayManager {
     pipeline: ShaderPipelineResources,
     fallback_dib: PremultipliedDibSurface,
     sessions: HashMap<HwndId, ActiveFilterSession>,
-    glass_blur_override: Option<f32>,
+    paper_warmth_override: Option<u8>,
 }
 
 impl FilterOverlayManager {
-    /// Compiles `smart_dark.hlsl` and `semantic_glass.hlsl` on `d3d_ctx` and allocates reusable
-    /// constant buffers and the `16x16` luminance-probe render target.
+    /// Compiles `window_effects.hlsl` on `d3d_ctx` and allocates reusable constant buffers
+    /// and the `16x16` luminance-probe render target.
     pub fn new(d3d_ctx: &D3d11Context) -> Win32Result<Self> {
         let pipeline = ShaderPipelineResources::new(d3d_ctx)?;
         let fallback_dib = PremultipliedDibSurface::new(PixelSize::new_clamped(64, 64))?;
@@ -447,64 +445,40 @@ impl FilterOverlayManager {
             pipeline,
             fallback_dib,
             sessions: HashMap::new(),
-            glass_blur_override: None,
+            paper_warmth_override: None,
         })
     }
 
-    /// Renders `src` through `smart_dark.hlsl` into offscreen GPU surface `dst`.
-    pub fn render_dark_offscreen(
+    /// Renders `src` through `window_effects.hlsl` into offscreen GPU surface `dst` with
+    /// explicit shader flags, filter parameters, native-dark exemption flag, and optional
+    /// live paper warmth override.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_effects_offscreen(
         &self,
         d3d_ctx: &D3d11Context,
         src: &GpuTextureSurface,
         dst: &GpuTextureSurface,
-        preserve_images: bool,
-        native_dark_exempt: bool,
-    ) -> Win32Result<()> {
-        ensure_distinct_surfaces(src, dst)?;
-        let ctx = d3d_ctx.device_context();
-        unsafe {
-            ctx.ClearRenderTargetView(dst.rtv(), &[0.0, 0.0, 0.0, 0.0]);
-        }
-        self.pipeline.draw_dark_to_rtv(
-            d3d_ctx,
-            ctx,
-            src.srv(),
-            src.size(),
-            dst.rtv(),
-            dst.size(),
-            preserve_images,
-            native_dark_exempt,
-        );
-        unsafe {
-            ctx.OMSetRenderTargets(None, None);
-        }
-        Ok(())
-    }
-
-    /// Renders `src` through `semantic_glass.hlsl` into offscreen GPU surface `dst` using
-    /// premultiplied alpha output.
-    pub fn render_glass_offscreen(
-        &self,
-        d3d_ctx: &D3d11Context,
-        src: &GpuTextureSurface,
-        dst: &GpuTextureSurface,
+        effects: WindowShaderEffects,
         filters_cfg: &FiltersConfig,
-        blur_override: Option<f32>,
+        native_dark_exempt: bool,
+        paper_warmth_override: Option<u8>,
     ) -> Win32Result<()> {
         ensure_distinct_surfaces(src, dst)?;
         let ctx = d3d_ctx.device_context();
         unsafe {
             ctx.ClearRenderTargetView(dst.rtv(), &[0.0, 0.0, 0.0, 0.0]);
         }
-        self.pipeline.draw_glass_to_rtv(
+        self.pipeline.draw_effects_to_rtv(
             d3d_ctx,
             ctx,
             src.srv(),
             src.size(),
             dst.rtv(),
             dst.size(),
+            effects,
             filters_cfg,
-            blur_override,
+            native_dark_exempt,
+            paper_warmth_override,
         );
         unsafe {
             ctx.OMSetRenderTargets(None, None);
@@ -512,53 +486,49 @@ impl FilterOverlayManager {
         Ok(())
     }
 
-    /// Toggles or explicitly sets `FilterKind::Dark` or `FilterKind::Glass` on `target_hwnd`,
-    /// enforcing per-window filter mutual exclusion and coordinating all target window flags
-    /// through [`WindowStateRegistry`].
-    pub fn set_filter(
+    /// Applies `effects` to `target_hwnd` via [`WindowStateRegistry::set_shader_effects`],
+    /// keeping the WGC 60fps zero-copy pipeline always enabled (zero host opacity downgrade)
+    /// and running the `16x16` native-dark probe whenever `effects.smart_dark` and
+    /// `config.filters.dark_auto_exempt_native_dark` are enabled.
+    pub fn set_shader_effects(
         &mut self,
         d3d_ctx: &D3d11Context,
         target_hwnd: HwndId,
-        kind: FilterKind,
-        mode: ToggleOrSet,
+        effects: WindowShaderEffects,
         config: &AppConfig,
         registry: &mut WindowStateRegistry,
-    ) -> Win32Result<Option<FilterKind>> {
+    ) -> Win32Result<WindowShaderEffects> {
         if !is_valid_window(target_hwnd) {
             self.remove_window(target_hwnd, registry);
             return Err(Win32Error::InvalidWindow(target_hwnd));
         }
 
-        let current_kind = self.active_filter_for(target_hwnd);
-        let should_enable = mode.resolve(current_kind == Some(kind));
-
-        if !should_enable {
-            if current_kind == Some(kind) {
+        if !effects.is_any_active() {
+            if self.sessions.contains_key(&target_hwnd) {
                 self.teardown_session(target_hwnd, registry, true);
                 info!(
                     module = MODULE_NAME,
-                    action = "disable_filter",
+                    action = "disable_shader_effects",
                     target_hwnd = target_hwnd.as_i64(),
-                    ?kind,
-                    "Disabled D3D11 window shader filter"
+                    "Disabled D3D11 composite window shader effects"
                 );
-                return Ok(None);
+            } else {
+                let _ = registry.set_shader_effects(target_hwnd, WindowShaderEffects::default());
             }
-
-            match kind {
-                FilterKind::Dark => {
-                    let _ = registry.set_dark_mode(target_hwnd, false);
-                }
-                FilterKind::Glass => {
-                    let _ = registry.set_glass_mode(target_hwnd, false);
-                }
-            }
-            return Ok(current_kind);
+            return Ok(WindowShaderEffects::default());
         }
 
-        // Enabling `kind` (either fresh or switching Dark <-> Glass).
+        let prev_effects = self.active_effects_for(target_hwnd);
+        let applied_effects = registry.set_shader_effects(target_hwnd, effects)?;
+
         if let Entry::Vacant(vacant) = self.sessions.entry(target_hwnd) {
-            let overlay = FilterOverlaySurface::new(d3d_ctx)?;
+            let overlay = match FilterOverlaySurface::new(d3d_ctx) {
+                Ok(surface) => surface,
+                Err(err) => {
+                    let _ = registry.set_shader_effects(target_hwnd, prev_effects);
+                    return Err(err);
+                }
+            };
             let wgc = match WgcWindowCaptureSession::start(d3d_ctx, target_hwnd) {
                 Ok(session) => Some(session),
                 Err(err) => {
@@ -574,7 +544,7 @@ impl FilterOverlayManager {
             };
 
             vacant.insert(ActiveFilterSession {
-                kind,
+                effects: applied_effects,
                 wgc,
                 fallback_gpu_tex: None,
                 overlay,
@@ -582,121 +552,72 @@ impl FilterOverlayManager {
                 last_luma_check_ms: 0,
                 has_checked_luma: false,
                 last_fallback_capture_ms: None,
-                applied_glass_host_hide: false,
-                dwm_frost_enabled: None,
             });
-        }
-
-        // Capture an unattenuated initial snapshot before applying Glass host backdrop transparency.
-        if kind == FilterKind::Glass {
-            if let Ok(initial_tex) =
-                capture_target_via_print_window(d3d_ctx, &mut self.fallback_dib, target_hwnd)
-            {
-                if let Some(session) = self.sessions.get_mut(&target_hwnd) {
-                    session.fallback_gpu_tex = Some(initial_tex);
-                }
+        } else if let Some(session) = self.sessions.get_mut(&target_hwnd) {
+            session.effects = applied_effects;
+            if !applied_effects.smart_dark || !config.filters.dark_auto_exempt_native_dark {
+                session.native_dark_exempt = false;
+                session.has_checked_luma = false;
+            } else if !prev_effects.smart_dark {
+                session.has_checked_luma = false;
             }
         }
 
-        let transition_res = (|| -> Win32Result<()> {
-            match kind {
-                FilterKind::Dark => {
-                    registry.set_dark_mode(target_hwnd, true)?;
-                    registry.set_glass_mode(target_hwnd, false)?;
-                    if let Some(session) = self.sessions.get_mut(&target_hwnd) {
-                        restore_glass_host_opacity_if_applied(session, target_hwnd, registry);
-                        session.kind = FilterKind::Dark;
-                        session.has_checked_luma = false;
-                        session.sync_dwm_backdrop(false);
-                    }
-                }
-                FilterKind::Glass => {
-                    registry.set_glass_mode(target_hwnd, true)?;
-                    registry.set_dark_mode(target_hwnd, false)?;
+        let force_luma_probe =
+            applied_effects.smart_dark && config.filters.dark_auto_exempt_native_dark && !prev_effects.smart_dark;
 
-                    let user_already_opaque_modified = registry
-                        .entry(target_hwnd)
-                        .is_some_and(|e| e.opacity_enabled);
-                    let mut newly_applied_hide = false;
-                    let already_applied = self
-                        .sessions
-                        .get(&target_hwnd)
-                        .is_some_and(|s| s.applied_glass_host_hide);
-
-                    if !user_already_opaque_modified && !already_applied {
-                        registry.set_opacity_alpha(target_hwnd, GLASS_HOST_BACKDROP_ALPHA)?;
-                        newly_applied_hide = true;
-                    }
-
-                    let eff_blur = self.effective_glass_blur_radius(&config.filters);
-                    if let Some(session) = self.sessions.get_mut(&target_hwnd) {
-                        session.kind = FilterKind::Glass;
-                        if newly_applied_hide {
-                            session.applied_glass_host_hide = true;
-                        }
-                        session.sync_dwm_backdrop(eff_blur > 0.5);
-                    }
-                }
-            }
-            Ok(())
-        })();
-
-        if let Err(err) = transition_res {
+        if let Err(err) =
+            self.sync_and_render_session(d3d_ctx, target_hwnd, 0, force_luma_probe, config, registry)
+        {
             self.teardown_session(target_hwnd, registry, true);
             return Err(err);
         }
 
-        if let Err(err) =
-            self.sync_and_render_session(d3d_ctx, target_hwnd, 0, true, config, registry)
-        {
-            warn!(
-                module = MODULE_NAME,
-                action = "initial_filter_frame_render",
-                target_hwnd = target_hwnd.as_i64(),
-                ?kind,
-                error = %err,
-                "Initial filter frame render encountered an error"
-            );
-        }
-
         info!(
             module = MODULE_NAME,
-            action = "enable_filter",
+            action = "set_shader_effects",
             target_hwnd = target_hwnd.as_i64(),
-            ?kind,
-            "Activated D3D11 window shader filter"
+            smart_dark = applied_effects.smart_dark,
+            monochrome = applied_effects.monochrome,
+            paper_tint = applied_effects.paper_tint,
+            dimmer = applied_effects.dimmer,
+            "Applied D3D11 composite window shader effects"
         );
-        Ok(Some(kind))
+        Ok(applied_effects)
     }
 
-    /// Returns the active [`FilterKind`] currently attached to `target_hwnd`, if any.
+    /// Returns the currently active [`WindowShaderEffects`] for `target_hwnd`.
     #[must_use]
-    pub fn active_filter_for(&self, target_hwnd: HwndId) -> Option<FilterKind> {
-        self.sessions.get(&target_hwnd).map(|s| s.kind)
+    pub fn active_effects_for(&self, target_hwnd: HwndId) -> WindowShaderEffects {
+        self.sessions
+            .get(&target_hwnd)
+            .map_or_else(WindowShaderEffects::default, |s| s.effects)
     }
 
-    /// Returns all currently active `(target_hwnd, FilterKind)` filter bindings.
+    /// Returns all active target handles paired with their current [`WindowShaderEffects`].
     #[must_use]
-    pub fn active_filters(&self) -> Vec<(HwndId, FilterKind)> {
+    pub fn active_targets(&self) -> Vec<(HwndId, WindowShaderEffects)> {
         self.sessions
             .iter()
-            .map(|(&hwnd, session)| (hwnd, session.kind))
+            .map(|(&hwnd, session)| (hwnd, session.effects))
             .collect()
     }
 
-    /// Returns the owned `LumaPane.FilterOverlay` window [`HwndId`] covering `target_hwnd`, if active.
-    #[must_use]
-    pub fn filter_overlay_hwnd_for(&self, target_hwnd: HwndId) -> Option<HwndId> {
-        self.sessions.get(&target_hwnd).map(|s| s.overlay.hwnd_id())
-    }
-
-    /// Returns the count of active per-window filter sessions.
+    /// Returns the number of active per-window shader filter sessions.
     #[must_use]
     pub fn active_filter_count(&self) -> usize {
         self.sessions.len()
     }
 
-    /// Returns whether the active `FilterKind::Dark` session for `target_hwnd` is currently
+    /// Returns the owned `LumaPane.FilterOverlay` [`HwndId`] for `target_hwnd`, if active.
+    #[must_use]
+    pub fn filter_overlay_hwnd_for(&self, target_hwnd: HwndId) -> Option<HwndId> {
+        self.sessions
+            .get(&target_hwnd)
+            .map(|s| s.overlay.hwnd_id())
+    }
+
+    /// Returns `Some(true)` if `target_hwnd`'s active `SmartDark` filter is currently
     /// auto-exempted due to `16x16` native-dark luminance detection (`avg_luma < 0.28`).
     #[must_use]
     pub fn is_native_dark_exempt(&self, target_hwnd: HwndId) -> Option<bool> {
@@ -705,15 +626,16 @@ impl FilterOverlayManager {
             .map(|s| s.native_dark_exempt)
     }
 
-    /// Sets or clears a live frosted-glass blur radius override (e.g. from the Hover Toolbar slider).
-    pub fn set_glass_blur_override(&mut self, radius: Option<f32>) {
-        self.glass_blur_override = radius.map(sanitize_blur_radius);
+    /// Sets or clears a live paper warmth override (`0..=100`) for flicker-free toolbar slider dragging.
+    pub fn set_paper_warmth_override(&mut self, warmth: Option<u8>) {
+        self.paper_warmth_override =
+            warmth.map(|w| w.clamp(PAPER_WARMTH_MIN, PAPER_WARMTH_MAX));
     }
 
-    /// Returns the active frosted-glass blur radius override, if set.
+    /// Returns the active live paper warmth override, if set.
     #[must_use]
-    pub fn glass_blur_override(&self) -> Option<f32> {
-        self.glass_blur_override
+    pub fn paper_warmth_override(&self) -> Option<u8> {
+        self.paper_warmth_override
     }
 
     /// Synchronizes geometry, Z-order, visibility, and swapchain rendering for `target_hwnd`.
@@ -766,7 +688,7 @@ impl FilterOverlayManager {
     }
 
     /// Polls WGC / fallback capture frames, runs `1000ms` native-dark `16x16` luminance probes,
-    /// and presents updated shader frames across all active filter sessions.
+    /// and presents updated composite shader frames across all active filter sessions.
     pub fn tick(
         &mut self,
         d3d_ctx: &D3d11Context,
@@ -802,29 +724,21 @@ impl FilterOverlayManager {
         Ok(())
     }
 
-    /// Removes any active filter session for `target_hwnd` and restores any glass host opacity
-    /// override through [`WindowStateRegistry`].
+    /// Removes any active shader session for `target_hwnd` and clears `shader_effects` in [`WindowStateRegistry`].
     pub fn remove_window(&mut self, target_hwnd: HwndId, registry: &mut WindowStateRegistry) {
         let window_alive = is_valid_window(target_hwnd);
         self.teardown_session(target_hwnd, registry, window_alive);
     }
 
-    /// Destroys all active filter overlays, closes all WGC capture pools, and restores any
-    /// glass host opacity adjustments through [`WindowStateRegistry`].
+    /// Destroys all active filter overlays, closes all WGC capture pools, and resets `shader_effects`
+    /// through [`WindowStateRegistry`].
     pub fn shutdown_all(&mut self, registry: &mut WindowStateRegistry) {
         let targets: Vec<HwndId> = self.sessions.keys().copied().collect();
         for target_hwnd in targets {
             let alive = is_valid_window(target_hwnd);
             self.teardown_session(target_hwnd, registry, alive);
         }
-        self.glass_blur_override = None;
-    }
-
-    fn effective_glass_blur_radius(&self, filters_cfg: &FiltersConfig) -> f32 {
-        sanitize_blur_radius(
-            self.glass_blur_override
-                .unwrap_or(filters_cfg.glass_blur_radius),
-        )
+        self.paper_warmth_override = None;
     }
 
     fn teardown_session(
@@ -842,9 +756,7 @@ impl FilterOverlayManager {
         }
 
         if restore_live_registry && is_valid_window(target_hwnd) {
-            restore_glass_host_opacity_if_applied(&mut session, target_hwnd, registry);
-            let _ = registry.set_dark_mode(target_hwnd, false);
-            let _ = registry.set_glass_mode(target_hwnd, false);
+            let _ = registry.set_shader_effects(target_hwnd, WindowShaderEffects::default());
         }
     }
 
@@ -883,17 +795,11 @@ impl FilterOverlayManager {
             return Ok(());
         }
 
-        let eff_blur = self.effective_glass_blur_radius(&config.filters);
-        let blur_override = self.glass_blur_override;
+        let paper_warmth_override = self.paper_warmth_override;
 
         let Some(session) = self.sessions.get_mut(&target_hwnd) else {
             return Ok(());
         };
-
-        match session.kind {
-            FilterKind::Dark => session.sync_dwm_backdrop(false),
-            FilterKind::Glass => session.sync_dwm_backdrop(eff_blur > 0.5),
-        }
 
         session.overlay.sync_geometry_above_target(
             d3d_ctx,
@@ -902,27 +808,25 @@ impl FilterOverlayManager {
             target_is_topmost,
         )?;
 
-        // Poll zero-copy WGC frame pool first; fall back to throttled PrintWindow upload when
-        // WGC is unavailable, has not yielded frame 1 yet, or Glass host alpha attenuation is active.
+        // Always prefer the zero-copy 60fps WGC frame pool; fall back to throttled PrintWindow only
+        // when WGC is unavailable or has not yet produced its first frame.
         let mut wgc_ready = false;
-        if !session.applied_glass_host_hide {
-            if let Some(ref mut wgc) = session.wgc {
-                match wgc.poll_latest_gpu_surface(d3d_ctx) {
-                    Ok(Some(_)) => {
-                        wgc_ready = true;
-                    }
-                    Ok(None) => {}
-                    Err(err) => {
-                        debug!(
-                            module = MODULE_NAME,
-                            action = "wgc_poll_degraded_to_fallback",
-                            target_hwnd = target_hwnd.as_i64(),
-                            error = %err,
-                            "WGC frame poll failed; degrading filter capture to PrintWindow fallback"
-                        );
-                        wgc.close();
-                        session.wgc = None;
-                    }
+        if let Some(ref mut wgc) = session.wgc {
+            match wgc.poll_latest_gpu_surface(d3d_ctx) {
+                Ok(Some(_)) => {
+                    wgc_ready = true;
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    debug!(
+                        module = MODULE_NAME,
+                        action = "wgc_poll_degraded_to_fallback",
+                        target_hwnd = target_hwnd.as_i64(),
+                        error = %err,
+                        "WGC frame poll failed; degrading filter capture to PrintWindow fallback"
+                    );
+                    wgc.close();
+                    session.wgc = None;
                 }
             }
         }
@@ -959,17 +863,19 @@ impl FilterOverlayManager {
             return Ok(());
         };
 
-        if session.kind == FilterKind::Dark {
+        if session.effects.smart_dark {
             if config.filters.dark_auto_exempt_native_dark {
                 let probe_due = force_luma_probe
                     || !session.has_checked_luma
                     || now_ms.saturating_sub(session.last_luma_check_ms)
                         >= NATIVE_DARK_PROBE_INTERVAL_MS;
                 if probe_due {
-                    if let Ok(is_native_dark) = self
-                        .pipeline
-                        .probe_source_is_native_dark(d3d_ctx, &src_srv, src_size)
-                    {
+                    if let Ok(is_native_dark) = self.pipeline.probe_source_is_native_dark(
+                        d3d_ctx,
+                        &src_srv,
+                        src_size,
+                        &config.filters,
+                    ) {
                         session.native_dark_exempt = is_native_dark;
                         session.last_luma_check_ms = now_ms;
                         session.has_checked_luma = true;
@@ -978,126 +884,42 @@ impl FilterOverlayManager {
             } else {
                 session.native_dark_exempt = false;
             }
+        } else {
+            session.native_dark_exempt = false;
         }
 
-        let kind = session.kind;
+        let effects = session.effects;
         let native_dark_exempt = session.native_dark_exempt;
-        let preserve_images = config.filters.dark_smart_preserve_images;
+        let filters_cfg = &config.filters;
         let pipeline = &self.pipeline;
 
         session
             .overlay
             .render_frame(d3d_ctx, [0.0, 0.0, 0.0, 0.0], |ctx, rtv, dst_size| {
-                match kind {
-                    FilterKind::Dark => {
-                        pipeline.draw_dark_to_rtv(
-                            d3d_ctx,
-                            ctx,
-                            &src_srv,
-                            src_size,
-                            rtv,
-                            dst_size,
-                            preserve_images,
-                            native_dark_exempt,
-                        );
-                    }
-                    FilterKind::Glass => {
-                        pipeline.draw_glass_to_rtv(
-                            d3d_ctx,
-                            ctx,
-                            &src_srv,
-                            src_size,
-                            rtv,
-                            dst_size,
-                            &config.filters,
-                            blur_override,
-                        );
-                    }
-                }
+                pipeline.draw_effects_to_rtv(
+                    d3d_ctx,
+                    ctx,
+                    &src_srv,
+                    src_size,
+                    rtv,
+                    dst_size,
+                    effects,
+                    filters_cfg,
+                    native_dark_exempt,
+                    paper_warmth_override,
+                );
                 Ok(())
             })
     }
 }
 
-fn restore_glass_host_opacity_if_applied(
-    session: &mut ActiveFilterSession,
-    target_hwnd: HwndId,
-    registry: &mut WindowStateRegistry,
-) {
-    if !session.applied_glass_host_hide {
-        return;
-    }
-    session.applied_glass_host_hide = false;
-
-    let still_holds_glass_alpha = registry
-        .entry(target_hwnd)
-        .is_some_and(|e| e.opacity_enabled && e.target_alpha == GLASS_HOST_BACKDROP_ALPHA);
-    if still_holds_glass_alpha {
-        let _ = registry.set_opacity_alpha(target_hwnd, FULL_OPAQUE_ALPHA);
-    }
-}
-
-fn apply_overlay_dwm_backdrop(overlay_hwnd: HWND, enable_frost: bool) {
-    if overlay_hwnd.0.is_null() {
-        return;
-    }
-
-    if enable_frost {
-        let mut applied_win11_backdrop = false;
-        if is_windows_11_or_newer() {
-            let backdrop: DWM_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW;
-            if unsafe {
-                DwmSetWindowAttribute(
-                    overlay_hwnd,
-                    DWMWA_SYSTEMBACKDROP_TYPE,
-                    ptr::from_ref(&backdrop).cast::<c_void>(),
-                    size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
-                )
-            }
-            .is_ok()
-            {
-                applied_win11_backdrop = true;
-            }
-        }
-
-        if !applied_win11_backdrop {
-            let blur = DWM_BLURBEHIND {
-                dwFlags: DWM_BB_ENABLE,
-                fEnable: BOOL(1),
-                hRgnBlur: HRGN::default(),
-                fTransitionOnMaximized: BOOL(0),
-            };
-            let _ = unsafe { DwmEnableBlurBehindWindow(overlay_hwnd, &blur) };
-        }
-    } else {
-        if is_windows_11_or_newer() {
-            let none_backdrop: DWM_SYSTEMBACKDROP_TYPE = DWMSBT_NONE;
-            let _ = unsafe {
-                DwmSetWindowAttribute(
-                    overlay_hwnd,
-                    DWMWA_SYSTEMBACKDROP_TYPE,
-                    ptr::from_ref(&none_backdrop).cast::<c_void>(),
-                    size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
-                )
-            };
-        }
-        let disable_blur = DWM_BLURBEHIND {
-            dwFlags: DWM_BB_ENABLE,
-            fEnable: BOOL(0),
-            hRgnBlur: HRGN::default(),
-            fTransitionOnMaximized: BOOL(0),
-        };
-        let _ = unsafe { DwmEnableBlurBehindWindow(overlay_hwnd, &disable_blur) };
-    }
-}
-
 struct WindowDcGuard {
-    hwnd: HWND,
+    hwnd: windows::Win32::Foundation::HWND,
     hdc: HDC,
 }
 
 impl WindowDcGuard {
-    fn acquire(hwnd: HWND) -> Option<Self> {
+    fn acquire(hwnd: windows::Win32::Foundation::HWND) -> Option<Self> {
         let hdc = unsafe { GetWindowDC(hwnd) };
         if hdc.is_invalid() || hdc.0.is_null() {
             None
@@ -1203,7 +1025,7 @@ fn capture_target_via_print_window(
 }
 
 fn ensure_distinct_surfaces(src: &GpuTextureSurface, dst: &GpuTextureSurface) -> Win32Result<()> {
-    if src.texture().as_raw() == dst.texture().as_raw() {
+    if src.texture() == dst.texture() {
         return Err(CoreError::Validation {
             field: "d3d11.renderTarget",
             message: "源纹理与目标离屏渲染纹理不能为同一实例".to_string(),
@@ -1345,25 +1167,6 @@ fn create_no_cull_rasterizer(device: &ID3D11Device) -> Win32Result<ID3D11Rasteri
     })
 }
 
-fn sanitize_blur_radius(radius: f32) -> f32 {
-    if radius.is_finite() {
-        radius.clamp(
-            lumapane_core::GLASS_BLUR_MIN_PX,
-            lumapane_core::GLASS_BLUR_MAX_PX,
-        )
-    } else {
-        18.0
-    }
-}
-
-fn sanitize_unit_opacity(opacity: f32, fallback: f32) -> f32 {
-    if opacity.is_finite() {
-        opacity.clamp(0.02, 1.0)
-    } else {
-        fallback
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1378,5 +1181,18 @@ mod tests {
 
         let premul_half_white = [128_u8, 128, 128, 128];
         assert!(compute_average_luminance_bgra(&premul_half_white) > 0.95);
+    }
+
+    #[test]
+    fn paper_rgb_tint_presets_produce_distinct_color_profiles() {
+        let kindle = compute_paper_rgb_tint(PaperPreset::Kindle, 0.40);
+        assert!(kindle[0] > kindle[1] && kindle[1] > kindle[2]);
+
+        let sage = compute_paper_rgb_tint(PaperPreset::Sage, 0.16);
+        assert!(sage[1] > sage[0] && sage[0] > sage[2]);
+
+        let amber = compute_paper_rgb_tint(PaperPreset::Amber, 0.78);
+        assert!(amber[0] > amber[1] && amber[1] > amber[2]);
+        assert!(amber[2] < kindle[2]);
     }
 }

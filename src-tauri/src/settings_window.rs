@@ -5,20 +5,51 @@
 //! (falling back gracefully to Acrylic or solid theme canvas on older systems), and destroys
 //! the WebView2 controller completely on close while keeping the resident tray daemon alive.
 
-use lumapane_core::IpcError;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use lumapane_core::{AppConfig, IpcError, SettingsThemeMode};
+use tauri::{
+    AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
 use tracing::{debug, error, info, warn};
 
 use crate::commands::AppState;
-use crate::tray::NAVIGATE_SECTION_EVENT;
+use crate::tray::{TrayLocale, NAVIGATE_SECTION_EVENT};
 
 const MODULE_NAME: &str = "tauri::settings_window";
 
 /// Canonical Tauri window label matching `src-tauri/capabilities/default.json`.
 pub const SETTINGS_WINDOW_LABEL: &str = "settings";
 
-/// User-facing window title for the Settings Center.
+/// User-facing default window title for the Settings Center.
 pub const SETTINGS_WINDOW_TITLE: &str = "LumaPane 设置中心";
+
+/// Resolves the localized window title for the Settings Center window.
+#[must_use]
+pub fn localized_settings_window_title(language: &str) -> &'static str {
+    match TrayLocale::from_language(language) {
+        TrayLocale::ZhCn => "LumaPane 设置中心",
+        TrayLocale::ZhTw => "LumaPane 設定中心",
+        TrayLocale::EnUs => "LumaPane Settings Center",
+        TrayLocale::KoKr => "LumaPane 설정 센터",
+        TrayLocale::DeDe => "LumaPane-Einstellungszentrale",
+    }
+}
+
+const fn to_tauri_theme(mode: SettingsThemeMode) -> Option<Theme> {
+    match mode {
+        SettingsThemeMode::System => None,
+        SettingsThemeMode::Light => Some(Theme::Light),
+        SettingsThemeMode::Dark => Some(Theme::Dark),
+    }
+}
+
+const fn to_mica_dark_flag(mode: SettingsThemeMode) -> Option<bool> {
+    match mode {
+        SettingsThemeMode::System => None,
+        SettingsThemeMode::Light => Some(false),
+        SettingsThemeMode::Dark => Some(true),
+    }
+}
 
 /// Default logical inner width of the Settings Center window.
 pub const SETTINGS_DEFAULT_WIDTH: f64 = 960.0;
@@ -64,6 +95,17 @@ pub fn open_or_focus_settings_window_at_section(
         return Ok(());
     }
 
+    let (window_title, theme_mode) = app
+        .try_state::<AppState>()
+        .map(|state| {
+            let cfg = state.coordinator.current_config();
+            (
+                localized_settings_window_title(&cfg.general.language),
+                cfg.general.settings_theme,
+            )
+        })
+        .unwrap_or((SETTINGS_WINDOW_TITLE, SettingsThemeMode::System));
+
     let url = match section {
         Some(sec) if !sec.is_empty() => format!("index.html?section={sec}"),
         _ => "index.html".to_string(),
@@ -74,7 +116,8 @@ pub fn open_or_focus_settings_window_at_section(
         SETTINGS_WINDOW_LABEL,
         WebviewUrl::App(url.into()),
     )
-    .title(SETTINGS_WINDOW_TITLE)
+    .title(window_title)
+    .theme(to_tauri_theme(theme_mode))
     .inner_size(SETTINGS_DEFAULT_WIDTH, SETTINGS_DEFAULT_HEIGHT)
     .min_inner_size(SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT)
     .center()
@@ -103,7 +146,7 @@ pub fn open_or_focus_settings_window_at_section(
         );
     }
 
-    apply_settings_vibrancy(&window);
+    apply_settings_vibrancy(&window, theme_mode);
     attach_destroy_on_close_handler(app, &window);
 
     info!(
@@ -114,8 +157,20 @@ pub fn open_or_focus_settings_window_at_section(
     Ok(())
 }
 
-fn apply_settings_vibrancy(window: &WebviewWindow) {
-    if let Err(mica_err) = window_vibrancy::apply_mica(window, None) {
+/// Synchronizes the open Settings Center window's native theme, Mica backdrop, and localized title.
+pub fn sync_open_settings_window_appearance(app: &AppHandle, config: &AppConfig) {
+    let Some(window) = app.get_webview_window(SETTINGS_WINDOW_LABEL) else {
+        return;
+    };
+
+    let _ = window.set_title(localized_settings_window_title(&config.general.language));
+    let _ = window.set_theme(to_tauri_theme(config.general.settings_theme));
+    apply_settings_vibrancy(&window, config.general.settings_theme);
+}
+
+fn apply_settings_vibrancy(window: &WebviewWindow, theme_mode: SettingsThemeMode) {
+    let dark_flag = to_mica_dark_flag(theme_mode);
+    if let Err(mica_err) = window_vibrancy::apply_mica(window, dark_flag) {
         debug!(
             module = MODULE_NAME,
             action = "apply_mica_fallback",

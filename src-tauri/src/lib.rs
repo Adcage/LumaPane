@@ -339,6 +339,7 @@ pub fn run() {
             let overlay_mutation_sink: Arc<OnceLock<(Arc<ConfigCoordinator>, AppHandle)>> =
                 Arc::new(OnceLock::new());
             let sink_for_kernel = Arc::clone(&overlay_mutation_sink);
+            let sink_for_memory = Arc::clone(&overlay_mutation_sink);
             let mut spawn_options =
                 KernelSpawnOptions::new(Arc::clone(&initial_config_arc), ledger_store);
             spawn_options.on_overlay_config_mutation = Some(Arc::new(move |mutation| {
@@ -349,8 +350,29 @@ pub fn run() {
                     OverlayConfigMutation::SetPipHideOriginal(hide) => {
                         json!({ "pip": { "hideOriginalWindow": hide } })
                     }
-                    OverlayConfigMutation::SetGlassBlurRadius(radius) => {
-                        json!({ "filters": { "glassBlurRadius": radius } })
+                    OverlayConfigMutation::SetSpotlightCircleRadius(r) => {
+                        json!({ "spotlight": { "circleRadiusPx": r } })
+                    }
+                    OverlayConfigMutation::SetSpotlightBandHeight(h) => {
+                        json!({ "spotlight": { "bandHeightPx": h } })
+                    }
+                    OverlayConfigMutation::SetSpotlightDimOpacity(p) => {
+                        json!({ "spotlight": { "dimOpacityPercent": p } })
+                    }
+                    OverlayConfigMutation::SetSpotlightScope(s) => {
+                        json!({ "spotlight": { "defaultScope": s } })
+                    }
+                    OverlayConfigMutation::SetSpotlightShape(sh) => {
+                        json!({ "spotlight": { "defaultShape": sh } })
+                    }
+                    OverlayConfigMutation::SetPaperWarmth(w) => {
+                        json!({ "filters": { "paperWarmth": w } })
+                    }
+                    OverlayConfigMutation::SetDimmerLevel(level) => {
+                        json!({ "filters": { "dimmerLevel": level } })
+                    }
+                    OverlayConfigMutation::SetAcrylicOpacity(p) => {
+                        json!({ "filters": { "acrylicOpacityPercent": p } })
                     }
                 };
                 match coordinator.patch_with_hooks(
@@ -368,6 +390,49 @@ pub fn run() {
                             action = "overlay_config_mutation_persist_failed",
                             error = %err.message,
                             "Failed to persist overlay-originated configuration mutation"
+                        );
+                    }
+                }
+            }));
+            spawn_options.on_remembered_app_state_changed = Some(Arc::new(move |record| {
+                let Some((coordinator, app_handle)) = sink_for_memory.get() else {
+                    return;
+                };
+                let mut next_list = coordinator
+                    .current_config()
+                    .app_rules
+                    .remembered_apps
+                    .clone();
+                if record.state.is_empty() {
+                    next_list.retain(|item| item.exe_name != record.exe_name);
+                } else if let Some(existing) = next_list
+                    .iter_mut()
+                    .find(|item| item.exe_name == record.exe_name)
+                {
+                    existing.state = record.state;
+                    existing.updated_at_ms = record.updated_at_ms;
+                    if existing.display_name.is_none() {
+                        existing.display_name = record.display_name;
+                    }
+                } else {
+                    next_list.push(record);
+                }
+                let patch = json!({ "appRules": { "rememberedApps": next_list } });
+                match coordinator.patch_with_hooks(
+                    &patch,
+                    |_| Ok(()),
+                    |_| coordinator.current_hotkey_statuses(),
+                    |_, _| Vec::new(),
+                ) {
+                    Ok(result) => {
+                        let _ = app_handle.emit(commands::CONFIG_UPDATED_EVENT, &result.config);
+                    }
+                    Err(err) => {
+                        warn!(
+                            module = MODULE_NAME,
+                            action = "remembered_app_state_persist_failed",
+                            error = %err.message,
+                            "Failed to persist remembered per-app window state"
                         );
                     }
                 }

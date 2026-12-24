@@ -35,10 +35,14 @@ pub use error::{Win32Error, Win32Result};
 pub use hook::{WinEventHookGuard, WinEventNotification, KERNEL_WINEVENT_RANGES};
 pub use hover_timer::{HoverOpacityAnimator, HOVER_ANIM_INTERVAL_MS, HOVER_POLL_INTERVAL_MS};
 pub use kernel::{
-    find_click_through_window_at_point, FilterKind, KernelHandle, KernelSpawnOptions,
-    NoopOverlayController, OverlayController, PipOverlayAction, ToggleOrSet,
+    find_click_through_window_at_point, parsed_hotkey_to_hold_spec, KernelHandle,
+    KernelSpawnOptions, NoopOverlayController, OverlayConfigMutationCallback, OverlayController,
+    PipOverlayAction, RememberedAppStateCallback, ToggleOrSet, WheelHoldKeySpec,
     KERNEL_MESSAGE_WINDOW_CLASS, SAVED_PROFILE_APPLY_DELAY_MS, UI_HIGH_FREQ_INTERVAL_MS,
     UI_PERIODIC_INTERVAL_MS, WM_APP_WAKE,
+};
+pub use lumapane_core::{
+    SpotlightScope, SpotlightShape, WindowFilterToggleKind, WindowShaderEffects,
 };
 pub use privilege::{
     apply_autostart_policy, build_admin_autostart_task_xml, build_elevated_relaunch_params,
@@ -58,8 +62,9 @@ pub use window::{
     get_window_title, is_eligible_target_window, is_eligible_target_window_with_pid_policy,
     is_shell_or_system_blacklisted_class, is_valid_window, is_window_cloaked, is_window_fullscreen,
     is_window_maximized, is_window_minimized, is_window_visible, is_windows_11_or_newer,
-    query_window_corner_kind, show_tray_balloon_notification, WindowCornerKind, WindowProcessInfo,
-    LUMAPANE_OVERLAY_CLASS_PREFIX,
+    query_system_appearance, query_system_appearance_cached, query_window_corner_kind,
+    show_tray_balloon_notification, SystemAppearance, WindowCornerKind, WindowProcessInfo,
+    DEFAULT_ACCENT_RGB, LUMAPANE_OVERLAY_CLASS_PREFIX,
 };
 
 /// Returns the crate semantic version compiled into this binary.

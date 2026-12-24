@@ -10,7 +10,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{json, Value};
 
-use crate::config::{AppConfig, NormalizedCropRect};
+use crate::config::{
+    AppConfig, NormalizedCropRect, SpotlightScope, SpotlightShape, WheelAdjustTarget,
+    WheelPrecision, WindowFilterToggleKind, WindowShaderEffects,
+};
 use crate::error::CoreError;
 use crate::hotkey::{HotkeyAction, HotkeyBindState};
 
@@ -77,14 +80,30 @@ impl<'de> Deserialize<'de> for HwndId {
 pub enum ForegroundAction {
     ToggleTopmost,
     ToggleOpacityPreset,
+    OpacityCoarseUp,
+    OpacityCoarseDown,
+    OpacityFineUp,
+    OpacityFineDown,
+    OpacityReset,
     SetOpacityAlpha(u8),
     ToggleClickThrough,
     TogglePip,
     TogglePipInteract,
     StartPipCrop,
     ToggleDark,
-    ToggleGlass,
+    TogglePaper,
+    ToggleMonochrome,
+    ToggleDimmer,
+    ToggleAcrylic,
+    ToggleSpotlight,
+    ToggleDesktopSpotlight,
+    TriggerSpotlightPulse,
     ToggleAnchor,
+    ApplyRememberedState,
+    TriggerWheelAdjust {
+        target: WheelAdjustTarget,
+        precision: WheelPrecision,
+    },
 }
 
 /// Action triggered against a specific target window handle.
@@ -94,6 +113,8 @@ pub enum WindowAction {
     ToggleTopmost,
     SetTopmost(bool),
     ToggleOpacityPreset,
+    AdjustOpacityPercent(i16),
+    ResetOpacity,
     SetOpacityAlpha(u8),
     ToggleClickThrough,
     SetClickThrough(bool),
@@ -102,20 +123,38 @@ pub enum WindowAction {
     StartPipCrop,
     ToggleDark,
     SetDark(bool),
-    ToggleGlass,
-    SetGlass(bool),
+    ToggleWindowFilter(WindowFilterToggleKind),
+    SetWindowFilter(WindowFilterToggleKind, bool),
+    SetWindowShaderEffects(WindowShaderEffects),
+    ToggleSpotlight,
+    SetSpotlight(bool),
     ToggleAnchor,
+    ApplyRememberedState,
     Restore,
 }
 
 /// Configuration preference mutation originated from a native overlay control
-/// (e.g. Hover Toolbar PiP or Glass sub-panels) and propagated back to the host config store.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// (e.g. Hover Toolbar PiP, Filters, or Spotlight sub-panels) and propagated back to the host config store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayConfigMutation {
     /// Updates `pip.hide_original_window`.
     SetPipHideOriginal(bool),
-    /// Updates `filters.glass_blur_radius` (`2.0..=48.0` px).
-    SetGlassBlurRadius(f32),
+    /// Updates `spotlight.circle_radius_px` (`60..=320` px).
+    SetSpotlightCircleRadius(u32),
+    /// Updates `spotlight.band_height_px` (`50..=240` px).
+    SetSpotlightBandHeight(u32),
+    /// Updates `spotlight.dim_opacity_percent` (`20..=88`).
+    SetSpotlightDimOpacity(u8),
+    /// Updates `spotlight.default_scope`.
+    SetSpotlightScope(SpotlightScope),
+    /// Updates `spotlight.default_shape`.
+    SetSpotlightShape(SpotlightShape),
+    /// Updates `filters.paper_warmth` (`0..=100`).
+    SetPaperWarmth(u8),
+    /// Updates `filters.dimmer_level` (`5..=65`).
+    SetDimmerLevel(u8),
+    /// Updates `filters.acrylic_opacity_percent` (`35..=95`).
+    SetAcrylicOpacity(u8),
 }
 
 /// Desktop-wide batch macro operations.
@@ -127,6 +166,9 @@ pub enum BatchMacroAction {
     ExitAllPip,
     UntopAll,
     ToggleAnchors,
+    ToggleDesktopSpotlight,
+    TriggerSpotlightPulse,
+    ToggleAutoDimInactive,
 }
 
 /// Live runtime counters reported by the Win32 resident kernel thread.
@@ -140,6 +182,10 @@ pub struct KernelStats {
     pub pip_window_count: usize,
     pub anchor_count: usize,
     pub filter_overlay_count: usize,
+    #[serde(default)]
+    pub spotlight_active: bool,
+    #[serde(default)]
+    pub spotlight_count: usize,
 }
 
 /// Hardware graphics adapter diagnostics for D3D11 / WGC filter overlays.
@@ -161,8 +207,9 @@ pub struct ManagedWindowProfileSnapshot {
     pub topmost: bool,
     pub opacity_percent: Option<u8>,
     pub click_through: bool,
-    pub dark_mode: bool,
-    pub glass_mode: bool,
+    pub shader_effects: WindowShaderEffects,
+    pub acrylic_mode: bool,
+    pub spotlight_enabled: bool,
     pub pip_crop_norm: Option<NormalizedCropRect>,
 }
 
@@ -356,6 +403,8 @@ pub enum KernelCommand {
     QueryRuntimeStats(SyncSender<KernelStats>),
     /// Queries active per-HWND managed state snapshots (including filters & PiP crop rects).
     QueryManagedProfiles(SyncSender<HashMap<HwndId, ManagedWindowProfileSnapshot>>),
+    /// Suspends or resumes modifier-only wheel-adjust Raw Input detection (e.g. while recording hotkeys).
+    SetModifierWheelSuspended(bool),
     /// Gracefully restores all windows, tears down hooks/overlays, and exits the message loop.
     Shutdown(SyncSender<()>),
 }

@@ -1,4 +1,5 @@
-//! Main-thread `global-hotkey` bridge for all 14 shortcuts and 5 desktop batch macros.
+//! Main-thread `global-hotkey` bridge for all 39 configurable hotkey actions (global toggles,
+//! opacity steps, filters/spotlight actions, desktop batch macros, and Raw Input modifier-only wheel triggers).
 //!
 //! Win32 `RegisterHotKey` associates registered shortcuts with the calling thread's message queue.
 //! [`GlobalHotKeyManager`] is therefore owned exclusively on the main Tauri Win32 event-loop thread
@@ -14,8 +15,10 @@ use std::time::Duration;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use lumapane_core::{
-    analyze_hotkeys_config, parse_and_normalize_hotkey, BatchMacroAction, ForegroundAction,
-    HotkeyAction, HotkeyBindState, HotkeyProbeResult, HotkeysConfig, KernelCommand, ParsedHotkey,
+    analyze_hotkeys_config, parse_and_normalize_hotkey, parse_and_normalize_hotkey_for_action,
+    parse_and_normalize_hotkey_with_options, BatchMacroAction, ForegroundAction, HotkeyAction,
+    HotkeyBindState, HotkeyProbeResult, HotkeysConfig, KernelCommand, ParsedHotkey,
+    WheelAdjustTarget, WheelPrecision,
 };
 use lumapane_win32::KernelHandle;
 use tauri::AppHandle;
@@ -192,6 +195,21 @@ pub const fn map_hotkey_action_to_kernel_command(action: HotkeyAction) -> Kernel
         HotkeyAction::ToggleOpacity => {
             KernelCommand::ActOnForeground(ForegroundAction::ToggleOpacityPreset)
         }
+        HotkeyAction::OpacityCoarseUp => {
+            KernelCommand::ActOnForeground(ForegroundAction::OpacityCoarseUp)
+        }
+        HotkeyAction::OpacityCoarseDown => {
+            KernelCommand::ActOnForeground(ForegroundAction::OpacityCoarseDown)
+        }
+        HotkeyAction::OpacityFineUp => {
+            KernelCommand::ActOnForeground(ForegroundAction::OpacityFineUp)
+        }
+        HotkeyAction::OpacityFineDown => {
+            KernelCommand::ActOnForeground(ForegroundAction::OpacityFineDown)
+        }
+        HotkeyAction::OpacityReset => {
+            KernelCommand::ActOnForeground(ForegroundAction::OpacityReset)
+        }
         HotkeyAction::ToggleClickThrough => {
             KernelCommand::ActOnForeground(ForegroundAction::ToggleClickThrough)
         }
@@ -203,9 +221,107 @@ pub const fn map_hotkey_action_to_kernel_command(action: HotkeyAction) -> Kernel
             KernelCommand::ActOnForeground(ForegroundAction::StartPipCrop)
         }
         HotkeyAction::ToggleDark => KernelCommand::ActOnForeground(ForegroundAction::ToggleDark),
-        HotkeyAction::ToggleGlass => KernelCommand::ActOnForeground(ForegroundAction::ToggleGlass),
+        HotkeyAction::TogglePaper => {
+            KernelCommand::ActOnForeground(ForegroundAction::TogglePaper)
+        }
+        HotkeyAction::ToggleMonochrome => {
+            KernelCommand::ActOnForeground(ForegroundAction::ToggleMonochrome)
+        }
+        HotkeyAction::ToggleDimmer => {
+            KernelCommand::ActOnForeground(ForegroundAction::ToggleDimmer)
+        }
+        HotkeyAction::ToggleAcrylic => {
+            KernelCommand::ActOnForeground(ForegroundAction::ToggleAcrylic)
+        }
+        HotkeyAction::ToggleSpotlight => {
+            KernelCommand::ActOnForeground(ForegroundAction::ToggleSpotlight)
+        }
+        HotkeyAction::ToggleDesktopSpotlight => {
+            KernelCommand::ActOnForeground(ForegroundAction::ToggleDesktopSpotlight)
+        }
+        HotkeyAction::TriggerSpotlightPulse => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerSpotlightPulse)
+        }
+        HotkeyAction::ToggleAutoDimInactive => {
+            KernelCommand::RunBatchMacro(BatchMacroAction::ToggleAutoDimInactive)
+        }
         HotkeyAction::ToggleAnchor => {
             KernelCommand::ActOnForeground(ForegroundAction::ToggleAnchor)
+        }
+        HotkeyAction::ApplyRememberedState => {
+            KernelCommand::ActOnForeground(ForegroundAction::ApplyRememberedState)
+        }
+        HotkeyAction::WheelOpacityCoarse => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::Opacity,
+                precision: WheelPrecision::Coarse,
+            })
+        }
+        HotkeyAction::WheelOpacityFine => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::Opacity,
+                precision: WheelPrecision::Fine,
+            })
+        }
+        HotkeyAction::WheelSpotlightSizeCoarse => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::SpotlightSize,
+                precision: WheelPrecision::Coarse,
+            })
+        }
+        HotkeyAction::WheelSpotlightSizeFine => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::SpotlightSize,
+                precision: WheelPrecision::Fine,
+            })
+        }
+        HotkeyAction::WheelSpotlightDimCoarse => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::SpotlightDim,
+                precision: WheelPrecision::Coarse,
+            })
+        }
+        HotkeyAction::WheelSpotlightDimFine => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::SpotlightDim,
+                precision: WheelPrecision::Fine,
+            })
+        }
+        HotkeyAction::WheelPaperWarmthCoarse => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::PaperWarmth,
+                precision: WheelPrecision::Coarse,
+            })
+        }
+        HotkeyAction::WheelPaperWarmthFine => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::PaperWarmth,
+                precision: WheelPrecision::Fine,
+            })
+        }
+        HotkeyAction::WheelDimmerLevelCoarse => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::DimmerLevel,
+                precision: WheelPrecision::Coarse,
+            })
+        }
+        HotkeyAction::WheelDimmerLevelFine => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::DimmerLevel,
+                precision: WheelPrecision::Fine,
+            })
+        }
+        HotkeyAction::WheelAcrylicOpacityCoarse => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::AcrylicOpacity,
+                precision: WheelPrecision::Coarse,
+            })
+        }
+        HotkeyAction::WheelAcrylicOpacityFine => {
+            KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                target: WheelAdjustTarget::AcrylicOpacity,
+                precision: WheelPrecision::Fine,
+            })
         }
         HotkeyAction::BatchShrinkAll => KernelCommand::RunBatchMacro(BatchMacroAction::ShrinkAll),
         HotkeyAction::BatchMinimizeAllPip => {
@@ -226,6 +342,17 @@ pub fn dispatch_hotkey_action(action: HotkeyAction, kernel: &KernelHandle) {
         HotkeyAction::ToggleOpacity => {
             kernel.act_on_foreground(ForegroundAction::ToggleOpacityPreset)
         }
+        HotkeyAction::OpacityCoarseUp => {
+            kernel.act_on_foreground(ForegroundAction::OpacityCoarseUp)
+        }
+        HotkeyAction::OpacityCoarseDown => {
+            kernel.act_on_foreground(ForegroundAction::OpacityCoarseDown)
+        }
+        HotkeyAction::OpacityFineUp => kernel.act_on_foreground(ForegroundAction::OpacityFineUp),
+        HotkeyAction::OpacityFineDown => {
+            kernel.act_on_foreground(ForegroundAction::OpacityFineDown)
+        }
+        HotkeyAction::OpacityReset => kernel.act_on_foreground(ForegroundAction::OpacityReset),
         HotkeyAction::ToggleClickThrough => {
             kernel.act_on_foreground(ForegroundAction::ToggleClickThrough)
         }
@@ -235,8 +362,45 @@ pub fn dispatch_hotkey_action(action: HotkeyAction, kernel: &KernelHandle) {
         }
         HotkeyAction::StartPipCrop => kernel.act_on_foreground(ForegroundAction::StartPipCrop),
         HotkeyAction::ToggleDark => kernel.act_on_foreground(ForegroundAction::ToggleDark),
-        HotkeyAction::ToggleGlass => kernel.act_on_foreground(ForegroundAction::ToggleGlass),
+        HotkeyAction::TogglePaper => kernel.act_on_foreground(ForegroundAction::TogglePaper),
+        HotkeyAction::ToggleMonochrome => {
+            kernel.act_on_foreground(ForegroundAction::ToggleMonochrome)
+        }
+        HotkeyAction::ToggleDimmer => kernel.act_on_foreground(ForegroundAction::ToggleDimmer),
+        HotkeyAction::ToggleAcrylic => kernel.act_on_foreground(ForegroundAction::ToggleAcrylic),
+        HotkeyAction::ToggleSpotlight => {
+            kernel.act_on_foreground(ForegroundAction::ToggleSpotlight)
+        }
+        HotkeyAction::ToggleDesktopSpotlight => {
+            kernel.act_on_foreground(ForegroundAction::ToggleDesktopSpotlight)
+        }
+        HotkeyAction::TriggerSpotlightPulse => {
+            kernel.act_on_foreground(ForegroundAction::TriggerSpotlightPulse)
+        }
+        HotkeyAction::ToggleAutoDimInactive => {
+            kernel.run_batch_macro(BatchMacroAction::ToggleAutoDimInactive)
+        }
         HotkeyAction::ToggleAnchor => kernel.act_on_foreground(ForegroundAction::ToggleAnchor),
+        HotkeyAction::ApplyRememberedState => {
+            kernel.act_on_foreground(ForegroundAction::ApplyRememberedState)
+        }
+        HotkeyAction::WheelOpacityCoarse
+        | HotkeyAction::WheelOpacityFine
+        | HotkeyAction::WheelSpotlightSizeCoarse
+        | HotkeyAction::WheelSpotlightSizeFine
+        | HotkeyAction::WheelSpotlightDimCoarse
+        | HotkeyAction::WheelSpotlightDimFine
+        | HotkeyAction::WheelPaperWarmthCoarse
+        | HotkeyAction::WheelPaperWarmthFine
+        | HotkeyAction::WheelDimmerLevelCoarse
+        | HotkeyAction::WheelDimmerLevelFine
+        | HotkeyAction::WheelAcrylicOpacityCoarse
+        | HotkeyAction::WheelAcrylicOpacityFine => {
+            let Some((target, precision)) = action.wheel_adjust_spec() else {
+                return;
+            };
+            kernel.act_on_foreground(ForegroundAction::TriggerWheelAdjust { target, precision })
+        }
         HotkeyAction::BatchShrinkAll => kernel.run_batch_macro(BatchMacroAction::ShrinkAll),
         HotkeyAction::BatchMinimizeAllPip => {
             kernel.run_batch_macro(BatchMacroAction::MinimizeAllPip)
@@ -303,7 +467,7 @@ pub fn rebind_with_registrar<R: HotkeyRegistrar>(
             continue;
         };
 
-        let parsed = match parse_and_normalize_hotkey(&canonical) {
+        let parsed = match parse_and_normalize_hotkey_for_action(action, &canonical) {
             Ok(Some(parsed)) => parsed,
             Ok(None) => {
                 statuses.insert(action, HotkeyBindState::Disabled);
@@ -320,6 +484,12 @@ pub fn rebind_with_registrar<R: HotkeyRegistrar>(
                 continue;
             }
         };
+
+        if parsed.is_modifier_only() {
+            // Modifier-only wheel shortcuts are monitored asynchronously via Win32 Raw Input in
+            // lumapane-win32 rather than RegisterHotKey (which requires a non-modifier VK).
+            continue;
+        }
 
         match to_global_hotkey_shortcut(&parsed) {
             Ok(shortcut) => match registrar.register(shortcut) {
@@ -481,6 +651,7 @@ pub fn probe_hotkey_with_registrar<R: HotkeyRegistrar>(
     owned_ids: &[u32],
     combo: &str,
     cfg: &HotkeysConfig,
+    allow_modifier_only: bool,
 ) -> HotkeyProbeResult {
     let trimmed = combo.trim();
     if trimmed.is_empty() {
@@ -491,7 +662,7 @@ pub fn probe_hotkey_with_registrar<R: HotkeyRegistrar>(
         };
     }
 
-    let parsed = match parse_and_normalize_hotkey(trimmed) {
+    let parsed = match parse_and_normalize_hotkey_with_options(trimmed, allow_modifier_only) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => {
             return HotkeyProbeResult {
@@ -511,6 +682,13 @@ pub fn probe_hotkey_with_registrar<R: HotkeyRegistrar>(
     };
 
     let canonical = parsed.canonical.clone();
+    if parsed.is_modifier_only() {
+        return HotkeyProbeResult {
+            canonical,
+            available: true,
+            ..Default::default()
+        };
+    }
     let hotkey = match to_global_hotkey_shortcut(&parsed) {
         Ok(hk) => hk,
         Err(reason) => {
@@ -596,6 +774,7 @@ pub fn probe_hotkey_with_registrar<R: HotkeyRegistrar>(
 fn probe_on_current_main_thread(
     combo: &str,
     cfg: &HotkeysConfig,
+    allow_modifier_only: bool,
     shutdown_flag: &AtomicBool,
 ) -> HotkeyProbeResult {
     if shutdown_flag.load(Ordering::Acquire) {
@@ -638,7 +817,13 @@ fn probe_on_current_main_thread(
         };
 
         let owned_ids: Vec<u32> = runtime.registered.iter().map(HotKey::id).collect();
-        probe_hotkey_with_registrar(&mut runtime.manager, &owned_ids, combo, cfg)
+        probe_hotkey_with_registrar(
+            &mut runtime.manager,
+            &owned_ids,
+            combo,
+            cfg,
+            allow_modifier_only,
+        )
     })
 }
 
@@ -812,7 +997,9 @@ impl HotkeyBridge {
         app: &AppHandle,
         combo: &str,
         cfg: &HotkeysConfig,
+        action: Option<HotkeyAction>,
     ) -> HotkeyProbeResult {
+        let allow_modifier_only = action.is_some_and(HotkeyAction::allows_modifier_only);
         if self.shutdown_flag.load(Ordering::Acquire) {
             return HotkeyProbeResult {
                 canonical: combo.trim().to_string(),
@@ -823,7 +1010,12 @@ impl HotkeyBridge {
         }
 
         if thread::current().id() == self.main_thread_id {
-            return probe_on_current_main_thread(combo, cfg, &self.shutdown_flag);
+            return probe_on_current_main_thread(
+                combo,
+                cfg,
+                allow_modifier_only,
+                &self.shutdown_flag,
+            );
         }
 
         let combo_owned = combo.to_string();
@@ -832,7 +1024,12 @@ impl HotkeyBridge {
         let (tx, rx) = mpsc::sync_channel(1);
 
         if let Err(err) = app.run_on_main_thread(move || {
-            let result = probe_on_current_main_thread(&combo_owned, &cfg_owned, &shutdown_flag);
+            let result = probe_on_current_main_thread(
+                &combo_owned,
+                &cfg_owned,
+                allow_modifier_only,
+                &shutdown_flag,
+            );
             let _ = tx.send(result);
         }) {
             return HotkeyProbeResult {
@@ -852,7 +1049,7 @@ impl HotkeyBridge {
             })
     }
 
-    /// Rebinds all 14 hotkeys on the main Win32 event-loop thread and returns updated bind statuses.
+    /// Rebinds all configured hotkeys on the main Win32 event-loop thread and returns updated bind statuses.
     pub fn rebind_hotkeys(
         &self,
         app: &AppHandle,
@@ -1016,15 +1213,37 @@ mod tests {
     }
 
     #[test]
-    fn all_fourteen_default_hotkeys_convert_to_distinct_global_shortcuts() {
+    fn all_default_hotkeys_convert_to_distinct_global_shortcuts() {
         let defaults = HotkeysConfig::default();
         let mut ids = HashSet::new();
 
+        let default_disabled = [
+            HotkeyAction::TriggerSpotlightPulse,
+            HotkeyAction::OpacityCoarseUp,
+            HotkeyAction::OpacityCoarseDown,
+            HotkeyAction::OpacityFineUp,
+            HotkeyAction::OpacityFineDown,
+            HotkeyAction::OpacityReset,
+            HotkeyAction::ToggleMonochrome,
+            HotkeyAction::ToggleDimmer,
+            HotkeyAction::ToggleAcrylic,
+            HotkeyAction::ToggleAutoDimInactive,
+            HotkeyAction::ApplyRememberedState,
+        ];
+
         for action in HotkeyAction::ALL {
             let raw = action.get_from_config(&defaults);
-            let parsed = parse_and_normalize_hotkey(raw)
-                .expect("default hotkey should parse")
-                .expect("default hotkey is enabled");
+            let maybe_parsed =
+                parse_and_normalize_hotkey(raw).expect("default hotkey should parse");
+            if default_disabled.contains(&action) || action.wheel_adjust_spec().is_some() {
+                assert!(
+                    maybe_parsed.is_none(),
+                    "{action:?} should be disabled by default"
+                );
+                continue;
+            }
+
+            let parsed = maybe_parsed.expect("default hotkey is enabled");
             let shortcut =
                 to_global_hotkey_shortcut(&parsed).expect("default hotkey must map to HotKey");
             assert_ne!(shortcut.id(), 0);
@@ -1034,7 +1253,7 @@ mod tests {
             );
         }
 
-        assert_eq!(ids.len(), 14);
+        assert_eq!(ids.len(), 16);
     }
 
     #[test]
@@ -1132,13 +1351,13 @@ mod tests {
             batch_untop_all: "Alt+Shift+Z".to_string(),
             toggle_dark: "   ".to_string(),
             toggle_click_through: "OnlyLetter".to_string(),
-            toggle_glass: "Alt+G".to_string(),
+            toggle_paper: "Alt+G".to_string(),
             ..HotkeysConfig::default()
         };
 
         let statuses =
             rebind_with_registrar(&cfg, &mut registrar, &mut registered, &mut id_to_action);
-        assert_eq!(statuses.len(), 14);
+        assert_eq!(statuses.len(), HotkeyAction::ALL.len());
         assert_eq!(
             statuses.get(&HotkeyAction::ToggleTopmost),
             Some(&HotkeyBindState::Bound {
@@ -1147,6 +1366,10 @@ mod tests {
         );
         assert_eq!(
             statuses.get(&HotkeyAction::ToggleDark),
+            Some(&HotkeyBindState::Disabled)
+        );
+        assert_eq!(
+            statuses.get(&HotkeyAction::TriggerSpotlightPulse),
             Some(&HotkeyBindState::Disabled)
         );
         assert!(matches!(
@@ -1162,16 +1385,16 @@ mod tests {
             Some(HotkeyBindState::Invalid { .. })
         ));
         assert_eq!(
-            statuses.get(&HotkeyAction::ToggleGlass),
+            statuses.get(&HotkeyAction::TogglePaper),
             Some(&HotkeyBindState::SystemConflict {
                 canonical: "Alt+G".to_string(),
                 message: "快捷键 Alt+G 已被系统或其他程序占用，请更换组合键".to_string(),
             })
         );
 
-        assert_eq!(registered.len(), 9);
-        assert_eq!(id_to_action.len(), 9);
-        assert_eq!(registrar.active.len(), 9);
+        assert_eq!(registered.len(), 11);
+        assert_eq!(id_to_action.len(), 11);
+        assert_eq!(registrar.active.len(), 11);
 
         let mut all_disabled = HotkeysConfig::default();
         for action in HotkeyAction::ALL {
@@ -1193,8 +1416,8 @@ mod tests {
     }
 
     #[test]
-    fn all_fourteen_hotkey_actions_map_and_dispatch_to_kernel_handle() {
-        let expected: [(HotkeyAction, KernelCommand); 14] = [
+    fn all_hotkey_actions_map_and_dispatch_to_kernel_handle() {
+        let expected: [(HotkeyAction, KernelCommand); 39] = [
             (
                 HotkeyAction::ToggleTopmost,
                 KernelCommand::ActOnForeground(ForegroundAction::ToggleTopmost),
@@ -1202,6 +1425,26 @@ mod tests {
             (
                 HotkeyAction::ToggleOpacity,
                 KernelCommand::ActOnForeground(ForegroundAction::ToggleOpacityPreset),
+            ),
+            (
+                HotkeyAction::OpacityCoarseUp,
+                KernelCommand::ActOnForeground(ForegroundAction::OpacityCoarseUp),
+            ),
+            (
+                HotkeyAction::OpacityCoarseDown,
+                KernelCommand::ActOnForeground(ForegroundAction::OpacityCoarseDown),
+            ),
+            (
+                HotkeyAction::OpacityFineUp,
+                KernelCommand::ActOnForeground(ForegroundAction::OpacityFineUp),
+            ),
+            (
+                HotkeyAction::OpacityFineDown,
+                KernelCommand::ActOnForeground(ForegroundAction::OpacityFineDown),
+            ),
+            (
+                HotkeyAction::OpacityReset,
+                KernelCommand::ActOnForeground(ForegroundAction::OpacityReset),
             ),
             (
                 HotkeyAction::ToggleClickThrough,
@@ -1224,12 +1467,128 @@ mod tests {
                 KernelCommand::ActOnForeground(ForegroundAction::ToggleDark),
             ),
             (
-                HotkeyAction::ToggleGlass,
-                KernelCommand::ActOnForeground(ForegroundAction::ToggleGlass),
+                HotkeyAction::TogglePaper,
+                KernelCommand::ActOnForeground(ForegroundAction::TogglePaper),
+            ),
+            (
+                HotkeyAction::ToggleMonochrome,
+                KernelCommand::ActOnForeground(ForegroundAction::ToggleMonochrome),
+            ),
+            (
+                HotkeyAction::ToggleDimmer,
+                KernelCommand::ActOnForeground(ForegroundAction::ToggleDimmer),
+            ),
+            (
+                HotkeyAction::ToggleAcrylic,
+                KernelCommand::ActOnForeground(ForegroundAction::ToggleAcrylic),
+            ),
+            (
+                HotkeyAction::ToggleSpotlight,
+                KernelCommand::ActOnForeground(ForegroundAction::ToggleSpotlight),
+            ),
+            (
+                HotkeyAction::ToggleDesktopSpotlight,
+                KernelCommand::ActOnForeground(ForegroundAction::ToggleDesktopSpotlight),
+            ),
+            (
+                HotkeyAction::TriggerSpotlightPulse,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerSpotlightPulse),
+            ),
+            (
+                HotkeyAction::ToggleAutoDimInactive,
+                KernelCommand::RunBatchMacro(BatchMacroAction::ToggleAutoDimInactive),
             ),
             (
                 HotkeyAction::ToggleAnchor,
                 KernelCommand::ActOnForeground(ForegroundAction::ToggleAnchor),
+            ),
+            (
+                HotkeyAction::ApplyRememberedState,
+                KernelCommand::ActOnForeground(ForegroundAction::ApplyRememberedState),
+            ),
+            (
+                HotkeyAction::WheelOpacityCoarse,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::Opacity,
+                    precision: WheelPrecision::Coarse,
+                }),
+            ),
+            (
+                HotkeyAction::WheelOpacityFine,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::Opacity,
+                    precision: WheelPrecision::Fine,
+                }),
+            ),
+            (
+                HotkeyAction::WheelSpotlightSizeCoarse,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::SpotlightSize,
+                    precision: WheelPrecision::Coarse,
+                }),
+            ),
+            (
+                HotkeyAction::WheelSpotlightSizeFine,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::SpotlightSize,
+                    precision: WheelPrecision::Fine,
+                }),
+            ),
+            (
+                HotkeyAction::WheelSpotlightDimCoarse,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::SpotlightDim,
+                    precision: WheelPrecision::Coarse,
+                }),
+            ),
+            (
+                HotkeyAction::WheelSpotlightDimFine,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::SpotlightDim,
+                    precision: WheelPrecision::Fine,
+                }),
+            ),
+            (
+                HotkeyAction::WheelPaperWarmthCoarse,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::PaperWarmth,
+                    precision: WheelPrecision::Coarse,
+                }),
+            ),
+            (
+                HotkeyAction::WheelPaperWarmthFine,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::PaperWarmth,
+                    precision: WheelPrecision::Fine,
+                }),
+            ),
+            (
+                HotkeyAction::WheelDimmerLevelCoarse,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::DimmerLevel,
+                    precision: WheelPrecision::Coarse,
+                }),
+            ),
+            (
+                HotkeyAction::WheelDimmerLevelFine,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::DimmerLevel,
+                    precision: WheelPrecision::Fine,
+                }),
+            ),
+            (
+                HotkeyAction::WheelAcrylicOpacityCoarse,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::AcrylicOpacity,
+                    precision: WheelPrecision::Coarse,
+                }),
+            ),
+            (
+                HotkeyAction::WheelAcrylicOpacityFine,
+                KernelCommand::ActOnForeground(ForegroundAction::TriggerWheelAdjust {
+                    target: WheelAdjustTarget::AcrylicOpacity,
+                    precision: WheelPrecision::Fine,
+                }),
             ),
             (
                 HotkeyAction::BatchShrinkAll,
@@ -1285,9 +1644,10 @@ mod tests {
         for action in HotkeyAction::ALL {
             dispatch_hotkey_action(action, &kernel);
         }
+        assert_eq!(expected.len(), HotkeyAction::ALL.len());
         let stats = kernel
             .query_stats()
-            .expect("kernel alive after 14 dispatches");
+            .expect("kernel alive after 17 dispatches");
         assert_eq!(stats.managed_window_count, 0);
         kernel.shutdown().expect("clean kernel shutdown");
         let _ = fs::remove_dir_all(&temp_dir);
@@ -1333,12 +1693,27 @@ mod tests {
 
         let initial_statuses =
             rebind_with_registrar(&cfg, &mut registrar, &mut registered, &mut id_to_action);
-        assert_eq!(registered.len(), 14);
-        assert_eq!(registrar.active.len(), 14);
-        assert_eq!(id_to_action.len(), 14);
-        assert!(initial_statuses
-            .values()
-            .all(|s| matches!(s, HotkeyBindState::Bound { .. })));
+        assert_eq!(registered.len(), 16);
+        assert_eq!(registrar.active.len(), 16);
+        assert_eq!(id_to_action.len(), 16);
+        assert_eq!(
+            initial_statuses.get(&HotkeyAction::TriggerSpotlightPulse),
+            Some(&HotkeyBindState::Disabled)
+        );
+        assert_eq!(
+            initial_statuses
+                .values()
+                .filter(|s| matches!(s, HotkeyBindState::Bound { .. }))
+                .count(),
+            16
+        );
+        assert_eq!(
+            initial_statuses
+                .values()
+                .filter(|s| matches!(s, HotkeyBindState::Disabled))
+                .count(),
+            HotkeyAction::ALL.len() - 16
+        );
 
         suspend_with_registrar(&mut registrar, &mut registered, &mut id_to_action);
         assert!(registered.is_empty());
@@ -1349,9 +1724,9 @@ mod tests {
         // Resume re-registers the exact same HotkeysConfig cleanly.
         let resumed_statuses =
             rebind_with_registrar(&cfg, &mut registrar, &mut registered, &mut id_to_action);
-        assert_eq!(registered.len(), 14);
-        assert_eq!(registrar.active.len(), 14);
-        assert_eq!(id_to_action.len(), 14);
+        assert_eq!(registered.len(), 16);
+        assert_eq!(registrar.active.len(), 16);
+        assert_eq!(id_to_action.len(), 16);
         assert_eq!(resumed_statuses, initial_statuses);
     }
 
@@ -1377,19 +1752,21 @@ mod tests {
         let mut registrar = MockRegistrar::new([alt_z, ctrl_alt_z]);
 
         // 1. Free combo registers temporarily, unregisters immediately, and reports available.
-        let free_probe = probe_hotkey_with_registrar(&mut registrar, &[], "Ctrl+Alt+T", &cfg);
+        let free_probe =
+            probe_hotkey_with_registrar(&mut registrar, &[], "Ctrl+Alt+T", &cfg, false);
         assert!(free_probe.available);
         assert_eq!(free_probe.canonical, "Ctrl+Alt+T");
         assert!(registrar.active.is_empty());
 
         // 2. Combo currently held by LumaPane itself is treated as OS-available (internal conflict handled separately).
         let self_probe =
-            probe_hotkey_with_registrar(&mut registrar, &[alt_q.id()], "Alt+Q", &cfg);
+            probe_hotkey_with_registrar(&mut registrar, &[alt_q.id()], "Alt+Q", &cfg, false);
         assert!(self_probe.available);
         assert_eq!(self_probe.canonical, "Alt+Q");
 
         // 3. Externally occupied combo fails probe and skips externally occupied Ctrl+Alt+Z to suggest Ctrl+Shift+Alt+Z.
-        let conflict_probe = probe_hotkey_with_registrar(&mut registrar, &[], "Alt+Z", &cfg);
+        let conflict_probe =
+            probe_hotkey_with_registrar(&mut registrar, &[], "Alt+Z", &cfg, false);
         assert!(!conflict_probe.available);
         assert_eq!(conflict_probe.canonical, "Alt+Z");
         assert!(conflict_probe
@@ -1417,7 +1794,7 @@ mod tests {
             GlobalHotKeyManager::new().expect("create real Windows GlobalHotKeyManager");
 
         // 1. Before any external app registers it, real Windows RegisterHotKey probe succeeds and cleans up.
-        let before = probe_hotkey_with_registrar(&mut probe_manager, &[], combo, &cfg);
+        let before = probe_hotkey_with_registrar(&mut probe_manager, &[], combo, &cfg, false);
         assert!(
             before.available,
             "expected {combo} to be free before external registration, got: {before:?}"
@@ -1453,7 +1830,7 @@ mod tests {
             .expect("external app registered hotkey on real Windows OS");
 
         // 3. While external app holds it, real OS probe reports conflict + verified OS-free suggestion.
-        let occupied = probe_hotkey_with_registrar(&mut probe_manager, &[], combo, &cfg);
+        let occupied = probe_hotkey_with_registrar(&mut probe_manager, &[], combo, &cfg, false);
         assert!(
             !occupied.available,
             "expected real OS probe to detect external occupation, got: {occupied:?}"
@@ -1477,10 +1854,55 @@ mod tests {
             .expect("external app released hotkey");
         ext_thread.join().expect("join external hotkey thread");
 
-        let recovered = probe_hotkey_with_registrar(&mut probe_manager, &[], combo, &cfg);
+        let recovered = probe_hotkey_with_registrar(&mut probe_manager, &[], combo, &cfg, false);
         assert!(
             recovered.available,
             "expected {combo} to become available after external release, got: {recovered:?}"
         );
+    }
+
+    #[test]
+    fn modifier_only_wheel_shortcut_is_bound_without_register_hotkey_and_probes_available() {
+        let mut registrar = MockRegistrar::new([]);
+        let mut registered = Vec::new();
+        let mut id_to_action = HashMap::new();
+
+        let cfg = HotkeysConfig {
+            wheel_opacity_coarse: "Shift+Alt".to_string(),
+            wheel_opacity_fine: "Ctrl+Alt".to_string(),
+            ..HotkeysConfig::default()
+        };
+
+        let statuses = rebind_with_registrar(&cfg, &mut registrar, &mut registered, &mut id_to_action);
+        assert_eq!(
+            statuses.get(&HotkeyAction::WheelOpacityCoarse),
+            Some(&HotkeyBindState::Bound {
+                canonical: "Alt+Shift".to_string(),
+            })
+        );
+        assert_eq!(
+            statuses.get(&HotkeyAction::WheelOpacityFine),
+            Some(&HotkeyBindState::Bound {
+                canonical: "Ctrl+Alt".to_string(),
+            })
+        );
+        assert!(
+            !id_to_action
+                .values()
+                .any(|action| matches!(
+                    action,
+                    HotkeyAction::WheelOpacityCoarse | HotkeyAction::WheelOpacityFine
+                )),
+            "modifier-only wheel shortcuts must not be registered via RegisterHotKey"
+        );
+
+        let wheel_probe =
+            probe_hotkey_with_registrar(&mut registrar, &[], "Shift+Alt", &cfg, true);
+        assert!(wheel_probe.available);
+        assert_eq!(wheel_probe.canonical, "Alt+Shift");
+
+        let standard_probe =
+            probe_hotkey_with_registrar(&mut registrar, &[], "Shift+Alt", &cfg, false);
+        assert!(!standard_probe.available);
     }
 }

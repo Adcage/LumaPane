@@ -8,8 +8,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lumapane_core::{
-    match_likely_hotkey_owners, normalize_exe_name, parse_and_normalize_hotkey, AppConfig,
-    BatchMacroAction, ConfigStore, CoreError, CoreResult, DataPaths, HotkeyAction,
+    match_likely_hotkey_owners, normalize_exe_name, parse_and_normalize_hotkey_for_action,
+    AppConfig, BatchMacroAction, ConfigStore, CoreError, CoreResult, DataPaths, HotkeyAction,
     HotkeyBindState, HotkeyOwnerCaptureResult, HotkeyProbeResult, HotkeysConfig, IpcError,
     PatchConfigResult, RunningAppInfo, RuntimeStatus, SavedAppProfile,
 };
@@ -280,7 +280,7 @@ pub fn canonicalize_hotkeys_lenient(cfg: &mut HotkeysConfig) -> bool {
 
     for action in HotkeyAction::ALL {
         let current = action.get_from_config(cfg);
-        let replacement = match parse_and_normalize_hotkey(current) {
+        let replacement = match parse_and_normalize_hotkey_for_action(action, current) {
             Ok(None) => Some(String::new()),
             Ok(Some(parsed)) => Some(parsed.canonical),
             Err(_) => None,
@@ -338,11 +338,29 @@ pub fn normalize_and_validate_profile(
         .validate_and_clamp()
         .map_err(IpcError::from)?;
 
-    if let Some(clamped_profile) = validation_probe.app_rules.saved_profiles.into_iter().next() {
-        Ok(clamped_profile)
-    } else {
-        Ok(profile)
+    let clamped_profile = validation_probe
+        .app_rules
+        .saved_profiles
+        .into_iter()
+        .next()
+        .unwrap_or(profile);
+
+    let has_active_rule = clamped_profile.topmost.is_some()
+        || clamped_profile.opacity_percent.is_some()
+        || clamped_profile.click_through.is_some()
+        || clamped_profile.shader_effects.is_any_active()
+        || clamped_profile.acrylic_mode == Some(true)
+        || clamped_profile.spotlight_enabled == Some(true)
+        || clamped_profile.pip_crop_norm.is_some();
+
+    if !has_active_rule {
+        return Err(IpcError::from(CoreError::Validation {
+            field: "appRules.savedProfiles",
+            message: "请至少启用一项窗口增强规则后再保存".to_string(),
+        }));
     }
+
+    Ok(clamped_profile)
 }
 
 fn parse_and_prepare_imported_config(raw_json: &str) -> Result<AppConfig, IpcError> {
@@ -778,7 +796,7 @@ pub fn maybe_sync_os_autostart(launch_at_startup: bool, run_as_admin: bool) -> V
     )
 }
 
-fn emit_config_updated(app: &AppHandle, config: &AppConfig) {
+pub(crate) fn emit_config_updated(app: &AppHandle, config: &AppConfig) {
     if let Err(err) = app.emit(CONFIG_UPDATED_EVENT, config) {
         debug!(
             module = MODULE_NAME,
@@ -789,7 +807,10 @@ fn emit_config_updated(app: &AppHandle, config: &AppConfig) {
     }
 }
 
-fn forward_config_to_kernel(kernel: &KernelHandle, cfg: Arc<AppConfig>) -> Result<(), IpcError> {
+pub(crate) fn forward_config_to_kernel(
+    kernel: &KernelHandle,
+    cfg: Arc<AppConfig>,
+) -> Result<(), IpcError> {
     kernel.update_config(cfg).map_err(|err| {
         let ipc_err = IpcError::from(err);
         error!(
@@ -826,6 +847,7 @@ pub async fn patch_config(
     )?;
 
     emit_config_updated(&app, &result.config);
+    crate::settings_window::sync_open_settings_window_appearance(&app, &result.config);
     crate::tray::sync_tray_conflict_state(
         &app,
         crate::tray::count_hotkey_conflicts(&result.hotkey_statuses),
@@ -855,6 +877,7 @@ pub async fn reset_config(
         "Reset configuration to defaults and flushed to disk"
     );
     emit_config_updated(&app, &result.config);
+    crate::settings_window::sync_open_settings_window_appearance(&app, &result.config);
     crate::tray::sync_tray_conflict_state(
         &app,
         crate::tray::count_hotkey_conflicts(&result.hotkey_statuses),
@@ -891,6 +914,7 @@ pub async fn import_config_json(
         "Imported and persisted external JSON configuration"
     );
     emit_config_updated(&app, &result.config);
+    crate::settings_window::sync_open_settings_window_appearance(&app, &result.config);
     crate::tray::sync_tray_conflict_state(
         &app,
         crate::tray::count_hotkey_conflicts(&result.hotkey_statuses),
@@ -1081,6 +1105,7 @@ pub async fn set_hotkeys_suspended(
     state: State<'_, AppState>,
     suspended: bool,
 ) -> Result<(), IpcError> {
+    let _ = state.kernel.set_modifier_wheel_suspended(suspended);
     let cfg = state.coordinator.current_config();
     if let Some(statuses) = state.hotkeys.set_suspended(&app, suspended, &cfg.hotkeys) {
         state.coordinator.update_hotkey_statuses(statuses.clone());
@@ -1098,11 +1123,12 @@ pub async fn probe_hotkey_availability(
     app: AppHandle,
     state: State<'_, AppState>,
     combo: String,
+    action: Option<HotkeyAction>,
 ) -> Result<HotkeyProbeResult, IpcError> {
     let cfg = state.coordinator.current_config();
     let mut result = state
         .hotkeys
-        .probe_availability(&app, &combo, &cfg.hotkeys);
+        .probe_availability(&app, &combo, &cfg.hotkeys, action);
     if !result.available && !result.canonical.is_empty() {
         let canonical = result.canonical.clone();
         let owners = tauri::async_runtime::spawn_blocking(move || {
@@ -1265,9 +1291,9 @@ mod tests {
 
         let res1 = coord
             .patch_with_hooks(
-                &json!({ "opacity": { "defaultOpacityPercent": 5 } }),
+                &json!({ "opacity": { "defaultOpacityPercent": 1 } }),
                 |cfg| {
-                    assert_eq!(cfg.opacity.default_opacity_percent, 10);
+                    assert_eq!(cfg.opacity.default_opacity_percent, 3);
                     kernel_updates.fetch_add(1, Ordering::SeqCst);
                     Ok(())
                 },
@@ -1282,8 +1308,8 @@ mod tests {
             )
             .expect("opacity patch should succeed");
 
-        assert_eq!(res1.config.opacity.default_opacity_percent, 10);
-        assert_eq!(coord.current_config().opacity.default_opacity_percent, 10);
+        assert_eq!(res1.config.opacity.default_opacity_percent, 3);
+        assert_eq!(coord.current_config().opacity.default_opacity_percent, 3);
         assert_eq!(kernel_updates.load(Ordering::SeqCst), 1);
         assert_eq!(hotkey_rebinds.load(Ordering::SeqCst), 0);
         assert_eq!(autostart_syncs.load(Ordering::SeqCst), 0);
@@ -1365,12 +1391,39 @@ mod tests {
                     enabled: false,
                     exe_name: "notepad.exe".to_string(),
                     title_regex: Some("[unclosed".to_string()),
+                    topmost: Some(true),
                     ..SavedAppProfile::default()
                 },
                 |_| Ok(()),
             )
             .expect_err("invalid regex must fail");
         assert_eq!(bad_regex_err.code, "VALIDATION_ERROR");
+
+        let empty_rule_err = coord
+            .save_profile_with_hook(
+                SavedAppProfile {
+                    id: "p-empty".to_string(),
+                    exe_name: "notepad.exe".to_string(),
+                    ..SavedAppProfile::default()
+                },
+                |_| Ok(()),
+            )
+            .expect_err("profile without any active rule must fail");
+        assert_eq!(empty_rule_err.code, "VALIDATION_ERROR");
+
+        let disabled_toggles_err = coord
+            .save_profile_with_hook(
+                SavedAppProfile {
+                    id: "p-disabled-toggles".to_string(),
+                    exe_name: "notepad.exe".to_string(),
+                    acrylic_mode: Some(false),
+                    spotlight_enabled: Some(false),
+                    ..SavedAppProfile::default()
+                },
+                |_| Ok(()),
+            )
+            .expect_err("profile with only false acrylic/spotlight flags must fail");
+        assert_eq!(disabled_toggles_err.code, "VALIDATION_ERROR");
 
         let after_insert = coord
             .save_profile_with_hook(
@@ -1401,7 +1454,7 @@ mod tests {
         );
         assert_eq!(
             after_insert.app_rules.saved_profiles[0].opacity_percent,
-            Some(10)
+            Some(3)
         );
         assert_eq!(coord.saver().save_count(), 1);
 
@@ -1526,6 +1579,7 @@ mod tests {
                 SavedAppProfile {
                     id: "prof-fail".to_string(),
                     exe_name: "notepad.exe".to_string(),
+                    topmost: Some(true),
                     ..SavedAppProfile::default()
                 },
                 |_| kernel_err(),
@@ -1659,5 +1713,82 @@ mod tests {
         assert!(elevated_warnings.is_empty());
 
         coord.saver().shutdown_and_flush().expect("shutdown saver");
+    }
+
+    #[test]
+    fn coordinator_profile_clears_shader_effects_when_acrylic_enabled_and_accepts_filters() {
+        let temp = TempStoreDir::new("coord_profile_filters");
+        let store = temp.config_store();
+        let (initial, _) = store.load_or_recover().expect("seed initial config");
+        let initial_statuses = analyze_hotkeys_config(&initial.hotkeys);
+        let saver = DebouncedConfigSaver::new(store, Duration::from_millis(300));
+        let coord = ConfigCoordinator::new(Arc::new(initial), initial_statuses, saver);
+
+        let acrylic_saved = coord
+            .save_profile_with_hook(
+                SavedAppProfile {
+                    id: "prof-acrylic".to_string(),
+                    exe_name: "notepad.exe".to_string(),
+                    shader_effects: lumapane_core::WindowShaderEffects {
+                        smart_dark: true,
+                        paper_tint: true,
+                        ..lumapane_core::WindowShaderEffects::default()
+                    },
+                    acrylic_mode: Some(true),
+                    ..SavedAppProfile::default()
+                },
+                |_| Ok(()),
+            )
+            .expect("acrylic profile should clear shader effects and succeed");
+        assert_eq!(acrylic_saved.app_rules.saved_profiles.len(), 1);
+        assert_eq!(
+            acrylic_saved.app_rules.saved_profiles[0].acrylic_mode,
+            Some(true)
+        );
+        assert!(!acrylic_saved.app_rules.saved_profiles[0]
+            .shader_effects
+            .is_any_active());
+
+        let shader_spotlight_saved = coord
+            .save_profile_with_hook(
+                SavedAppProfile {
+                    id: "prof-shader-spot".to_string(),
+                    exe_name: "code.exe".to_string(),
+                    shader_effects: lumapane_core::WindowShaderEffects {
+                        smart_dark: true,
+                        monochrome: false,
+                        paper_tint: true,
+                        dimmer: true,
+                    },
+                    spotlight_enabled: Some(true),
+                    ..SavedAppProfile::default()
+                },
+                |_| Ok(()),
+            )
+            .expect("shader + spotlight profile should succeed");
+        assert_eq!(shader_spotlight_saved.app_rules.saved_profiles.len(), 2);
+        assert!(shader_spotlight_saved.app_rules.saved_profiles[1]
+            .shader_effects
+            .is_any_active());
+        assert_eq!(
+            shader_spotlight_saved.app_rules.saved_profiles[1].spotlight_enabled,
+            Some(true)
+        );
+
+        coord.saver().shutdown_and_flush().expect("shutdown saver");
+    }
+
+    #[test]
+    fn canonicalize_hotkeys_lenient_normalizes_wheel_modifier_only_and_preserves_invalid_standard() {
+        let mut cfg = HotkeysConfig {
+            wheel_opacity_coarse: "shift + alt".to_string(),
+            toggle_topmost: "Ctrl+Alt".to_string(),
+            ..HotkeysConfig::default()
+        };
+
+        let changed = canonicalize_hotkeys_lenient(&mut cfg);
+        assert!(changed);
+        assert_eq!(cfg.wheel_opacity_coarse, "Alt+Shift");
+        assert_eq!(cfg.toggle_topmost, "Ctrl+Alt");
     }
 }

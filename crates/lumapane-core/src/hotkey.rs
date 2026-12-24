@@ -4,22 +4,48 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::HotkeysConfig;
+use crate::config::{HotkeysConfig, WheelAdjustTarget, WheelPrecision};
 use crate::error::{CoreError, CoreResult};
 
-/// Enumeration of all 14 configurable global hotkey actions matching [`HotkeysConfig`].
+/// Enumeration of all configurable global hotkey actions matching [`HotkeysConfig`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HotkeyAction {
     ToggleTopmost,
     ToggleOpacity,
+    OpacityCoarseUp,
+    OpacityCoarseDown,
+    OpacityFineUp,
+    OpacityFineDown,
+    OpacityReset,
     ToggleClickThrough,
     TogglePip,
     TogglePipInteract,
     StartPipCrop,
     ToggleDark,
-    ToggleGlass,
+    #[serde(alias = "toggleGlass")]
+    TogglePaper,
+    ToggleMonochrome,
+    ToggleDimmer,
+    ToggleAcrylic,
+    ToggleSpotlight,
+    ToggleDesktopSpotlight,
+    TriggerSpotlightPulse,
+    ToggleAutoDimInactive,
     ToggleAnchor,
+    ApplyRememberedState,
+    WheelOpacityCoarse,
+    WheelOpacityFine,
+    WheelSpotlightSizeCoarse,
+    WheelSpotlightSizeFine,
+    WheelSpotlightDimCoarse,
+    WheelSpotlightDimFine,
+    WheelPaperWarmthCoarse,
+    WheelPaperWarmthFine,
+    WheelDimmerLevelCoarse,
+    WheelDimmerLevelFine,
+    WheelAcrylicOpacityCoarse,
+    WheelAcrylicOpacityFine,
     BatchShrinkAll,
     BatchMinimizeAllPip,
     BatchExitAllPip,
@@ -28,17 +54,42 @@ pub enum HotkeyAction {
 }
 
 impl HotkeyAction {
-    /// Complete ordered list of all 14 hotkey actions.
-    pub const ALL: [Self; 14] = [
+    /// Complete ordered list of all configurable hotkey actions.
+    pub const ALL: [Self; 39] = [
         Self::ToggleTopmost,
         Self::ToggleOpacity,
+        Self::OpacityCoarseUp,
+        Self::OpacityCoarseDown,
+        Self::OpacityFineUp,
+        Self::OpacityFineDown,
+        Self::OpacityReset,
         Self::ToggleClickThrough,
         Self::TogglePip,
         Self::TogglePipInteract,
         Self::StartPipCrop,
         Self::ToggleDark,
-        Self::ToggleGlass,
+        Self::TogglePaper,
+        Self::ToggleMonochrome,
+        Self::ToggleDimmer,
+        Self::ToggleAcrylic,
+        Self::ToggleSpotlight,
+        Self::ToggleDesktopSpotlight,
+        Self::TriggerSpotlightPulse,
+        Self::ToggleAutoDimInactive,
         Self::ToggleAnchor,
+        Self::ApplyRememberedState,
+        Self::WheelOpacityCoarse,
+        Self::WheelOpacityFine,
+        Self::WheelSpotlightSizeCoarse,
+        Self::WheelSpotlightSizeFine,
+        Self::WheelSpotlightDimCoarse,
+        Self::WheelSpotlightDimFine,
+        Self::WheelPaperWarmthCoarse,
+        Self::WheelPaperWarmthFine,
+        Self::WheelDimmerLevelCoarse,
+        Self::WheelDimmerLevelFine,
+        Self::WheelAcrylicOpacityCoarse,
+        Self::WheelAcrylicOpacityFine,
         Self::BatchShrinkAll,
         Self::BatchMinimizeAllPip,
         Self::BatchExitAllPip,
@@ -46,19 +97,91 @@ impl HotkeyAction {
         Self::BatchToggleAnchors,
     ];
 
+    /// Returns `(target, precision)` when this action activates a wheel adjustment session.
+    #[must_use]
+    pub const fn wheel_adjust_spec(self) -> Option<(WheelAdjustTarget, WheelPrecision)> {
+        match self {
+            Self::WheelOpacityCoarse => Some((WheelAdjustTarget::Opacity, WheelPrecision::Coarse)),
+            Self::WheelOpacityFine => Some((WheelAdjustTarget::Opacity, WheelPrecision::Fine)),
+            Self::WheelSpotlightSizeCoarse => {
+                Some((WheelAdjustTarget::SpotlightSize, WheelPrecision::Coarse))
+            }
+            Self::WheelSpotlightSizeFine => {
+                Some((WheelAdjustTarget::SpotlightSize, WheelPrecision::Fine))
+            }
+            Self::WheelSpotlightDimCoarse => {
+                Some((WheelAdjustTarget::SpotlightDim, WheelPrecision::Coarse))
+            }
+            Self::WheelSpotlightDimFine => {
+                Some((WheelAdjustTarget::SpotlightDim, WheelPrecision::Fine))
+            }
+            Self::WheelPaperWarmthCoarse => {
+                Some((WheelAdjustTarget::PaperWarmth, WheelPrecision::Coarse))
+            }
+            Self::WheelPaperWarmthFine => {
+                Some((WheelAdjustTarget::PaperWarmth, WheelPrecision::Fine))
+            }
+            Self::WheelDimmerLevelCoarse => {
+                Some((WheelAdjustTarget::DimmerLevel, WheelPrecision::Coarse))
+            }
+            Self::WheelDimmerLevelFine => {
+                Some((WheelAdjustTarget::DimmerLevel, WheelPrecision::Fine))
+            }
+            Self::WheelAcrylicOpacityCoarse => {
+                Some((WheelAdjustTarget::AcrylicOpacity, WheelPrecision::Coarse))
+            }
+            Self::WheelAcrylicOpacityFine => {
+                Some((WheelAdjustTarget::AcrylicOpacity, WheelPrecision::Fine))
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns `true` when this action permits modifier-only bindings (such as `Alt+Shift` or
+    /// `Ctrl+Alt`) for mouse-wheel continuous adjustment.
+    #[must_use]
+    pub const fn allows_modifier_only(self) -> bool {
+        self.wheel_adjust_spec().is_some()
+    }
+
     /// Reads the raw hotkey string bound to this action in [`HotkeysConfig`].
     #[must_use]
     pub fn get_from_config(self, cfg: &HotkeysConfig) -> &str {
         match self {
             Self::ToggleTopmost => &cfg.toggle_topmost,
             Self::ToggleOpacity => &cfg.toggle_opacity,
+            Self::OpacityCoarseUp => &cfg.opacity_coarse_up,
+            Self::OpacityCoarseDown => &cfg.opacity_coarse_down,
+            Self::OpacityFineUp => &cfg.opacity_fine_up,
+            Self::OpacityFineDown => &cfg.opacity_fine_down,
+            Self::OpacityReset => &cfg.opacity_reset,
             Self::ToggleClickThrough => &cfg.toggle_click_through,
             Self::TogglePip => &cfg.toggle_pip,
             Self::TogglePipInteract => &cfg.toggle_pip_interact,
             Self::StartPipCrop => &cfg.start_pip_crop,
             Self::ToggleDark => &cfg.toggle_dark,
-            Self::ToggleGlass => &cfg.toggle_glass,
+            Self::TogglePaper => &cfg.toggle_paper,
+            Self::ToggleMonochrome => &cfg.toggle_monochrome,
+            Self::ToggleDimmer => &cfg.toggle_dimmer,
+            Self::ToggleAcrylic => &cfg.toggle_acrylic,
+            Self::ToggleSpotlight => &cfg.toggle_spotlight,
+            Self::ToggleDesktopSpotlight => &cfg.toggle_desktop_spotlight,
+            Self::TriggerSpotlightPulse => &cfg.trigger_spotlight_pulse,
+            Self::ToggleAutoDimInactive => &cfg.toggle_auto_dim_inactive,
             Self::ToggleAnchor => &cfg.toggle_anchor,
+            Self::ApplyRememberedState => &cfg.apply_remembered_state,
+            Self::WheelOpacityCoarse => &cfg.wheel_opacity_coarse,
+            Self::WheelOpacityFine => &cfg.wheel_opacity_fine,
+            Self::WheelSpotlightSizeCoarse => &cfg.wheel_spotlight_size_coarse,
+            Self::WheelSpotlightSizeFine => &cfg.wheel_spotlight_size_fine,
+            Self::WheelSpotlightDimCoarse => &cfg.wheel_spotlight_dim_coarse,
+            Self::WheelSpotlightDimFine => &cfg.wheel_spotlight_dim_fine,
+            Self::WheelPaperWarmthCoarse => &cfg.wheel_paper_warmth_coarse,
+            Self::WheelPaperWarmthFine => &cfg.wheel_paper_warmth_fine,
+            Self::WheelDimmerLevelCoarse => &cfg.wheel_dimmer_level_coarse,
+            Self::WheelDimmerLevelFine => &cfg.wheel_dimmer_level_fine,
+            Self::WheelAcrylicOpacityCoarse => &cfg.wheel_acrylic_opacity_coarse,
+            Self::WheelAcrylicOpacityFine => &cfg.wheel_acrylic_opacity_fine,
             Self::BatchShrinkAll => &cfg.batch_shrink_all,
             Self::BatchMinimizeAllPip => &cfg.batch_minimize_all_pip,
             Self::BatchExitAllPip => &cfg.batch_exit_all_pip,
@@ -72,13 +195,38 @@ impl HotkeyAction {
         match self {
             Self::ToggleTopmost => cfg.toggle_topmost = value,
             Self::ToggleOpacity => cfg.toggle_opacity = value,
+            Self::OpacityCoarseUp => cfg.opacity_coarse_up = value,
+            Self::OpacityCoarseDown => cfg.opacity_coarse_down = value,
+            Self::OpacityFineUp => cfg.opacity_fine_up = value,
+            Self::OpacityFineDown => cfg.opacity_fine_down = value,
+            Self::OpacityReset => cfg.opacity_reset = value,
             Self::ToggleClickThrough => cfg.toggle_click_through = value,
             Self::TogglePip => cfg.toggle_pip = value,
             Self::TogglePipInteract => cfg.toggle_pip_interact = value,
             Self::StartPipCrop => cfg.start_pip_crop = value,
             Self::ToggleDark => cfg.toggle_dark = value,
-            Self::ToggleGlass => cfg.toggle_glass = value,
+            Self::TogglePaper => cfg.toggle_paper = value,
+            Self::ToggleMonochrome => cfg.toggle_monochrome = value,
+            Self::ToggleDimmer => cfg.toggle_dimmer = value,
+            Self::ToggleAcrylic => cfg.toggle_acrylic = value,
+            Self::ToggleSpotlight => cfg.toggle_spotlight = value,
+            Self::ToggleDesktopSpotlight => cfg.toggle_desktop_spotlight = value,
+            Self::TriggerSpotlightPulse => cfg.trigger_spotlight_pulse = value,
+            Self::ToggleAutoDimInactive => cfg.toggle_auto_dim_inactive = value,
             Self::ToggleAnchor => cfg.toggle_anchor = value,
+            Self::ApplyRememberedState => cfg.apply_remembered_state = value,
+            Self::WheelOpacityCoarse => cfg.wheel_opacity_coarse = value,
+            Self::WheelOpacityFine => cfg.wheel_opacity_fine = value,
+            Self::WheelSpotlightSizeCoarse => cfg.wheel_spotlight_size_coarse = value,
+            Self::WheelSpotlightSizeFine => cfg.wheel_spotlight_size_fine = value,
+            Self::WheelSpotlightDimCoarse => cfg.wheel_spotlight_dim_coarse = value,
+            Self::WheelSpotlightDimFine => cfg.wheel_spotlight_dim_fine = value,
+            Self::WheelPaperWarmthCoarse => cfg.wheel_paper_warmth_coarse = value,
+            Self::WheelPaperWarmthFine => cfg.wheel_paper_warmth_fine = value,
+            Self::WheelDimmerLevelCoarse => cfg.wheel_dimmer_level_coarse = value,
+            Self::WheelDimmerLevelFine => cfg.wheel_dimmer_level_fine = value,
+            Self::WheelAcrylicOpacityCoarse => cfg.wheel_acrylic_opacity_coarse = value,
+            Self::WheelAcrylicOpacityFine => cfg.wheel_acrylic_opacity_fine = value,
             Self::BatchShrinkAll => cfg.batch_shrink_all = value,
             Self::BatchMinimizeAllPip => cfg.batch_minimize_all_pip = value,
             Self::BatchExitAllPip => cfg.batch_exit_all_pip = value,
@@ -93,13 +241,38 @@ impl HotkeyAction {
         match self {
             Self::ToggleTopmost => "hotkeys.toggleTopmost",
             Self::ToggleOpacity => "hotkeys.toggleOpacity",
+            Self::OpacityCoarseUp => "hotkeys.opacityCoarseUp",
+            Self::OpacityCoarseDown => "hotkeys.opacityCoarseDown",
+            Self::OpacityFineUp => "hotkeys.opacityFineUp",
+            Self::OpacityFineDown => "hotkeys.opacityFineDown",
+            Self::OpacityReset => "hotkeys.opacityReset",
             Self::ToggleClickThrough => "hotkeys.toggleClickThrough",
             Self::TogglePip => "hotkeys.togglePip",
             Self::TogglePipInteract => "hotkeys.togglePipInteract",
             Self::StartPipCrop => "hotkeys.startPipCrop",
             Self::ToggleDark => "hotkeys.toggleDark",
-            Self::ToggleGlass => "hotkeys.toggleGlass",
+            Self::TogglePaper => "hotkeys.togglePaper",
+            Self::ToggleMonochrome => "hotkeys.toggleMonochrome",
+            Self::ToggleDimmer => "hotkeys.toggleDimmer",
+            Self::ToggleAcrylic => "hotkeys.toggleAcrylic",
+            Self::ToggleSpotlight => "hotkeys.toggleSpotlight",
+            Self::ToggleDesktopSpotlight => "hotkeys.toggleDesktopSpotlight",
+            Self::TriggerSpotlightPulse => "hotkeys.triggerSpotlightPulse",
+            Self::ToggleAutoDimInactive => "hotkeys.toggleAutoDimInactive",
             Self::ToggleAnchor => "hotkeys.toggleAnchor",
+            Self::ApplyRememberedState => "hotkeys.applyRememberedState",
+            Self::WheelOpacityCoarse => "hotkeys.wheelOpacityCoarse",
+            Self::WheelOpacityFine => "hotkeys.wheelOpacityFine",
+            Self::WheelSpotlightSizeCoarse => "hotkeys.wheelSpotlightSizeCoarse",
+            Self::WheelSpotlightSizeFine => "hotkeys.wheelSpotlightSizeFine",
+            Self::WheelSpotlightDimCoarse => "hotkeys.wheelSpotlightDimCoarse",
+            Self::WheelSpotlightDimFine => "hotkeys.wheelSpotlightDimFine",
+            Self::WheelPaperWarmthCoarse => "hotkeys.wheelPaperWarmthCoarse",
+            Self::WheelPaperWarmthFine => "hotkeys.wheelPaperWarmthFine",
+            Self::WheelDimmerLevelCoarse => "hotkeys.wheelDimmerLevelCoarse",
+            Self::WheelDimmerLevelFine => "hotkeys.wheelDimmerLevelFine",
+            Self::WheelAcrylicOpacityCoarse => "hotkeys.wheelAcrylicOpacityCoarse",
+            Self::WheelAcrylicOpacityFine => "hotkeys.wheelAcrylicOpacityFine",
             Self::BatchShrinkAll => "hotkeys.batchShrinkAll",
             Self::BatchMinimizeAllPip => "hotkeys.batchMinimizeAllPip",
             Self::BatchExitAllPip => "hotkeys.batchExitAllPip",
@@ -113,14 +286,39 @@ impl HotkeyAction {
     pub const fn label_zh(self) -> &'static str {
         match self {
             Self::ToggleTopmost => "切换窗口置顶",
-            Self::ToggleOpacity => "切换窗口透明度",
+            Self::ToggleOpacity => "切换预设透明度",
+            Self::OpacityCoarseUp => "提高不透明度（粗调）",
+            Self::OpacityCoarseDown => "降低不透明度（粗调）",
+            Self::OpacityFineUp => "提高不透明度（细调）",
+            Self::OpacityFineDown => "降低不透明度（细调）",
+            Self::OpacityReset => "恢复 100% 清晰",
             Self::ToggleClickThrough => "切换点击穿透",
             Self::TogglePip => "切换画中画",
             Self::TogglePipInteract => "切换画中画交互模式",
             Self::StartPipCrop => "启动画中画区域裁剪",
-            Self::ToggleDark => "切换智能暗黑模式",
-            Self::ToggleGlass => "切换毛玻璃滤镜",
+            Self::ToggleDark => "切换智能暗黑",
+            Self::TogglePaper => "切换护眼纸感阅读",
+            Self::ToggleMonochrome => "切换墨水屏灰度",
+            Self::ToggleDimmer => "切换单窗降亮度",
+            Self::ToggleAcrylic => "切换半透磨砂背景",
+            Self::ToggleSpotlight => "切换单窗聚光灯",
+            Self::ToggleDesktopSpotlight => "切换全局桌面聚光灯",
+            Self::TriggerSpotlightPulse => "触发聚光灯脉冲定位",
+            Self::ToggleAutoDimInactive => "切换自动压暗非活动窗",
             Self::ToggleAnchor => "切换窗口悬浮锚点",
+            Self::ApplyRememberedState => "恢复此应用上次配置",
+            Self::WheelOpacityCoarse => "滚轮调节透明度（粗调）",
+            Self::WheelOpacityFine => "滚轮调节透明度（细调）",
+            Self::WheelSpotlightSizeCoarse => "滚轮调节聚光灯大小（粗调）",
+            Self::WheelSpotlightSizeFine => "滚轮调节聚光灯大小（细调）",
+            Self::WheelSpotlightDimCoarse => "滚轮调节聚光灯压暗（粗调）",
+            Self::WheelSpotlightDimFine => "滚轮调节聚光灯压暗（细调）",
+            Self::WheelPaperWarmthCoarse => "滚轮调节纸感暖度（粗调）",
+            Self::WheelPaperWarmthFine => "滚轮调节纸感暖度（细调）",
+            Self::WheelDimmerLevelCoarse => "滚轮调节单窗降亮（粗调）",
+            Self::WheelDimmerLevelFine => "滚轮调节单窗降亮（细调）",
+            Self::WheelAcrylicOpacityCoarse => "滚轮调节磨砂透明（粗调）",
+            Self::WheelAcrylicOpacityFine => "滚轮调节磨砂透明（细调）",
             Self::BatchShrinkAll => "一键收缩全部窗口",
             Self::BatchMinimizeAllPip => "一键最小化全部画中画",
             Self::BatchExitAllPip => "一键退出全部画中画",
@@ -157,6 +355,14 @@ pub struct ParsedHotkey {
     pub canonical: String,
 }
 
+impl ParsedHotkey {
+    /// Returns `true` when this binding consists solely of modifier keys without a primary key.
+    #[must_use]
+    pub fn is_modifier_only(&self) -> bool {
+        self.key.is_empty() && !self.modifiers.is_empty()
+    }
+}
+
 /// Runtime or static analysis status of a single hotkey action slot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
@@ -185,6 +391,26 @@ pub enum HotkeyBindState {
 ///
 /// An empty or whitespace-only string represents a disabled binding and returns `Ok(None)`.
 pub fn parse_and_normalize_hotkey(raw: &str) -> CoreResult<Option<ParsedHotkey>> {
+    parse_and_normalize_hotkey_with_options(raw, false)
+}
+
+/// Parses and normalizes a raw hotkey combination string according to the rules of `action`.
+///
+/// Wheel-adjust actions permit pure modifier-only bindings (e.g. `Alt+Shift`, `Ctrl+Alt`, `Alt`),
+/// while standard toggle/macro actions require a non-modifier primary key.
+pub fn parse_and_normalize_hotkey_for_action(
+    action: HotkeyAction,
+    raw: &str,
+) -> CoreResult<Option<ParsedHotkey>> {
+    parse_and_normalize_hotkey_with_options(raw, action.allows_modifier_only())
+}
+
+/// Parses and normalizes a raw hotkey combination string, optionally permitting pure modifier-only
+/// chords (`allow_modifier_only = true`).
+pub fn parse_and_normalize_hotkey_with_options(
+    raw: &str,
+    allow_modifier_only: bool,
+) -> CoreResult<Option<ParsedHotkey>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(None);
@@ -245,11 +471,17 @@ pub fn parse_and_normalize_hotkey(raw: &str) -> CoreResult<Option<ParsedHotkey>>
         }
     }
 
-    let key = primary_key.ok_or_else(|| {
-        hotkey_validation_error(format!("快捷键 \"{trimmed}\" 缺少主键，仅包含修饰键"))
-    })?;
+    let key = match primary_key {
+        Some(k) => k,
+        None if allow_modifier_only && !modifiers.is_empty() => String::new(),
+        None => {
+            return Err(hotkey_validation_error(format!(
+                "快捷键 \"{trimmed}\" 缺少主键，仅包含修饰键"
+            )));
+        }
+    };
 
-    if modifiers.is_empty() && !is_function_key(&key) {
+    if !key.is_empty() && modifiers.is_empty() && !is_function_key(&key) {
         return Err(hotkey_validation_error(format!(
             "快捷键 \"{trimmed}\" 必须至少包含一个修饰键（Ctrl/Alt/Shift/Win），或使用 F1–F24 功能键，避免拦截正常输入"
         )));
@@ -263,7 +495,7 @@ pub fn parse_and_normalize_hotkey(raw: &str) -> CoreResult<Option<ParsedHotkey>>
     }))
 }
 
-/// Analyzes all 14 hotkey slots in [`HotkeysConfig`], reporting bound, disabled, invalid,
+/// Analyzes all hotkey slots in [`HotkeysConfig`], reporting bound, disabled, invalid,
 /// and internal duplicate conflict states.
 #[must_use]
 pub fn analyze_hotkeys_config(cfg: &HotkeysConfig) -> BTreeMap<HotkeyAction, HotkeyBindState> {
@@ -273,7 +505,7 @@ pub fn analyze_hotkeys_config(cfg: &HotkeysConfig) -> BTreeMap<HotkeyAction, Hot
 
     for action in HotkeyAction::ALL {
         let raw = action.get_from_config(cfg);
-        match parse_and_normalize_hotkey(raw) {
+        match parse_and_normalize_hotkey_for_action(action, raw) {
             Ok(None) => {
                 result.insert(action, HotkeyBindState::Disabled);
             }
@@ -344,7 +576,7 @@ pub fn normalize_hotkeys_config(cfg: &mut HotkeysConfig) -> CoreResult<()> {
 
     for action in HotkeyAction::ALL {
         let raw = action.get_from_config(cfg);
-        match parse_and_normalize_hotkey(raw) {
+        match parse_and_normalize_hotkey_for_action(action, raw) {
             Ok(None) => normalized_values.push((action, String::new())),
             Ok(Some(parsed)) => normalized_values.push((action, parsed.canonical)),
             Err(CoreError::Validation { message, .. }) => {
@@ -488,7 +720,9 @@ fn format_canonical(modifiers: HotkeyModifiers, key: &str) -> String {
     if modifiers.win {
         parts.push("Win");
     }
-    parts.push(key);
+    if !key.is_empty() {
+        parts.push(key);
+    }
     parts.join("+")
 }
 

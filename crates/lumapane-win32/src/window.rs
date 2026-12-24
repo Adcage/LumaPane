@@ -3,19 +3,24 @@
 
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use lumapane_core::{normalize_exe_name, HwndId, RectI32};
-use windows::core::{s, w, PWSTR};
+use windows::core::{s, w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, BOOL, ERROR_INSUFFICIENT_BUFFER, HANDLE, LPARAM, RECT,
 };
 use windows::Win32::Graphics::Dwm::{
-    DwmGetWindowAttribute, DWMWA_CAPTION_BUTTON_BOUNDS, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUNDSMALL,
-    DWM_WINDOW_CORNER_PREFERENCE,
+    DwmGetColorizationColor, DwmGetWindowAttribute, DWMWA_CAPTION_BUTTON_BOUNDS, DWMWA_CLOAKED,
+    DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    DWMWCP_ROUNDSMALL, DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
+    REG_DWORD, REG_VALUE_TYPE,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -640,9 +645,145 @@ pub fn show_tray_balloon_notification(title: &str, body: &str) {
         });
 }
 
+/// Active Windows theme preference and accent color snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemAppearance {
+    /// `true` when Windows Apps theme is dark (`AppsUseLightTheme == 0`).
+    pub apps_dark_mode: bool,
+    /// Active Windows theme accent color as `(R, G, B)`.
+    pub accent_rgb: (u8, u8, u8),
+}
+
+/// Fallback Windows accent blue used when registry and DWM color queries are unavailable.
+pub const DEFAULT_ACCENT_RGB: (u8, u8, u8) = (0x1D, 0x4E, 0xD8);
+
+impl Default for SystemAppearance {
+    fn default() -> Self {
+        Self {
+            apps_dark_mode: true,
+            accent_rgb: DEFAULT_ACCENT_RGB,
+        }
+    }
+}
+
+const SYSTEM_APPEARANCE_CACHE_TTL: Duration = Duration::from_secs(2);
+static SYSTEM_APPEARANCE_CACHE: OnceLock<Mutex<Option<(Instant, SystemAppearance)>>> =
+    OnceLock::new();
+
+#[must_use]
+fn parse_abgr_dword_rgb(abgr: u32) -> (u8, u8, u8) {
+    let r = (abgr & 0xFF) as u8;
+    let g = ((abgr >> 8) & 0xFF) as u8;
+    let b = ((abgr >> 16) & 0xFF) as u8;
+    (r, g, b)
+}
+
+#[must_use]
+fn parse_argb_dword_rgb(argb: u32) -> (u8, u8, u8) {
+    let r = ((argb >> 16) & 0xFF) as u8;
+    let g = ((argb >> 8) & 0xFF) as u8;
+    let b = (argb & 0xFF) as u8;
+    (r, g, b)
+}
+
+fn read_hkcu_dword(subkey: PCWSTR, value_name: PCWSTR) -> Option<u32> {
+    let mut hkey = HKEY::default();
+    let open_status =
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_QUERY_VALUE, &mut hkey) };
+    if open_status.is_err() || hkey.is_invalid() {
+        return None;
+    }
+
+    let mut value_type = REG_VALUE_TYPE(0);
+    let mut data: u32 = 0;
+    let mut data_len = size_of::<u32>() as u32;
+    let query_status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_name,
+            None,
+            Some(&mut value_type),
+            Some((&mut data as *mut u32).cast::<u8>()),
+            Some(&mut data_len),
+        )
+    };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+
+    if query_status.is_ok() && value_type == REG_DWORD && data_len as usize == size_of::<u32>() {
+        Some(data)
+    } else {
+        None
+    }
+}
+
+/// Directly queries Windows dark/light app theme (`AppsUseLightTheme`) and system accent color.
+#[must_use]
+pub fn query_system_appearance() -> SystemAppearance {
+    let apps_dark_mode = read_hkcu_dword(
+        w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+        w!("AppsUseLightTheme"),
+    )
+    .map(|v| v == 0)
+    .unwrap_or(true);
+
+    let accent_rgb = read_hkcu_dword(
+        w!(r"Software\Microsoft\Windows\DWM"),
+        w!("AccentColor"),
+    )
+    .map(parse_abgr_dword_rgb)
+    .or_else(|| {
+        let mut colorization: u32 = 0;
+        let mut opaque_blend = BOOL(0);
+        unsafe { DwmGetColorizationColor(&mut colorization, &mut opaque_blend) }
+            .ok()
+            .map(|()| parse_argb_dword_rgb(colorization))
+    })
+    .unwrap_or(DEFAULT_ACCENT_RGB);
+
+    SystemAppearance {
+        apps_dark_mode,
+        accent_rgb,
+    }
+}
+
+/// Returns [`query_system_appearance`] with a short 2-second TTL cache so 60 FPS overlay
+/// redraw loops do not hit the registry on every tick.
+#[must_use]
+pub fn query_system_appearance_cached() -> SystemAppearance {
+    let cache = SYSTEM_APPEARANCE_CACHE.get_or_init(|| Mutex::new(None));
+    let now = Instant::now();
+    if let Ok(mut guard) = cache.lock() {
+        if let Some((fetched_at, cached)) = *guard {
+            if now.saturating_duration_since(fetched_at) < SYSTEM_APPEARANCE_CACHE_TTL {
+                return cached;
+            }
+        }
+        let fresh = query_system_appearance();
+        *guard = Some((now, fresh));
+        fresh
+    } else {
+        query_system_appearance()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_accent_dword_parsers_decode_abgr_and_argb_accurately() {
+        assert_eq!(parse_abgr_dword_rgb(0xFF_D8_4E_1D), (0x1D, 0x4E, 0xD8));
+        assert_eq!(parse_argb_dword_rgb(0xFF_1D_4E_D8), (0x1D, 0x4E, 0xD8));
+    }
+
+    #[test]
+    fn query_system_appearance_returns_valid_snapshot() {
+        let a = query_system_appearance();
+        let b = query_system_appearance_cached();
+        assert_eq!(a.apps_dark_mode, b.apps_dark_mode);
+    }
 
     #[test]
     fn blacklisted_classes_cover_shell_and_lumapane_overlays() {

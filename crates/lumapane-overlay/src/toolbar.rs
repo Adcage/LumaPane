@@ -4,20 +4,26 @@
 //! Enforces zero foreground focus theft (`WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
 //! WS_EX_TOPMOST` and `WM_MOUSEACTIVATE -> MA_NOACTIVATE`), three title-bar trigger modes
 //! (`TopEdgeClick`, `CenterArrow`, and `MinimizeButton`), resize-border-tolerant top-edge probing,
-//! click-through ghost-window rescue, three frosted palettes (`Dark`, `Light`, `Accent`),
-//! Direct2D vector icons, and interactive secondary controls for `Opacity`, `Pip`, and `Glass`.
+//! click-through ghost-window rescue, four frosted palettes (`System`, `Dark`, `Light`, live Windows
+//! `Accent`), customizable pull-down cue opacity & chevron color, Direct2D vector icons, and
+//! interactive secondary controls for `Opacity`, `Pip`, `Filters`, and `Spotlight`.
 
 use lumapane_core::{
-    AppConfig, CompiledAppRules, HwndId, RectI32, ToolbarButtonId, ToolbarTheme,
-    ToolbarTriggerMode, WindowAction, GLASS_BLUR_MAX_PX, GLASS_BLUR_MIN_PX,
+    parse_hex_rgb, AppConfig, CompiledAppRules, HoverToolbarConfig, HwndId, RectI32,
+    SpotlightScope, SpotlightShape, ToolbarButtonId, ToolbarTheme, ToolbarTriggerMode,
+    WindowAction, WindowFilterToggleKind, WindowShaderEffects, ACRYLIC_OPACITY_MAX_PERCENT,
+    ACRYLIC_OPACITY_MIN_PERCENT, OPACITY_MAX_PERCENT, OPACITY_MIN_PERCENT, PAPER_WARMTH_MAX,
+    PAPER_WARMTH_MIN, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX, SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+    SPOTLIGHT_DIM_OPACITY_MAX_PERCENT, SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
 };
 use lumapane_win32::{
     alpha_to_percent, get_caption_minimize_rect, get_dpi_for_hwnd, get_extended_frame_bounds,
     get_monitor_bounds_for_hwnd, get_virtual_screen_bounds, get_window_class_name,
     get_window_process_info, get_window_rect_raw, hwnd_from_id, id_from_hwnd,
     is_shell_or_system_blacklisted_class, is_valid_window, is_window_cloaked, is_window_maximized,
-    is_window_minimized, is_window_visible, percent_to_alpha, scale_dip_to_px, scale_dip_to_px_f32,
-    Win32Error, Win32Result, WindowStateRegistry,
+    is_window_minimized, is_window_visible, percent_to_alpha, query_system_appearance_cached,
+    scale_dip_to_px, scale_dip_to_px_f32, SystemAppearance, Win32Error, Win32Result,
+    WindowStateRegistry,
 };
 use tracing::{debug, trace};
 use windows::Win32::Foundation::{HWND, POINT};
@@ -127,8 +133,18 @@ pub enum ToolbarCommand {
     },
     /// Updates global Picture-in-Picture `hide_original_window` preference.
     SetPipHideOriginal(bool),
-    /// Updates global frosted-glass blur radius (`0.0..=60.0` px).
-    SetGlassBlurRadius(f32),
+    /// Updates global paper tint warmth (`0..=100`).
+    SetPaperWarmth(u8),
+    /// Updates global true-acrylic host opacity percentage (`35..=95`).
+    SetAcrylicOpacity(u8),
+    /// Updates global Focus Spotlight scope (`Window` / `Desktop`).
+    SetSpotlightScope(SpotlightScope),
+    /// Updates global Focus Spotlight shape (`Circle` / `ReadingRuler` / `WindowCutout`).
+    SetSpotlightShape(SpotlightShape),
+    /// Updates global Focus Spotlight circle radius (`60..=320` px).
+    SetSpotlightCircleRadius(u32),
+    /// Updates global Focus Spotlight dim opacity percentage (`20..=88`).
+    SetSpotlightDimOpacity(u8),
 }
 
 /// Secondary interactive sub-panel category mounted below the main hover toolbar capsule.
@@ -138,8 +154,11 @@ pub enum ToolbarSubPanelKind {
     Opacity,
     /// Picture-in-Picture quick controls (`StartCrop`, `ToggleInteract`, `ToggleHideOriginal`).
     Pip,
-    /// Frosted-glass Gaussian blur radius slider (`0.0..=60.0` px).
-    Glass,
+    /// Multi-select shader filters (`SmartDark`, `Monochrome`, `PaperTint`, `Dimmer`), exclusive
+    /// `Acrylic` toggle, and live `PaperWarmth` / `AcrylicOpacity` slider.
+    Filters,
+    /// Focus Spotlight scope, shape, circle radius (`60..=320 px`), and dim opacity (`20..=88%`).
+    Spotlight,
 }
 
 impl ToolbarSubPanelKind {
@@ -149,8 +168,9 @@ impl ToolbarSubPanelKind {
         match button {
             ToolbarButtonId::Opacity => Some(Self::Opacity),
             ToolbarButtonId::Pip => Some(Self::Pip),
-            ToolbarButtonId::Glass => Some(Self::Glass),
-            ToolbarButtonId::Dark | ToolbarButtonId::Topmost | ToolbarButtonId::Anchor => None,
+            ToolbarButtonId::Dark => Some(Self::Filters),
+            ToolbarButtonId::Spotlight => Some(Self::Spotlight),
+            ToolbarButtonId::Topmost | ToolbarButtonId::Anchor => None,
         }
     }
 
@@ -160,7 +180,8 @@ impl ToolbarSubPanelKind {
         match self {
             Self::Opacity => ToolbarButtonId::Opacity,
             Self::Pip => ToolbarButtonId::Pip,
-            Self::Glass => ToolbarButtonId::Glass,
+            Self::Filters => ToolbarButtonId::Dark,
+            Self::Spotlight => ToolbarButtonId::Spotlight,
         }
     }
 }
@@ -176,6 +197,26 @@ pub enum PipSubPanelItem {
     ToggleHideOriginal,
 }
 
+/// Clickable toggle items inside the [`ToolbarSubPanelKind::Filters`] sub-panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FilterSubPanelItem {
+    SmartDark,
+    Monochrome,
+    PaperTint,
+    Dimmer,
+    Acrylic,
+}
+
+/// Clickable scope/shape buttons inside the [`ToolbarSubPanelKind::Spotlight`] sub-panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpotlightSubPanelItem {
+    ScopeWindow,
+    ScopeDesktop,
+    ShapeCircle,
+    ShapeReadingRuler,
+    ShapeWindowCutout,
+}
+
 /// Live per-window overlay subsystem flags combined with [`WindowStateRegistry`] state.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct OverlayFeatureFlags {
@@ -183,16 +224,28 @@ pub struct OverlayFeatureFlags {
     pub pip_active: bool,
     /// Whether interactive input forwarding is active on this window's PiP preview.
     pub pip_interact: bool,
-    /// Whether dark-mode shader overlay is active on this target window.
-    pub dark_active: bool,
-    /// Whether frosted-glass shader overlay is active on this target window.
-    pub glass_active: bool,
+    /// Active Layer 1A composite shader effects on this target window.
+    pub shader_effects: WindowShaderEffects,
+    /// Whether Layer 1B True Acrylic is active on this target window.
+    pub acrylic_active: bool,
+    /// Whether per-window Focus Spotlight is active on this target window.
+    pub spotlight_active: bool,
     /// Whether a desktop floating anchor is active for this target window.
     pub anchor_active: bool,
     /// Live override for `pip.hide_original_window` before host config roundtrip completes.
     pub pip_hide_original_override: Option<bool>,
-    /// Live override for `filters.glass_blur_radius` (`2.0..=48.0` px) before host config roundtrip completes.
-    pub glass_blur_override: Option<f32>,
+    /// Live override for `filters.paper_warmth` before host config roundtrip completes.
+    pub paper_warmth_override: Option<u8>,
+    /// Live override for `filters.acrylic_opacity_percent` before host config roundtrip completes.
+    pub acrylic_opacity_override: Option<u8>,
+    /// Live override for `spotlight.default_scope` before host config roundtrip completes.
+    pub spotlight_scope_override: Option<SpotlightScope>,
+    /// Live override for `spotlight.default_shape` before host config roundtrip completes.
+    pub spotlight_shape_override: Option<SpotlightShape>,
+    /// Live override for `spotlight.circle_radius_px` before host config roundtrip completes.
+    pub spotlight_radius_override: Option<u32>,
+    /// Live override for `spotlight.dim_opacity_percent` before host config roundtrip completes.
+    pub spotlight_dim_opacity_override: Option<u8>,
 }
 
 /// Aggregated live status of the hovered target window rendered by [`HoverToolbarOverlay`].
@@ -208,16 +261,28 @@ pub struct ToolbarTargetState {
     pub pip_active: bool,
     /// Whether interactive mode is active for the target window's PiP session.
     pub pip_interact: bool,
-    /// Whether dark-mode filter is active on the target window.
-    pub dark_active: bool,
-    /// Whether frosted-glass filter is active on the target window.
-    pub glass_active: bool,
+    /// Active Layer 1A composite shader effects on the target window.
+    pub shader_effects: WindowShaderEffects,
+    /// Whether Layer 1B True Acrylic is active on the target window.
+    pub acrylic_active: bool,
+    /// Whether per-window Focus Spotlight is active on the target window.
+    pub spotlight_active: bool,
     /// Whether a desktop anchor is active for the target window.
     pub anchor_active: bool,
     /// Current `pip.hide_original_window` configuration flag.
     pub pip_hide_original: bool,
-    /// Current `filters.glass_blur_radius` (`0.0..=60.0` px).
-    pub glass_blur_radius: f32,
+    /// Current `filters.paper_warmth` (`0..=100`).
+    pub paper_warmth: u8,
+    /// Current `filters.acrylic_opacity_percent` (`35..=95`).
+    pub acrylic_opacity_percent: u8,
+    /// Current `spotlight.default_scope`.
+    pub spotlight_scope: SpotlightScope,
+    /// Current `spotlight.default_shape`.
+    pub spotlight_shape: SpotlightShape,
+    /// Current `spotlight.circle_radius_px` (`60..=320`).
+    pub spotlight_circle_radius_px: u32,
+    /// Current `spotlight.dim_opacity_percent` (`20..=88`).
+    pub spotlight_dim_opacity_percent: u8,
 }
 
 impl Default for ToolbarTargetState {
@@ -228,11 +293,17 @@ impl Default for ToolbarTargetState {
             click_through: false,
             pip_active: false,
             pip_interact: false,
-            dark_active: false,
-            glass_active: false,
+            shader_effects: WindowShaderEffects::default(),
+            acrylic_active: false,
+            spotlight_active: false,
             anchor_active: false,
             pip_hide_original: true,
-            glass_blur_radius: 18.0,
+            paper_warmth: 40,
+            acrylic_opacity_percent: 78,
+            spotlight_scope: SpotlightScope::Window,
+            spotlight_shape: SpotlightShape::Circle,
+            spotlight_circle_radius_px: 150,
+            spotlight_dim_opacity_percent: 60,
         }
     }
 }
@@ -257,20 +328,46 @@ impl ToolbarTargetState {
         });
         let click_through = entry.is_some_and(|e| e.click_through);
         let pip_active = overlays.pip_active || entry.is_some_and(|e| e.pip_hidden_active);
-        let dark_active = overlays.dark_active || entry.is_some_and(|e| e.dark_mode);
-        let glass_active = overlays.glass_active || entry.is_some_and(|e| e.glass_mode);
-        let anchor_active = overlays.anchor_active || entry.is_some_and(|e| e.manual_anchor);
-        let raw_blur = overlays
-            .glass_blur_override
-            .unwrap_or(config.filters.glass_blur_radius);
-        let glass_blur_radius = if raw_blur.is_finite() {
-            raw_blur.clamp(GLASS_BLUR_MIN_PX, GLASS_BLUR_MAX_PX)
+        let shader_effects = if overlays.shader_effects.is_any_active() {
+            overlays.shader_effects
         } else {
-            18.0
+            entry.map_or_else(WindowShaderEffects::default, |e| e.shader_effects)
         };
+        let acrylic_active = overlays.acrylic_active || entry.is_some_and(|e| e.acrylic_mode);
+        let spotlight_active =
+            overlays.spotlight_active || entry.is_some_and(|e| e.spotlight_enabled);
+        let anchor_active = overlays.anchor_active || entry.is_some_and(|e| e.manual_anchor);
         let pip_hide_original = overlays
             .pip_hide_original_override
             .unwrap_or(config.pip.hide_original_window);
+        let paper_warmth = overlays
+            .paper_warmth_override
+            .unwrap_or(config.filters.paper_warmth)
+            .clamp(PAPER_WARMTH_MIN, PAPER_WARMTH_MAX);
+        let acrylic_opacity_percent = overlays
+            .acrylic_opacity_override
+            .unwrap_or(config.filters.acrylic_opacity_percent)
+            .clamp(ACRYLIC_OPACITY_MIN_PERCENT, ACRYLIC_OPACITY_MAX_PERCENT);
+        let spotlight_scope = overlays
+            .spotlight_scope_override
+            .unwrap_or(config.spotlight.default_scope);
+        let spotlight_shape = overlays
+            .spotlight_shape_override
+            .unwrap_or(config.spotlight.default_shape);
+        let spotlight_circle_radius_px = overlays
+            .spotlight_radius_override
+            .unwrap_or(config.spotlight.circle_radius_px)
+            .clamp(
+                SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+                SPOTLIGHT_CIRCLE_RADIUS_MAX_PX,
+            );
+        let spotlight_dim_opacity_percent = overlays
+            .spotlight_dim_opacity_override
+            .unwrap_or(config.spotlight.dim_opacity_percent)
+            .clamp(
+                SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
+                SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+            );
 
         Self {
             topmost,
@@ -278,11 +375,17 @@ impl ToolbarTargetState {
             click_through,
             pip_active,
             pip_interact: overlays.pip_interact,
-            dark_active,
-            glass_active,
+            shader_effects,
+            acrylic_active,
+            spotlight_active,
             anchor_active,
             pip_hide_original,
-            glass_blur_radius,
+            paper_warmth,
+            acrylic_opacity_percent,
+            spotlight_scope,
+            spotlight_shape,
+            spotlight_circle_radius_px,
+            spotlight_dim_opacity_percent,
         }
     }
 
@@ -291,10 +394,10 @@ impl ToolbarTargetState {
     pub const fn is_button_active(&self, button: ToolbarButtonId) -> bool {
         match button {
             ToolbarButtonId::Pip => self.pip_active,
-            ToolbarButtonId::Dark => self.dark_active,
+            ToolbarButtonId::Dark => self.shader_effects.is_any_active() || self.acrylic_active,
             ToolbarButtonId::Topmost => self.topmost,
             ToolbarButtonId::Anchor => self.anchor_active,
-            ToolbarButtonId::Glass => self.glass_active,
+            ToolbarButtonId::Spotlight => self.spotlight_active,
             ToolbarButtonId::Opacity => self.opacity_percent < 100 || self.click_through,
         }
     }
@@ -427,12 +530,17 @@ impl CapsuleLayout {
 enum SubPanelDiscreteControl {
     OpacityClickThrough,
     PipItem(PipSubPanelItem),
+    FilterItem(FilterSubPanelItem),
+    SpotlightItem(SpotlightSubPanelItem),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SliderDragKind {
     Opacity,
-    GlassBlur,
+    PaperWarmth,
+    AcrylicOpacity,
+    SpotlightRadius,
+    SpotlightDimOpacity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,11 +557,31 @@ enum SubPanelControls {
         interact_row_client: RectI32,
         hide_orig_row_client: RectI32,
     },
-    Glass {
-        header_label_client: RectI32,
-        header_value_client: RectI32,
+    Filters {
+        smart_dark_chip: RectI32,
+        monochrome_chip: RectI32,
+        paper_tint_chip: RectI32,
+        dimmer_chip: RectI32,
+        acrylic_row: RectI32,
+        slider_label_client: RectI32,
+        slider_value_client: RectI32,
         slider_hit_client: RectI32,
         track_client: RectI32,
+    },
+    Spotlight {
+        scope_window_chip: RectI32,
+        scope_desktop_chip: RectI32,
+        shape_circle_chip: RectI32,
+        shape_ruler_chip: RectI32,
+        shape_cutout_chip: RectI32,
+        radius_label_client: RectI32,
+        radius_value_client: RectI32,
+        radius_hit_client: RectI32,
+        radius_track_client: RectI32,
+        dim_label_client: RectI32,
+        dim_value_client: RectI32,
+        dim_hit_client: RectI32,
+        dim_track_client: RectI32,
     },
 }
 
@@ -479,24 +607,84 @@ impl SubPanelLayout {
     fn slider_track_client(&self) -> Option<RectI32> {
         match &self.controls {
             SubPanelControls::Opacity { track_client, .. }
-            | SubPanelControls::Glass { track_client, .. } => Some(*track_client),
+            | SubPanelControls::Filters { track_client, .. } => Some(*track_client),
+            SubPanelControls::Spotlight {
+                radius_track_client, ..
+            } => Some(*radius_track_client),
             SubPanelControls::Pip { .. } => None,
         }
     }
 
-    fn slider_hit_client(&self) -> Option<(SliderDragKind, RectI32, RectI32)> {
+    fn hit_test_slider_client(
+        &self,
+        x: i32,
+        y: i32,
+        state: &ToolbarTargetState,
+    ) -> Option<(SliderDragKind, RectI32)> {
         match &self.controls {
             SubPanelControls::Opacity {
                 slider_hit_client,
                 track_client,
                 ..
-            } => Some((SliderDragKind::Opacity, *slider_hit_client, *track_client)),
-            SubPanelControls::Glass {
+            } => slider_hit_client
+                .contains_point(x, y)
+                .then_some((SliderDragKind::Opacity, *track_client)),
+            SubPanelControls::Filters {
                 slider_hit_client,
                 track_client,
                 ..
-            } => Some((SliderDragKind::GlassBlur, *slider_hit_client, *track_client)),
+            } => {
+                if !slider_hit_client.contains_point(x, y) {
+                    return None;
+                }
+                let kind = if state.acrylic_active {
+                    SliderDragKind::AcrylicOpacity
+                } else {
+                    SliderDragKind::PaperWarmth
+                };
+                Some((kind, *track_client))
+            }
+            SubPanelControls::Spotlight {
+                radius_hit_client,
+                radius_track_client,
+                dim_hit_client,
+                dim_track_client,
+                ..
+            } => {
+                if radius_hit_client.contains_point(x, y) {
+                    Some((SliderDragKind::SpotlightRadius, *radius_track_client))
+                } else if dim_hit_client.contains_point(x, y) {
+                    Some((SliderDragKind::SpotlightDimOpacity, *dim_track_client))
+                } else {
+                    None
+                }
+            }
             SubPanelControls::Pip { .. } => None,
+        }
+    }
+
+    fn slider_track_for_drag(&self, drag_kind: SliderDragKind) -> Option<RectI32> {
+        match (&self.controls, drag_kind) {
+            (SubPanelControls::Opacity { track_client, .. }, SliderDragKind::Opacity) => {
+                Some(*track_client)
+            }
+            (
+                SubPanelControls::Filters { track_client, .. },
+                SliderDragKind::PaperWarmth | SliderDragKind::AcrylicOpacity,
+            ) => Some(*track_client),
+            (
+                SubPanelControls::Spotlight {
+                    radius_track_client, ..
+                },
+                SliderDragKind::SpotlightRadius,
+            ) => Some(*radius_track_client),
+            (
+                SubPanelControls::Spotlight {
+                    dim_track_client, ..
+                },
+                SliderDragKind::SpotlightDimOpacity,
+            ) => Some(*dim_track_client),
+            _ => None,
         }
     }
 
@@ -505,13 +693,9 @@ impl SubPanelLayout {
             SubPanelControls::Opacity {
                 checkbox_row_client,
                 ..
-            } => {
-                if checkbox_row_client.contains_point(x, y) {
-                    Some(SubPanelDiscreteControl::OpacityClickThrough)
-                } else {
-                    None
-                }
-            }
+            } => checkbox_row_client
+                .contains_point(x, y)
+                .then_some(SubPanelDiscreteControl::OpacityClickThrough),
             SubPanelControls::Pip {
                 crop_row_client,
                 interact_row_client,
@@ -531,8 +715,160 @@ impl SubPanelLayout {
                     None
                 }
             }
-            SubPanelControls::Glass { .. } => None,
+            SubPanelControls::Filters {
+                smart_dark_chip,
+                monochrome_chip,
+                paper_tint_chip,
+                dimmer_chip,
+                acrylic_row,
+                ..
+            } => {
+                if smart_dark_chip.contains_point(x, y) {
+                    Some(SubPanelDiscreteControl::FilterItem(
+                        FilterSubPanelItem::SmartDark,
+                    ))
+                } else if monochrome_chip.contains_point(x, y) {
+                    Some(SubPanelDiscreteControl::FilterItem(
+                        FilterSubPanelItem::Monochrome,
+                    ))
+                } else if paper_tint_chip.contains_point(x, y) {
+                    Some(SubPanelDiscreteControl::FilterItem(
+                        FilterSubPanelItem::PaperTint,
+                    ))
+                } else if dimmer_chip.contains_point(x, y) {
+                    Some(SubPanelDiscreteControl::FilterItem(
+                        FilterSubPanelItem::Dimmer,
+                    ))
+                } else if acrylic_row.contains_point(x, y) {
+                    Some(SubPanelDiscreteControl::FilterItem(
+                        FilterSubPanelItem::Acrylic,
+                    ))
+                } else {
+                    None
+                }
+            }
+            SubPanelControls::Spotlight {
+                scope_window_chip,
+                scope_desktop_chip,
+                shape_circle_chip,
+                shape_ruler_chip,
+                shape_cutout_chip,
+                ..
+            } => {
+                if scope_window_chip.contains_point(x, y) {
+                    Some(SubPanelDiscreteControl::SpotlightItem(
+                        SpotlightSubPanelItem::ScopeWindow,
+                    ))
+                } else if scope_desktop_chip.contains_point(x, y) {
+                    Some(SubPanelDiscreteControl::SpotlightItem(
+                        SpotlightSubPanelItem::ScopeDesktop,
+                    ))
+                } else if shape_circle_chip.contains_point(x, y) {
+                    Some(SubPanelDiscreteControl::SpotlightItem(
+                        SpotlightSubPanelItem::ShapeCircle,
+                    ))
+                } else if shape_ruler_chip.contains_point(x, y) {
+                    Some(SubPanelDiscreteControl::SpotlightItem(
+                        SpotlightSubPanelItem::ShapeReadingRuler,
+                    ))
+                } else if shape_cutout_chip.contains_point(x, y) {
+                    Some(SubPanelDiscreteControl::SpotlightItem(
+                        SpotlightSubPanelItem::ShapeWindowCutout,
+                    ))
+                } else {
+                    None
+                }
+            }
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResolvedToolbarTheme {
+    Dark,
+    Light,
+    Accent((u8, u8, u8)),
+}
+
+#[must_use]
+fn resolve_toolbar_theme(
+    theme: ToolbarTheme,
+    system: SystemAppearance,
+) -> ResolvedToolbarTheme {
+    match theme {
+        ToolbarTheme::System => {
+            if system.apps_dark_mode {
+                ResolvedToolbarTheme::Dark
+            } else {
+                ResolvedToolbarTheme::Light
+            }
+        }
+        ToolbarTheme::Dark => ResolvedToolbarTheme::Dark,
+        ToolbarTheme::Light => ResolvedToolbarTheme::Light,
+        ToolbarTheme::Accent => ResolvedToolbarTheme::Accent(system.accent_rgb),
+    }
+}
+
+#[must_use]
+fn resolve_toolbar_theme_live(theme: ToolbarTheme) -> ResolvedToolbarTheme {
+    match theme {
+        ToolbarTheme::Dark => ResolvedToolbarTheme::Dark,
+        ToolbarTheme::Light => ResolvedToolbarTheme::Light,
+        ToolbarTheme::System | ToolbarTheme::Accent => {
+            resolve_toolbar_theme(theme, query_system_appearance_cached())
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CueAppearance {
+    bg_opacity_percent: u8,
+    icon_rgb_override: Option<(u8, u8, u8)>,
+}
+
+impl CueAppearance {
+    #[must_use]
+    fn from_config(cfg: &HoverToolbarConfig) -> Self {
+        let icon_rgb_override = cfg
+            .cue_icon_color
+            .as_deref()
+            .and_then(|hex| parse_hex_rgb(hex.trim()).ok());
+        Self {
+            bg_opacity_percent: cfg.cue_bg_opacity.min(100),
+            icon_rgb_override,
+        }
+    }
+}
+
+#[inline]
+fn mix_rgb_channel(base: u8, target: u8, factor: f32) -> u8 {
+    let t = factor.clamp(0.0, 1.0);
+    ((f32::from(base) * (1.0 - t)) + (f32::from(target) * t))
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
+
+#[inline]
+fn blend_rgb(base: (u8, u8, u8), target: (u8, u8, u8), factor: f32) -> (u8, u8, u8) {
+    (
+        mix_rgb_channel(base.0, target.0, factor),
+        mix_rgb_channel(base.1, target.1, factor),
+        mix_rgb_channel(base.2, target.2, factor),
+    )
+}
+
+#[inline]
+fn perceived_luminance(rgb: (u8, u8, u8)) -> f32 {
+    (0.299 * f32::from(rgb.0) + 0.587 * f32::from(rgb.1) + 0.114 * f32::from(rgb.2)) / 255.0
+}
+
+#[inline]
+fn with_color_alpha(color: D2D1_COLOR_F, alpha: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: color.r,
+        g: color.g,
+        b: color.b,
+        a: alpha.clamp(0.0, 1.0),
     }
 }
 
@@ -540,7 +876,7 @@ impl SubPanelLayout {
 struct MainCapsuleCacheKey {
     size: PixelSize,
     dpi: u32,
-    theme: ToolbarTheme,
+    theme: ResolvedToolbarTheme,
     buttons: Vec<(ToolbarButtonId, bool)>,
     hovered_button: Option<ToolbarButtonId>,
     opacity_percent: u8,
@@ -550,14 +886,21 @@ struct MainCapsuleCacheKey {
 struct SubPanelCacheKey {
     size: PixelSize,
     dpi: u32,
-    theme: ToolbarTheme,
+    theme: ResolvedToolbarTheme,
     kind: ToolbarSubPanelKind,
     hovered_discrete: Option<SubPanelDiscreteControl>,
     opacity_percent: u8,
     click_through: bool,
     pip_interact: bool,
     pip_hide_original: bool,
-    glass_blur_tenths: u16,
+    shader_effects: WindowShaderEffects,
+    acrylic_active: bool,
+    paper_warmth: u8,
+    acrylic_opacity_percent: u8,
+    spotlight_scope: SpotlightScope,
+    spotlight_shape: SpotlightShape,
+    spotlight_circle_radius_px: u32,
+    spotlight_dim_opacity_percent: u8,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -576,9 +919,9 @@ struct ToolbarPalette {
 
 impl ToolbarPalette {
     #[must_use]
-    fn for_theme(theme: ToolbarTheme) -> Self {
+    fn for_resolved(theme: ResolvedToolbarTheme) -> Self {
         match theme {
-            ToolbarTheme::Dark => Self {
+            ResolvedToolbarTheme::Dark => Self {
                 surface_bg: d2d_color_rgba(0x18, 0x18, 0x1B, 0.92),
                 surface_border: d2d_color_rgba(0x3F, 0x3F, 0x46, 0.88),
                 icon_fg: d2d_color_rgba(0xF4, 0xF4, 0xF5, 0.96),
@@ -590,7 +933,7 @@ impl ToolbarPalette {
                 track_fill: d2d_color_rgba(0x3B, 0x82, 0xF6, 1.0),
                 thumb_fill: d2d_color_rgba(0xFF, 0xFF, 0xFF, 1.0),
             },
-            ToolbarTheme::Light => Self {
+            ResolvedToolbarTheme::Light => Self {
                 surface_bg: d2d_color_rgba(0xF8, 0xFA, 0xFC, 0.94),
                 surface_border: d2d_color_rgba(0xCB, 0xD5, 0xE1, 0.92),
                 icon_fg: d2d_color_rgba(0x1E, 0x29, 0x3B, 0.96),
@@ -602,18 +945,62 @@ impl ToolbarPalette {
                 track_fill: d2d_color_rgba(0x25, 0x63, 0xEB, 1.0),
                 thumb_fill: d2d_color_rgba(0xFF, 0xFF, 0xFF, 1.0),
             },
-            ToolbarTheme::Accent => Self {
-                surface_bg: d2d_color_rgba(0x1D, 0x4E, 0xD8, 0.93),
-                surface_border: d2d_color_rgba(0x93, 0xC5, 0xFD, 0.88),
-                icon_fg: d2d_color_rgba(0xEF, 0xF6, 0xFF, 0.96),
-                muted_fg: d2d_color_rgba(0xDB, 0xEA, 0xFE, 0.92),
-                hover_pill_bg: d2d_color_rgba(0x25, 0x63, 0xEB, 0.88),
-                active_pill_bg: d2d_color_rgba(0xFF, 0xFF, 0xFF, 0.28),
-                active_icon_fg: d2d_color_rgba(0xFF, 0xFF, 0xFF, 1.0),
-                track_bg: d2d_color_rgba(0x1E, 0x3A, 0x8A, 0.88),
-                track_fill: d2d_color_rgba(0xFF, 0xFF, 0xFF, 0.95),
-                thumb_fill: d2d_color_rgba(0xFF, 0xFF, 0xFF, 1.0),
-            },
+            ResolvedToolbarTheme::Accent(rgb) => {
+                let is_light_accent = perceived_luminance(rgb) > 0.62;
+                let border_rgb = if is_light_accent {
+                    blend_rgb(rgb, (0x0F, 0x17, 0x2A), 0.35)
+                } else {
+                    blend_rgb(rgb, (0xFF, 0xFF, 0xFF), 0.45)
+                };
+                let hover_rgb = if is_light_accent {
+                    blend_rgb(rgb, (0x0F, 0x17, 0x2A), 0.14)
+                } else {
+                    blend_rgb(rgb, (0xFF, 0xFF, 0xFF), 0.16)
+                };
+                let track_rgb = if is_light_accent {
+                    blend_rgb(rgb, (0x0F, 0x17, 0x2A), 0.25)
+                } else {
+                    blend_rgb(rgb, (0x00, 0x00, 0x00), 0.35)
+                };
+
+                if is_light_accent {
+                    Self {
+                        surface_bg: d2d_color_rgba(rgb.0, rgb.1, rgb.2, 0.93),
+                        surface_border: d2d_color_rgba(
+                            border_rgb.0,
+                            border_rgb.1,
+                            border_rgb.2,
+                            0.88,
+                        ),
+                        icon_fg: d2d_color_rgba(0x0F, 0x17, 0x2A, 0.96),
+                        muted_fg: d2d_color_rgba(0x1E, 0x29, 0x3B, 0.84),
+                        hover_pill_bg: d2d_color_rgba(hover_rgb.0, hover_rgb.1, hover_rgb.2, 0.90),
+                        active_pill_bg: d2d_color_rgba(0x0F, 0x17, 0x2A, 0.18),
+                        active_icon_fg: d2d_color_rgba(0x0F, 0x17, 0x2A, 1.0),
+                        track_bg: d2d_color_rgba(track_rgb.0, track_rgb.1, track_rgb.2, 0.72),
+                        track_fill: d2d_color_rgba(0x0F, 0x17, 0x2A, 0.92),
+                        thumb_fill: d2d_color_rgba(0x0F, 0x17, 0x2A, 1.0),
+                    }
+                } else {
+                    Self {
+                        surface_bg: d2d_color_rgba(rgb.0, rgb.1, rgb.2, 0.93),
+                        surface_border: d2d_color_rgba(
+                            border_rgb.0,
+                            border_rgb.1,
+                            border_rgb.2,
+                            0.88,
+                        ),
+                        icon_fg: d2d_color_rgba(0xF8, 0xFA, 0xFC, 0.98),
+                        muted_fg: d2d_color_rgba(0xE2, 0xE8, 0xF0, 0.90),
+                        hover_pill_bg: d2d_color_rgba(hover_rgb.0, hover_rgb.1, hover_rgb.2, 0.90),
+                        active_pill_bg: d2d_color_rgba(0xFF, 0xFF, 0xFF, 0.28),
+                        active_icon_fg: d2d_color_rgba(0xFF, 0xFF, 0xFF, 1.0),
+                        track_bg: d2d_color_rgba(track_rgb.0, track_rgb.1, track_rgb.2, 0.85),
+                        track_fill: d2d_color_rgba(0xFF, 0xFF, 0xFF, 0.95),
+                        thumb_fill: d2d_color_rgba(0xFF, 0xFF, 0xFF, 1.0),
+                    }
+                }
+            }
         }
     }
 }
@@ -622,7 +1009,8 @@ impl ToolbarPalette {
 struct CueRenderCacheKey {
     size: PixelSize,
     dpi: u32,
-    theme: ToolbarTheme,
+    theme: ResolvedToolbarTheme,
+    appearance: CueAppearance,
     interactive: bool,
     hovered: bool,
     pressed: bool,
@@ -664,7 +1052,8 @@ pub struct HoverToolbarOverlay {
     pressed_subpanel_control: Option<SubPanelDiscreteControl>,
     active_drag: Option<SliderDragKind>,
     last_drag_opacity_percent: Option<u8>,
-    last_drag_blur_tenths: Option<u16>,
+    last_drag_u8: Option<u8>,
+    last_drag_u32: Option<u32>,
     tooltip_hover_button: Option<ToolbarButtonId>,
     tooltip_hover_started_ms: Option<u64>,
     tooltip_visible_text: Option<String>,
@@ -892,6 +1281,7 @@ impl HoverToolbarOverlay {
         if uses_clickable_top_edge_cue(config.hover_toolbar.trigger_mode) {
             if let Some(cue_hwnd) = self.cue_target {
                 if candidates.contains(&cue_hwnd) && is_eligible_toolbar_target(cue_hwnd) {
+                    let mut cue_commands = Vec::new();
                     if self.advance_clickable_cue(
                         d2d,
                         now_ms,
@@ -903,8 +1293,9 @@ impl HoverToolbarOverlay {
                         config,
                         registry,
                         &mut extra_state_fn,
+                        &mut cue_commands,
                     )? {
-                        return Ok(Vec::new());
+                        return Ok(cue_commands);
                     }
                 } else {
                     self.clear_clickable_cue_state();
@@ -1026,6 +1417,7 @@ impl HoverToolbarOverlay {
             &visible_buttons,
         );
 
+        let resolved_theme = resolve_toolbar_theme_live(config.hover_toolbar.theme);
         let has_capsule_surface_size = self
             .toolbar_window
             .as_ref()
@@ -1035,7 +1427,7 @@ impl HoverToolbarOverlay {
             && self.last_capsule_key.as_ref().is_some_and(|prev| {
                 prev.dpi == dpi
                     && prev.size == next_capsule.size
-                    && prev.theme == config.hover_toolbar.theme
+                    && prev.theme == resolved_theme
                     && prev.opacity_percent == live_state.opacity_percent
                     && prev.buttons.len() == visible_buttons.len()
                     && prev.buttons.iter().zip(visible_buttons.iter()).all(
@@ -1074,7 +1466,6 @@ impl HoverToolbarOverlay {
                     work_rect,
                     dpi,
                 );
-                let live_blur_tenths = quantize_blur_tenths(live_state.glass_blur_radius);
                 let has_sub_surface_size = self
                     .subpanel_window
                     .as_ref()
@@ -1084,13 +1475,21 @@ impl HoverToolbarOverlay {
                     && self.last_subpanel_key.as_ref().is_some_and(|prev| {
                         prev.dpi == dpi
                             && prev.size == next_sub.size
-                            && prev.theme == config.hover_toolbar.theme
+                            && prev.theme == resolved_theme
                             && prev.kind == kind
                             && prev.opacity_percent == live_state.opacity_percent
                             && prev.click_through == live_state.click_through
                             && prev.pip_interact == live_state.pip_interact
                             && prev.pip_hide_original == live_state.pip_hide_original
-                            && prev.glass_blur_tenths == live_blur_tenths
+                            && prev.shader_effects == live_state.shader_effects
+                            && prev.acrylic_active == live_state.acrylic_active
+                            && prev.paper_warmth == live_state.paper_warmth
+                            && prev.acrylic_opacity_percent == live_state.acrylic_opacity_percent
+                            && prev.spotlight_scope == live_state.spotlight_scope
+                            && prev.spotlight_shape == live_state.spotlight_shape
+                            && prev.spotlight_circle_radius_px == live_state.spotlight_circle_radius_px
+                            && prev.spotlight_dim_opacity_percent
+                                == live_state.spotlight_dim_opacity_percent
                     });
 
                 if same_sub_bitmap {
@@ -1163,7 +1562,8 @@ impl HoverToolbarOverlay {
         self.pressed_subpanel_control = None;
         self.active_drag = None;
         self.last_drag_opacity_percent = None;
-        self.last_drag_blur_tenths = None;
+        self.last_drag_u8 = None;
+        self.last_drag_u32 = None;
         self.last_overlay_flags = OverlayFeatureFlags::default();
         self.clear_tooltip_state();
 
@@ -1306,7 +1706,7 @@ impl HoverToolbarOverlay {
         self.subpanel_layout.as_ref().map(|l| l.screen_rect)
     }
 
-    /// Returns the screen-space slider track rectangle of the active `Opacity` or `Glass` sub-panel.
+    /// Returns the screen-space slider track rectangle of the active sub-panel (`Opacity`, `Filters`, or `Spotlight` radius).
     #[must_use]
     pub fn subpanel_slider_track_screen_rect(&self) -> Option<RectI32> {
         if !self.expanded || self.active_subpanel.is_none() {
@@ -1315,6 +1715,21 @@ impl HoverToolbarOverlay {
         let layout = self.subpanel_layout.as_ref()?;
         let track_client = layout.slider_track_client()?;
         Some(layout.to_screen(track_client))
+    }
+
+    /// Returns the screen-space dim opacity slider track rectangle when the `Spotlight` sub-panel is open.
+    #[must_use]
+    pub fn subpanel_spotlight_dim_track_screen_rect(&self) -> Option<RectI32> {
+        if !self.expanded || self.active_subpanel != Some(ToolbarSubPanelKind::Spotlight) {
+            return None;
+        }
+        let layout = self.subpanel_layout.as_ref()?;
+        match &layout.controls {
+            SubPanelControls::Spotlight {
+                dim_track_client, ..
+            } => Some(layout.to_screen(*dim_track_client)),
+            _ => None,
+        }
     }
 
     /// Returns the screen-space `"点击穿透"` checkbox row rectangle when the `Opacity` sub-panel is open.
@@ -1329,7 +1744,7 @@ impl HoverToolbarOverlay {
                 checkbox_row_client,
                 ..
             } => Some(layout.to_screen(*checkbox_row_client)),
-            SubPanelControls::Pip { .. } | SubPanelControls::Glass { .. } => None,
+            _ => None,
         }
     }
 
@@ -1353,7 +1768,68 @@ impl HoverToolbarOverlay {
                 };
                 Some(layout.to_screen(client))
             }
-            SubPanelControls::Opacity { .. } | SubPanelControls::Glass { .. } => None,
+            _ => None,
+        }
+    }
+
+    /// Returns the screen-space clickable chip/row rectangle for `item` when the `Filters` sub-panel is open.
+    #[must_use]
+    pub fn subpanel_filter_item_screen_rect(&self, item: FilterSubPanelItem) -> Option<RectI32> {
+        if !self.expanded || self.active_subpanel != Some(ToolbarSubPanelKind::Filters) {
+            return None;
+        }
+        let layout = self.subpanel_layout.as_ref()?;
+        match &layout.controls {
+            SubPanelControls::Filters {
+                smart_dark_chip,
+                monochrome_chip,
+                paper_tint_chip,
+                dimmer_chip,
+                acrylic_row,
+                ..
+            } => {
+                let client = match item {
+                    FilterSubPanelItem::SmartDark => *smart_dark_chip,
+                    FilterSubPanelItem::Monochrome => *monochrome_chip,
+                    FilterSubPanelItem::PaperTint => *paper_tint_chip,
+                    FilterSubPanelItem::Dimmer => *dimmer_chip,
+                    FilterSubPanelItem::Acrylic => *acrylic_row,
+                };
+                Some(layout.to_screen(client))
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the screen-space clickable button rectangle for `item` when the `Spotlight` sub-panel is open.
+    #[must_use]
+    pub fn subpanel_spotlight_item_screen_rect(
+        &self,
+        item: SpotlightSubPanelItem,
+    ) -> Option<RectI32> {
+        if !self.expanded || self.active_subpanel != Some(ToolbarSubPanelKind::Spotlight) {
+            return None;
+        }
+        let layout = self.subpanel_layout.as_ref()?;
+        match &layout.controls {
+            SubPanelControls::Spotlight {
+                scope_window_chip,
+                scope_desktop_chip,
+                shape_circle_chip,
+                shape_ruler_chip,
+                shape_cutout_chip,
+                ..
+            } => {
+                let client = match item {
+                    SpotlightSubPanelItem::ScopeWindow => *scope_window_chip,
+                    SpotlightSubPanelItem::ScopeDesktop => *scope_desktop_chip,
+                    SpotlightSubPanelItem::ShapeCircle => *shape_circle_chip,
+                    SpotlightSubPanelItem::ShapeReadingRuler => *shape_ruler_chip,
+                    SpotlightSubPanelItem::ShapeWindowCutout => *shape_cutout_chip,
+                };
+                Some(layout.to_screen(client))
+            }
+            _ => None,
         }
     }
 
@@ -1405,6 +1881,7 @@ impl HoverToolbarOverlay {
         config: &AppConfig,
         registry: &WindowStateRegistry,
         extra_state_fn: &mut impl FnMut(HwndId) -> OverlayFeatureFlags,
+        out_commands: &mut Vec<ToolbarCommand>,
     ) -> Win32Result<bool> {
         let target_bounds = match get_extended_frame_bounds(target_hwnd) {
             Ok(b) => b,
@@ -1474,10 +1951,34 @@ impl HoverToolbarOverlay {
                 LayeredInputEvent::MouseLeave | LayeredInputEvent::CaptureLost => {
                     self.cue_pressed = false;
                 }
+                LayeredInputEvent::MouseWheel { delta, .. } => {
+                    if config.wheel_adjust.enabled
+                        && config.wheel_adjust.top_edge_cue_wheel_opacity
+                        && delta != 0
+                    {
+                        let notches = (i32::from(delta) / 120)
+                            .clamp(-10, 10)
+                            .max(if delta > 0 { 1 } else { -10 })
+                            .min(if delta < 0 { -1 } else { 10 });
+                        let step = i32::from(
+                            config
+                                .wheel_adjust
+                                .item_for(lumapane_core::WheelAdjustTarget::Opacity)
+                                .coarse_step
+                                .max(1),
+                        );
+                        let delta_pct = (notches * step).clamp(-100, 100) as i16;
+                        if delta_pct != 0 {
+                            out_commands.push(ToolbarCommand::Window {
+                                hwnd: target_hwnd,
+                                action: WindowAction::AdjustOpacityPercent(delta_pct),
+                            });
+                        }
+                    }
+                }
                 LayeredInputEvent::MouseMove { .. }
                 | LayeredInputEvent::MouseDown { .. }
                 | LayeredInputEvent::MouseUp { .. }
-                | LayeredInputEvent::MouseWheel { .. }
                 | LayeredInputEvent::Timer { .. }
                 | LayeredInputEvent::HotKey { .. } => {}
             }
@@ -1605,7 +2106,7 @@ impl HoverToolbarOverlay {
                 target_hwnd,
                 next_cue_rect,
                 dpi,
-                config.hover_toolbar.theme,
+                &config.hover_toolbar,
                 self.cue_hovered,
                 self.cue_pressed,
             )?;
@@ -1623,7 +2124,7 @@ impl HoverToolbarOverlay {
                 target_hwnd,
                 prev_cue_rect,
                 dpi,
-                config.hover_toolbar.theme,
+                &config.hover_toolbar,
                 self.cue_hovered,
                 self.cue_pressed,
             )?;
@@ -1655,7 +2156,7 @@ impl HoverToolbarOverlay {
             target_hwnd,
             prev_cue_rect,
             dpi,
-            config.hover_toolbar.theme,
+            &config.hover_toolbar,
             false,
             self.cue_pressed,
         )?;
@@ -1764,7 +2265,7 @@ impl HoverToolbarOverlay {
                 target_hwnd,
                 cue_rect,
                 dpi,
-                config.hover_toolbar.theme,
+                &config.hover_toolbar,
                 self.cue_hovered,
                 false,
             )?;
@@ -1939,7 +2440,8 @@ impl HoverToolbarOverlay {
             self.active_drag = None;
             self.pressed_subpanel_control = None;
             self.last_drag_opacity_percent = None;
-            self.last_drag_blur_tenths = None;
+            self.last_drag_u8 = None;
+            self.last_drag_u32 = None;
             if let Some(sub) = self.subpanel_window.as_ref() {
                 let _ = sub.drain_input_events();
             }
@@ -2009,7 +2511,8 @@ impl HoverToolbarOverlay {
                     } => {
                         self.active_drag = None;
                         self.last_drag_opacity_percent = None;
-                        self.last_drag_blur_tenths = None;
+                        self.last_drag_u8 = None;
+                        self.last_drag_u32 = None;
                         self.tooltip_hover_button = None;
                         self.tooltip_hover_started_ms = None;
                         self.tooltip_visible_text = None;
@@ -2024,7 +2527,8 @@ impl HoverToolbarOverlay {
                     } => {
                         if self.active_drag.take().is_some() {
                             self.last_drag_opacity_percent = None;
-                            self.last_drag_blur_tenths = None;
+                            self.last_drag_u8 = None;
+                            self.last_drag_u32 = None;
                             self.pressed_toolbar_button = None;
                             continue;
                         }
@@ -2089,52 +2593,46 @@ impl HoverToolbarOverlay {
                         x,
                         y,
                     } => {
-                        if let Some((drag_kind, hit_rect, track_rect)) =
-                            sub_layout.slider_hit_client()
+                        if let Some((drag_kind, track_rect)) =
+                            sub_layout.hit_test_slider_client(x, y, live_state)
                         {
-                            if hit_rect.contains_point(x, y) {
-                                self.active_drag = Some(drag_kind);
-                                self.pressed_subpanel_control = None;
-                                if let Some(sub_win) = self.subpanel_window.as_ref() {
-                                    sub_win.begin_mouse_capture();
-                                }
-                                self.emit_slider_drag_value(
-                                    drag_kind,
-                                    x,
-                                    track_rect,
-                                    true,
-                                    target_hwnd,
-                                    live_state,
-                                    &mut commands,
-                                );
-                                continue;
+                            self.active_drag = Some(drag_kind);
+                            self.pressed_subpanel_control = None;
+                            if let Some(sub_win) = self.subpanel_window.as_ref() {
+                                sub_win.begin_mouse_capture();
                             }
+                            self.emit_slider_drag_value(
+                                drag_kind,
+                                x,
+                                track_rect,
+                                true,
+                                target_hwnd,
+                                live_state,
+                                &mut commands,
+                            );
+                            continue;
                         }
                         self.pressed_subpanel_control = sub_layout.hit_test_discrete_client(x, y);
                     }
                     LayeredInputEvent::MouseMove { x, .. } => {
                         if let Some(drag_kind) = self.active_drag {
-                            match sub_layout.slider_hit_client() {
-                                Some((layout_drag_kind, _, track_rect))
-                                    if layout_drag_kind == drag_kind =>
-                                {
-                                    self.emit_slider_drag_value(
-                                        drag_kind,
-                                        x,
-                                        track_rect,
-                                        false,
-                                        target_hwnd,
-                                        live_state,
-                                        &mut commands,
-                                    );
-                                }
-                                _ => {
-                                    self.active_drag = None;
-                                    self.last_drag_opacity_percent = None;
-                                    self.last_drag_blur_tenths = None;
-                                    if let Some(sub_win) = self.subpanel_window.as_ref() {
-                                        sub_win.end_mouse_capture();
-                                    }
+                            if let Some(track_rect) = sub_layout.slider_track_for_drag(drag_kind) {
+                                self.emit_slider_drag_value(
+                                    drag_kind,
+                                    x,
+                                    track_rect,
+                                    false,
+                                    target_hwnd,
+                                    live_state,
+                                    &mut commands,
+                                );
+                            } else {
+                                self.active_drag = None;
+                                self.last_drag_opacity_percent = None;
+                                self.last_drag_u8 = None;
+                                self.last_drag_u32 = None;
+                                if let Some(sub_win) = self.subpanel_window.as_ref() {
+                                    sub_win.end_mouse_capture();
                                 }
                             }
                         }
@@ -2148,23 +2646,20 @@ impl HoverToolbarOverlay {
                             if let Some(sub_win) = self.subpanel_window.as_ref() {
                                 sub_win.end_mouse_capture();
                             }
-                            if let Some((layout_drag_kind, _, track_rect)) =
-                                sub_layout.slider_hit_client()
-                            {
-                                if layout_drag_kind == drag_kind {
-                                    self.emit_slider_drag_value(
-                                        drag_kind,
-                                        x,
-                                        track_rect,
-                                        false,
-                                        target_hwnd,
-                                        live_state,
-                                        &mut commands,
-                                    );
-                                }
+                            if let Some(track_rect) = sub_layout.slider_track_for_drag(drag_kind) {
+                                self.emit_slider_drag_value(
+                                    drag_kind,
+                                    x,
+                                    track_rect,
+                                    false,
+                                    target_hwnd,
+                                    live_state,
+                                    &mut commands,
+                                );
                             }
                             self.last_drag_opacity_percent = None;
-                            self.last_drag_blur_tenths = None;
+                            self.last_drag_u8 = None;
+                            self.last_drag_u32 = None;
                             continue;
                         }
 
@@ -2205,12 +2700,91 @@ impl HoverToolbarOverlay {
                                         commands
                                             .push(ToolbarCommand::SetPipHideOriginal(next_hide));
                                     }
+                                    SubPanelDiscreteControl::FilterItem(item) => {
+                                        let kind = match item {
+                                            FilterSubPanelItem::SmartDark => {
+                                                live_state.acrylic_active = false;
+                                                live_state
+                                                    .shader_effects
+                                                    .toggle(WindowFilterToggleKind::SmartDark);
+                                                WindowFilterToggleKind::SmartDark
+                                            }
+                                            FilterSubPanelItem::Monochrome => {
+                                                live_state.acrylic_active = false;
+                                                live_state
+                                                    .shader_effects
+                                                    .toggle(WindowFilterToggleKind::Monochrome);
+                                                WindowFilterToggleKind::Monochrome
+                                            }
+                                            FilterSubPanelItem::PaperTint => {
+                                                live_state.acrylic_active = false;
+                                                live_state
+                                                    .shader_effects
+                                                    .toggle(WindowFilterToggleKind::PaperTint);
+                                                WindowFilterToggleKind::PaperTint
+                                            }
+                                            FilterSubPanelItem::Dimmer => {
+                                                live_state.acrylic_active = false;
+                                                live_state
+                                                    .shader_effects
+                                                    .toggle(WindowFilterToggleKind::Dimmer);
+                                                WindowFilterToggleKind::Dimmer
+                                            }
+                                            FilterSubPanelItem::Acrylic => {
+                                                let next = !live_state.acrylic_active;
+                                                live_state.acrylic_active = next;
+                                                if next {
+                                                    live_state.shader_effects =
+                                                        WindowShaderEffects::default();
+                                                }
+                                                WindowFilterToggleKind::Acrylic
+                                            }
+                                        };
+                                        commands.push(ToolbarCommand::Window {
+                                            hwnd: target_hwnd,
+                                            action: WindowAction::ToggleWindowFilter(kind),
+                                        });
+                                    }
+                                    SubPanelDiscreteControl::SpotlightItem(item) => match item {
+                                        SpotlightSubPanelItem::ScopeWindow => {
+                                            live_state.spotlight_scope = SpotlightScope::Window;
+                                            commands.push(ToolbarCommand::SetSpotlightScope(
+                                                SpotlightScope::Window,
+                                            ));
+                                        }
+                                        SpotlightSubPanelItem::ScopeDesktop => {
+                                            live_state.spotlight_scope = SpotlightScope::Desktop;
+                                            commands.push(ToolbarCommand::SetSpotlightScope(
+                                                SpotlightScope::Desktop,
+                                            ));
+                                        }
+                                        SpotlightSubPanelItem::ShapeCircle => {
+                                            live_state.spotlight_shape = SpotlightShape::Circle;
+                                            commands.push(ToolbarCommand::SetSpotlightShape(
+                                                SpotlightShape::Circle,
+                                            ));
+                                        }
+                                        SpotlightSubPanelItem::ShapeReadingRuler => {
+                                            live_state.spotlight_shape =
+                                                SpotlightShape::ReadingRuler;
+                                            commands.push(ToolbarCommand::SetSpotlightShape(
+                                                SpotlightShape::ReadingRuler,
+                                            ));
+                                        }
+                                        SpotlightSubPanelItem::ShapeWindowCutout => {
+                                            live_state.spotlight_shape =
+                                                SpotlightShape::WindowCutout;
+                                            commands.push(ToolbarCommand::SetSpotlightShape(
+                                                SpotlightShape::WindowCutout,
+                                            ));
+                                        }
+                                    },
                                 }
                             }
                         }
                     }
-                    LayeredInputEvent::MouseWheel { delta, .. } => {
-                        if sub_layout.kind == ToolbarSubPanelKind::Opacity {
+                    LayeredInputEvent::MouseWheel { delta, .. } => match sub_layout.kind {
+                        ToolbarSubPanelKind::Opacity => {
                             let next_pct =
                                 step_opacity_percent_by_wheel(live_state.opacity_percent, delta);
                             if next_pct != live_state.opacity_percent {
@@ -2223,7 +2797,43 @@ impl HoverToolbarOverlay {
                                 });
                             }
                         }
-                    }
+                        ToolbarSubPanelKind::Filters => {
+                            let step = if delta > 0 { 5_i32 } else { -5_i32 };
+                            if live_state.acrylic_active {
+                                let next = (i32::from(live_state.acrylic_opacity_percent) + step)
+                                    .clamp(
+                                        i32::from(ACRYLIC_OPACITY_MIN_PERCENT),
+                                        i32::from(ACRYLIC_OPACITY_MAX_PERCENT),
+                                    ) as u8;
+                                if next != live_state.acrylic_opacity_percent {
+                                    live_state.acrylic_opacity_percent = next;
+                                    commands.push(ToolbarCommand::SetAcrylicOpacity(next));
+                                }
+                            } else {
+                                let next = (i32::from(live_state.paper_warmth) + step).clamp(
+                                    i32::from(PAPER_WARMTH_MIN),
+                                    i32::from(PAPER_WARMTH_MAX),
+                                ) as u8;
+                                if next != live_state.paper_warmth {
+                                    live_state.paper_warmth = next;
+                                    commands.push(ToolbarCommand::SetPaperWarmth(next));
+                                }
+                            }
+                        }
+                        ToolbarSubPanelKind::Spotlight => {
+                            let step = if delta > 0 { 10_i32 } else { -10_i32 };
+                            let next = (live_state.spotlight_circle_radius_px as i32 + step)
+                                .clamp(
+                                    SPOTLIGHT_CIRCLE_RADIUS_MIN_PX as i32,
+                                    SPOTLIGHT_CIRCLE_RADIUS_MAX_PX as i32,
+                                ) as u32;
+                            if next != live_state.spotlight_circle_radius_px {
+                                live_state.spotlight_circle_radius_px = next;
+                                commands.push(ToolbarCommand::SetSpotlightCircleRadius(next));
+                            }
+                        }
+                        ToolbarSubPanelKind::Pip => {}
+                    },
                     LayeredInputEvent::MouseLeave => {
                         if self.active_drag.is_none() {
                             self.pressed_subpanel_control = None;
@@ -2235,7 +2845,8 @@ impl HoverToolbarOverlay {
                         }
                         self.active_drag = None;
                         self.last_drag_opacity_percent = None;
-                        self.last_drag_blur_tenths = None;
+                        self.last_drag_u8 = None;
+                        self.last_drag_u32 = None;
                         self.pressed_subpanel_control = None;
                     }
                     LayeredInputEvent::MouseDown { .. }
@@ -2272,14 +2883,60 @@ impl HoverToolbarOverlay {
                     });
                 }
             }
-            SliderDragKind::GlassBlur => {
-                let radius = map_x_to_blur_radius(client_x, track_rect.left, track_rect.right);
-                let tenths = quantize_blur_tenths(radius);
-                if force_emit || self.last_drag_blur_tenths != Some(tenths) {
-                    self.last_drag_blur_tenths = Some(tenths);
-                    let clean_radius = f32::from(tenths) / 10.0;
-                    live_state.glass_blur_radius = clean_radius;
-                    commands.push(ToolbarCommand::SetGlassBlurRadius(clean_radius));
+            SliderDragKind::PaperWarmth => {
+                let warmth = map_x_to_u8_range(
+                    client_x,
+                    track_rect.left,
+                    track_rect.right,
+                    PAPER_WARMTH_MIN,
+                    PAPER_WARMTH_MAX,
+                );
+                if force_emit || self.last_drag_u8 != Some(warmth) {
+                    self.last_drag_u8 = Some(warmth);
+                    live_state.paper_warmth = warmth;
+                    commands.push(ToolbarCommand::SetPaperWarmth(warmth));
+                }
+            }
+            SliderDragKind::AcrylicOpacity => {
+                let opacity = map_x_to_u8_range(
+                    client_x,
+                    track_rect.left,
+                    track_rect.right,
+                    ACRYLIC_OPACITY_MIN_PERCENT,
+                    ACRYLIC_OPACITY_MAX_PERCENT,
+                );
+                if force_emit || self.last_drag_u8 != Some(opacity) {
+                    self.last_drag_u8 = Some(opacity);
+                    live_state.acrylic_opacity_percent = opacity;
+                    commands.push(ToolbarCommand::SetAcrylicOpacity(opacity));
+                }
+            }
+            SliderDragKind::SpotlightRadius => {
+                let radius = map_x_to_u32_range(
+                    client_x,
+                    track_rect.left,
+                    track_rect.right,
+                    SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+                    SPOTLIGHT_CIRCLE_RADIUS_MAX_PX,
+                );
+                if force_emit || self.last_drag_u32 != Some(radius) {
+                    self.last_drag_u32 = Some(radius);
+                    live_state.spotlight_circle_radius_px = radius;
+                    commands.push(ToolbarCommand::SetSpotlightCircleRadius(radius));
+                }
+            }
+            SliderDragKind::SpotlightDimOpacity => {
+                let dim = map_x_to_u8_range(
+                    client_x,
+                    track_rect.left,
+                    track_rect.right,
+                    SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
+                    SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+                );
+                if force_emit || self.last_drag_u8 != Some(dim) {
+                    self.last_drag_u8 = Some(dim);
+                    live_state.spotlight_dim_opacity_percent = dim;
+                    commands.push(ToolbarCommand::SetSpotlightDimOpacity(dim));
                 }
             }
         }
@@ -2359,10 +3016,11 @@ impl HoverToolbarOverlay {
             .map(|slot| (slot.id, state.is_button_active(slot.id)))
             .collect();
 
+        let resolved_theme = resolve_toolbar_theme_live(theme);
         let cache_key = MainCapsuleCacheKey {
             size: layout.size,
             dpi: layout.dpi,
-            theme,
+            theme: resolved_theme,
             buttons: button_states,
             hovered_button,
             opacity_percent: state.opacity_percent,
@@ -2411,7 +3069,7 @@ impl HoverToolbarOverlay {
                             rt,
                             canvas_size,
                             layout,
-                            theme,
+                            resolved_theme,
                             state,
                             hovered_button,
                             &text_format,
@@ -2462,17 +3120,25 @@ impl HoverToolbarOverlay {
             self.last_subpanel_key = None;
         }
 
+        let resolved_theme = resolve_toolbar_theme_live(theme);
         let cache_key = SubPanelCacheKey {
             size: layout.size,
             dpi: layout.dpi,
-            theme,
+            theme: resolved_theme,
             kind: layout.kind,
             hovered_discrete,
             opacity_percent: state.opacity_percent,
             click_through: state.click_through,
             pip_interact: state.pip_interact,
             pip_hide_original: state.pip_hide_original,
-            glass_blur_tenths: quantize_blur_tenths(state.glass_blur_radius),
+            shader_effects: state.shader_effects,
+            acrylic_active: state.acrylic_active,
+            paper_warmth: state.paper_warmth,
+            acrylic_opacity_percent: state.acrylic_opacity_percent,
+            spotlight_scope: state.spotlight_scope,
+            spotlight_shape: state.spotlight_shape,
+            spotlight_circle_radius_px: state.spotlight_circle_radius_px,
+            spotlight_dim_opacity_percent: state.spotlight_dim_opacity_percent,
         };
 
         let was_visible = self
@@ -2524,7 +3190,7 @@ impl HoverToolbarOverlay {
                             rt,
                             canvas_size,
                             layout,
-                            theme,
+                            resolved_theme,
                             state,
                             hovered_discrete,
                             &label_format,
@@ -2566,7 +3232,8 @@ impl HoverToolbarOverlay {
         self.pressed_subpanel_control = None;
         self.active_drag = None;
         self.last_drag_opacity_percent = None;
-        self.last_drag_blur_tenths = None;
+        self.last_drag_u8 = None;
+        self.last_drag_u32 = None;
         if let Some(sub) = self.subpanel_window.as_ref() {
             sub.end_mouse_capture();
             let _ = sub.drain_input_events();
@@ -2653,11 +3320,22 @@ impl HoverToolbarOverlay {
         target_hwnd: HwndId,
         cue_rect: RectI32,
         dpi: u32,
-        theme: ToolbarTheme,
+        toolbar_cfg: &HoverToolbarConfig,
         hovered: bool,
         pressed: bool,
     ) -> Win32Result<()> {
-        self.commit_cue_surface(d2d, target_hwnd, cue_rect, dpi, theme, true, hovered, pressed)
+        let appearance = CueAppearance::from_config(toolbar_cfg);
+        self.commit_cue_surface(
+            d2d,
+            target_hwnd,
+            cue_rect,
+            dpi,
+            toolbar_cfg.theme,
+            appearance,
+            true,
+            hovered,
+            pressed,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2668,6 +3346,7 @@ impl HoverToolbarOverlay {
         next_rect: RectI32,
         dpi: u32,
         theme: ToolbarTheme,
+        appearance: CueAppearance,
         interactive: bool,
         hovered: bool,
         pressed: bool,
@@ -2698,10 +3377,12 @@ impl HoverToolbarOverlay {
         let w = next_rect.width().max(1);
         let h = next_rect.height().max(1);
         let size = PixelSize::new_clamped(w as u32, h as u32);
+        let resolved_theme = resolve_toolbar_theme_live(theme);
         let cache_key = CueRenderCacheKey {
             size,
             dpi,
-            theme,
+            theme: resolved_theme,
+            appearance,
             interactive,
             hovered,
             pressed,
@@ -2729,7 +3410,6 @@ impl HoverToolbarOverlay {
         }
 
         if let Some(cue_win) = self.trigger_indicator_window.as_mut() {
-            let alpha = if interactive { 246 } else { 230 };
             if self.last_cue_key == Some(cache_key) && cue_win.size_px() == Some(size) {
                 cue_win.move_without_redraw(
                     next_rect.left,
@@ -2743,7 +3423,7 @@ impl HoverToolbarOverlay {
                     next_rect.left,
                     next_rect.top,
                     size,
-                    alpha,
+                    255,
                     Some(HWND_TOPMOST),
                     true,
                     |rt, _dw, canvas_size| {
@@ -2751,7 +3431,8 @@ impl HoverToolbarOverlay {
                             rt,
                             canvas_size,
                             dpi,
-                            theme,
+                            resolved_theme,
+                            appearance,
                             interactive,
                             hovered,
                             pressed,
@@ -2809,12 +3490,25 @@ impl HoverToolbarOverlay {
             return self.hide_tooltip_handle();
         };
         let label = toolbar_button_tooltip_label(btn);
+        let mut anchor_for_tip = slot.screen_rect;
+        if let Some(sub) = self.active_subpanel.and(self.subpanel_layout.as_ref()) {
+            let total_h_est = scale_dip_to_px(26.0, dpi).max(20);
+            let gap_est = scale_dip_to_px(TOOLTIP_GAP_DIP, dpi).max(3);
+            if anchor_for_tip
+                .top
+                .saturating_sub(total_h_est)
+                .saturating_sub(gap_est)
+                < work_rect.top
+            {
+                anchor_for_tip.bottom = anchor_for_tip.bottom.max(sub.screen_rect.bottom);
+            }
+        }
         let rect = render_tooltip_pill(
             &mut self.tooltip_window,
             TOOLBAR_TOOLTIP_WINDOW_OPTIONS,
             d2d,
             label,
-            slot.screen_rect,
+            anchor_for_tip,
             work_rect,
             dpi,
             theme,
@@ -2830,10 +3524,10 @@ impl HoverToolbarOverlay {
 const fn toolbar_button_tooltip_label(button: ToolbarButtonId) -> &'static str {
     match button {
         ToolbarButtonId::Pip => "画中画 (PiP)",
-        ToolbarButtonId::Dark => "智能暗黑模式",
+        ToolbarButtonId::Dark => "视觉滤镜",
         ToolbarButtonId::Topmost => "置顶窗口",
         ToolbarButtonId::Anchor => "悬浮锚点",
-        ToolbarButtonId::Glass => "毛玻璃滤镜",
+        ToolbarButtonId::Spotlight => "聚光灯专注",
         ToolbarButtonId::Opacity => "窗口透明度",
     }
 }
@@ -2918,30 +3612,75 @@ pub(crate) fn render_tooltip_pill(
     Ok(next_rect)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_collapsed_chevron_cue(
     rt: &ID2D1DCRenderTarget,
     canvas_size: PixelSize,
     dpi: u32,
-    theme: ToolbarTheme,
+    theme: ResolvedToolbarTheme,
+    appearance: CueAppearance,
     interactive: bool,
     hovered: bool,
     pressed: bool,
 ) -> Win32Result<()> {
-    let palette = ToolbarPalette::for_theme(theme);
-    let bg_color = if interactive && pressed {
-        palette.active_pill_bg
+    let palette = ToolbarPalette::for_resolved(theme);
+    let base_ratio = f32::from(appearance.bg_opacity_percent.min(100)) / 100.0;
+
+    // Keep an imperceptible 2/255 alpha floor on transparent layered surfaces so Windows
+    // UpdateLayeredWindow hit-testing (`WM_SETCURSOR` / `WM_LBUTTONDOWN`) never falls through.
+    const HIT_TEST_ALPHA_FLOOR: f32 = 2.0 / 255.0;
+
+    let (bg_color, border_color) = if interactive && pressed {
+        let press_ratio = base_ratio.clamp(0.65, 1.0);
+        (
+            with_color_alpha(
+                palette.active_pill_bg,
+                (palette.active_pill_bg.a * press_ratio).max(HIT_TEST_ALPHA_FLOOR),
+            ),
+            with_color_alpha(palette.surface_border, palette.surface_border.a * press_ratio),
+        )
     } else if interactive && hovered {
-        palette.hover_pill_bg
+        // Gently reveal a soft pill backdrop on hover even when rest opacity is 0%.
+        let hover_bg_ratio = if base_ratio < 0.28 {
+            0.28
+        } else {
+            (base_ratio + 0.08).min(1.0)
+        };
+        let hover_border_ratio = base_ratio.clamp(0.45, 1.0);
+        (
+            with_color_alpha(
+                palette.hover_pill_bg,
+                (palette.hover_pill_bg.a * hover_bg_ratio).max(HIT_TEST_ALPHA_FLOOR),
+            ),
+            with_color_alpha(
+                palette.surface_border,
+                palette.surface_border.a * hover_border_ratio,
+            ),
+        )
+    } else if appearance.bg_opacity_percent == 0 {
+        (
+            with_color_alpha(palette.surface_bg, HIT_TEST_ALPHA_FLOOR),
+            with_color_alpha(palette.surface_border, 0.0),
+        )
     } else {
-        palette.surface_bg
+        (
+            with_color_alpha(
+                palette.surface_bg,
+                (palette.surface_bg.a * base_ratio).max(HIT_TEST_ALPHA_FLOOR),
+            ),
+            with_color_alpha(palette.surface_border, palette.surface_border.a * base_ratio),
+        )
     };
+
     let fg_color = if interactive && pressed {
         palette.active_icon_fg
+    } else if let Some((r, g, b)) = appearance.icon_rgb_override {
+        d2d_color_rgba(r, g, b, 1.0)
     } else {
         palette.icon_fg
     };
     let bg_brush = create_solid_brush(rt, bg_color)?;
-    let border_brush = create_solid_brush(rt, palette.surface_border)?;
+    let border_brush = create_solid_brush(rt, border_color)?;
     let fg_brush = create_solid_brush(rt, fg_color)?;
 
     let s = |dip: f32| scale_dip_to_px_f32(dip, dpi);
@@ -2974,7 +3713,9 @@ fn draw_collapsed_chevron_cue(
     unsafe {
         rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         rt.FillRoundedRectangle(&rr, &bg_brush);
-        rt.DrawRoundedRectangle(&rr, &border_brush, border_w, None);
+        if border_color.a > 0.001 {
+            rt.DrawRoundedRectangle(&rr, &border_brush, border_w, None);
+        }
         rt.DrawLine(
             pt2f(cx - arm_x, cy - arm_y),
             pt2f(cx, cy + arm_y),
@@ -3001,7 +3742,7 @@ fn draw_tooltip_pill_frame(
     text: &str,
     text_format: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
 ) -> Win32Result<()> {
-    let palette = ToolbarPalette::for_theme(theme);
+    let palette = ToolbarPalette::for_resolved(resolve_toolbar_theme_live(theme));
     let bg_brush = create_solid_brush(rt, palette.surface_bg)?;
     let border_brush = create_solid_brush(rt, palette.surface_border)?;
     let fg_brush = create_solid_brush(rt, palette.icon_fg)?;
@@ -3043,7 +3784,7 @@ const fn button_to_window_action(button: ToolbarButtonId) -> WindowAction {
         ToolbarButtonId::Dark => WindowAction::ToggleDark,
         ToolbarButtonId::Topmost => WindowAction::ToggleTopmost,
         ToolbarButtonId::Anchor => WindowAction::ToggleAnchor,
-        ToolbarButtonId::Glass => WindowAction::ToggleGlass,
+        ToolbarButtonId::Spotlight => WindowAction::ToggleSpotlight,
         ToolbarButtonId::Opacity => WindowAction::ToggleOpacityPreset,
     }
 }
@@ -3664,41 +4405,160 @@ fn compute_subpanel_layout(
                 },
             )
         }
-        ToolbarSubPanelKind::Glass => {
-            let w = scale_dip_to_px(220.0, dpi).max(120);
-            let h = scale_dip_to_px(64.0, dpi).max(48);
-            let header_label_client = RectI32::new(
-                scale_dip_to_px(14.0, dpi),
-                scale_dip_to_px(8.0, dpi),
-                w / 2 + scale_dip_to_px(16.0, dpi),
-                scale_dip_to_px(28.0, dpi),
+        ToolbarSubPanelKind::Filters => {
+            let w = scale_dip_to_px(228.0, dpi).max(140);
+            let h = scale_dip_to_px(156.0, dpi).max(110);
+            let pad_x = scale_dip_to_px(10.0, dpi);
+            let gap_x = scale_dip_to_px(6.0, dpi);
+            let chip_w = ((w - pad_x * 2 - gap_x).max(40)) / 2;
+            let chip_h = scale_dip_to_px(26.0, dpi).max(18);
+            let y0 = scale_dip_to_px(10.0, dpi);
+            let y1 = y0.saturating_add(chip_h).saturating_add(scale_dip_to_px(5.0, dpi));
+            let col1_x = pad_x.saturating_add(chip_w).saturating_add(gap_x);
+
+            let smart_dark_chip = RectI32::new(pad_x, y0, pad_x.saturating_add(chip_w), y0.saturating_add(chip_h));
+            let monochrome_chip = RectI32::new(col1_x, y0, col1_x.saturating_add(chip_w), y0.saturating_add(chip_h));
+            let paper_tint_chip = RectI32::new(pad_x, y1, pad_x.saturating_add(chip_w), y1.saturating_add(chip_h));
+            let dimmer_chip = RectI32::new(col1_x, y1, col1_x.saturating_add(chip_w), y1.saturating_add(chip_h));
+
+            let acrylic_y = y1.saturating_add(chip_h).saturating_add(scale_dip_to_px(7.0, dpi));
+            let acrylic_h = scale_dip_to_px(26.0, dpi).max(18);
+            let acrylic_row = RectI32::new(pad_x, acrylic_y, w.saturating_sub(pad_x), acrylic_y.saturating_add(acrylic_h));
+
+            let slider_label_top = acrylic_y.saturating_add(acrylic_h).saturating_add(scale_dip_to_px(6.0, dpi));
+            let slider_label_client = RectI32::new(
+                scale_dip_to_px(12.0, dpi),
+                slider_label_top,
+                w / 2 + scale_dip_to_px(20.0, dpi),
+                slider_label_top.saturating_add(scale_dip_to_px(18.0, dpi)),
             );
-            let header_value_client = RectI32::new(
+            let slider_value_client = RectI32::new(
                 w / 2,
-                scale_dip_to_px(8.0, dpi),
-                w.saturating_sub(scale_dip_to_px(14.0, dpi)),
-                scale_dip_to_px(28.0, dpi),
+                slider_label_top,
+                w.saturating_sub(scale_dip_to_px(12.0, dpi)),
+                slider_label_top.saturating_add(scale_dip_to_px(18.0, dpi)),
+            );
+            let track_top = slider_label_top.saturating_add(scale_dip_to_px(24.0, dpi));
+            let track_client = RectI32::new(
+                scale_dip_to_px(16.0, dpi),
+                track_top,
+                w.saturating_sub(scale_dip_to_px(16.0, dpi)),
+                track_top.saturating_add(scale_dip_to_px(6.0, dpi)),
             );
             let slider_hit_client = RectI32::new(
                 scale_dip_to_px(10.0, dpi),
-                scale_dip_to_px(28.0, dpi),
+                slider_label_top.saturating_add(scale_dip_to_px(14.0, dpi)),
                 w.saturating_sub(scale_dip_to_px(10.0, dpi)),
-                h.saturating_sub(scale_dip_to_px(6.0, dpi)),
-            );
-            let track_client = RectI32::new(
-                scale_dip_to_px(16.0, dpi),
-                scale_dip_to_px(40.0, dpi),
-                w.saturating_sub(scale_dip_to_px(16.0, dpi)),
-                scale_dip_to_px(46.0, dpi),
+                h.saturating_sub(scale_dip_to_px(4.0, dpi)),
             );
             (
                 w,
                 h,
-                SubPanelControls::Glass {
-                    header_label_client,
-                    header_value_client,
+                SubPanelControls::Filters {
+                    smart_dark_chip,
+                    monochrome_chip,
+                    paper_tint_chip,
+                    dimmer_chip,
+                    acrylic_row,
+                    slider_label_client,
+                    slider_value_client,
                     slider_hit_client,
                     track_client,
+                },
+            )
+        }
+        ToolbarSubPanelKind::Spotlight => {
+            let w = scale_dip_to_px(258.0, dpi).max(168);
+            let h = scale_dip_to_px(152.0, dpi).max(115);
+            let pad_x = scale_dip_to_px(10.0, dpi);
+            let gap_x = scale_dip_to_px(5.0, dpi);
+            let chip_h = scale_dip_to_px(24.0, dpi).max(18);
+            let y0 = scale_dip_to_px(10.0, dpi);
+
+            let scope_w = ((w - pad_x * 2 - gap_x).max(40)) / 2;
+            let scope_col1 = pad_x.saturating_add(scope_w).saturating_add(gap_x);
+            let scope_window_chip = RectI32::new(pad_x, y0, pad_x.saturating_add(scope_w), y0.saturating_add(chip_h));
+            let scope_desktop_chip = RectI32::new(scope_col1, y0, scope_col1.saturating_add(scope_w), y0.saturating_add(chip_h));
+
+            let y1 = y0.saturating_add(chip_h).saturating_add(scale_dip_to_px(6.0, dpi));
+            let shape_w = ((w - pad_x * 2 - gap_x * 2).max(48)) / 3;
+            let shape_c1 = pad_x.saturating_add(shape_w).saturating_add(gap_x);
+            let shape_c2 = shape_c1.saturating_add(shape_w).saturating_add(gap_x);
+            let shape_circle_chip = RectI32::new(pad_x, y1, pad_x.saturating_add(shape_w), y1.saturating_add(chip_h));
+            let shape_ruler_chip = RectI32::new(shape_c1, y1, shape_c1.saturating_add(shape_w), y1.saturating_add(chip_h));
+            let shape_cutout_chip = RectI32::new(shape_c2, y1, w.saturating_sub(pad_x), y1.saturating_add(chip_h));
+
+            let rad_lbl_top = y1.saturating_add(chip_h).saturating_add(scale_dip_to_px(8.0, dpi));
+            let radius_label_client = RectI32::new(
+                scale_dip_to_px(12.0, dpi),
+                rad_lbl_top,
+                w / 2 + scale_dip_to_px(16.0, dpi),
+                rad_lbl_top.saturating_add(scale_dip_to_px(16.0, dpi)),
+            );
+            let radius_value_client = RectI32::new(
+                w / 2,
+                rad_lbl_top,
+                w.saturating_sub(scale_dip_to_px(12.0, dpi)),
+                rad_lbl_top.saturating_add(scale_dip_to_px(16.0, dpi)),
+            );
+            let rad_track_top = rad_lbl_top.saturating_add(scale_dip_to_px(21.0, dpi));
+            let radius_track_client = RectI32::new(
+                scale_dip_to_px(16.0, dpi),
+                rad_track_top,
+                w.saturating_sub(scale_dip_to_px(16.0, dpi)),
+                rad_track_top.saturating_add(scale_dip_to_px(6.0, dpi)),
+            );
+            let radius_hit_client = RectI32::new(
+                scale_dip_to_px(10.0, dpi),
+                rad_lbl_top.saturating_add(scale_dip_to_px(12.0, dpi)),
+                w.saturating_sub(scale_dip_to_px(10.0, dpi)),
+                rad_track_top.saturating_add(scale_dip_to_px(13.0, dpi)),
+            );
+
+            let dim_lbl_top = rad_track_top.saturating_add(scale_dip_to_px(15.0, dpi));
+            let dim_label_client = RectI32::new(
+                scale_dip_to_px(12.0, dpi),
+                dim_lbl_top,
+                w / 2 + scale_dip_to_px(16.0, dpi),
+                dim_lbl_top.saturating_add(scale_dip_to_px(16.0, dpi)),
+            );
+            let dim_value_client = RectI32::new(
+                w / 2,
+                dim_lbl_top,
+                w.saturating_sub(scale_dip_to_px(12.0, dpi)),
+                dim_lbl_top.saturating_add(scale_dip_to_px(16.0, dpi)),
+            );
+            let dim_track_top = dim_lbl_top.saturating_add(scale_dip_to_px(21.0, dpi));
+            let dim_track_client = RectI32::new(
+                scale_dip_to_px(16.0, dpi),
+                dim_track_top,
+                w.saturating_sub(scale_dip_to_px(16.0, dpi)),
+                dim_track_top.saturating_add(scale_dip_to_px(6.0, dpi)),
+            );
+            let dim_hit_client = RectI32::new(
+                scale_dip_to_px(10.0, dpi),
+                dim_lbl_top.saturating_add(scale_dip_to_px(12.0, dpi)),
+                w.saturating_sub(scale_dip_to_px(10.0, dpi)),
+                h.saturating_sub(scale_dip_to_px(4.0, dpi)),
+            );
+
+            (
+                w,
+                h,
+                SubPanelControls::Spotlight {
+                    scope_window_chip,
+                    scope_desktop_chip,
+                    shape_circle_chip,
+                    shape_ruler_chip,
+                    shape_cutout_chip,
+                    radius_label_client,
+                    radius_value_client,
+                    radius_hit_client,
+                    radius_track_client,
+                    dim_label_client,
+                    dim_value_client,
+                    dim_hit_client,
+                    dim_track_client,
                 },
             )
         }
@@ -3730,39 +4590,43 @@ fn compute_subpanel_layout(
 fn map_x_to_opacity_percent(x: i32, track_left: i32, track_right: i32) -> u8 {
     let span = track_right.saturating_sub(track_left).max(1) as f32;
     let ratio = (x.saturating_sub(track_left) as f32 / span).clamp(0.0, 1.0);
-    (10.0 + ratio * 90.0).round().clamp(10.0, 100.0) as u8
+    let min_f = f32::from(OPACITY_MIN_PERCENT);
+    let max_f = f32::from(OPACITY_MAX_PERCENT);
+    (min_f + ratio * (max_f - min_f))
+        .round()
+        .clamp(min_f, max_f) as u8
 }
 
 #[must_use]
-fn map_x_to_blur_radius(x: i32, track_left: i32, track_right: i32) -> f32 {
+fn map_x_to_u8_range(x: i32, track_left: i32, track_right: i32, min: u8, max: u8) -> u8 {
     let span = track_right.saturating_sub(track_left).max(1) as f32;
     let ratio = (x.saturating_sub(track_left) as f32 / span).clamp(0.0, 1.0);
-    let range = GLASS_BLUR_MAX_PX - GLASS_BLUR_MIN_PX;
-    let raw = GLASS_BLUR_MIN_PX + ratio * range;
-    ((raw * 10.0).round() / 10.0).clamp(GLASS_BLUR_MIN_PX, GLASS_BLUR_MAX_PX)
+    let lo = f32::from(min);
+    let hi = f32::from(max.max(min));
+    (lo + ratio * (hi - lo)).round().clamp(lo, hi) as u8
 }
 
 #[must_use]
-fn quantize_blur_tenths(radius: f32) -> u16 {
-    if !radius.is_finite() {
-        return 180;
-    }
-    (radius.clamp(GLASS_BLUR_MIN_PX, GLASS_BLUR_MAX_PX) * 10.0)
-        .round()
-        .clamp(GLASS_BLUR_MIN_PX * 10.0, GLASS_BLUR_MAX_PX * 10.0) as u16
+fn map_x_to_u32_range(x: i32, track_left: i32, track_right: i32, min: u32, max: u32) -> u32 {
+    let span = track_right.saturating_sub(track_left).max(1) as f32;
+    let ratio = (x.saturating_sub(track_left) as f32 / span).clamp(0.0, 1.0);
+    let lo = min as f32;
+    let hi = max.max(min) as f32;
+    (lo + ratio * (hi - lo)).round().clamp(lo, hi) as u32
 }
 
 #[must_use]
 fn step_opacity_percent_by_wheel(current: u8, delta: i16) -> u8 {
     if delta == 0 {
-        return current.clamp(10, 100);
+        return current.clamp(OPACITY_MIN_PERCENT, OPACITY_MAX_PERCENT);
     }
     let steps = if delta > 0 {
         (i32::from(delta) / 120).max(1)
     } else {
         (i32::from(delta) / 120).min(-1)
     };
-    (i32::from(current) + steps * 5).clamp(10, 100) as u8
+    (i32::from(current) + steps * 5)
+        .clamp(i32::from(OPACITY_MIN_PERCENT), i32::from(OPACITY_MAX_PERCENT)) as u8
 }
 
 fn create_solid_brush(
@@ -3815,12 +4679,12 @@ fn draw_main_capsule_frame(
     rt: &ID2D1DCRenderTarget,
     canvas_size: PixelSize,
     layout: &CapsuleLayout,
-    theme: ToolbarTheme,
+    theme: ResolvedToolbarTheme,
     state: &ToolbarTargetState,
     hovered_button: Option<ToolbarButtonId>,
     text_format: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
 ) -> Win32Result<()> {
-    let palette = ToolbarPalette::for_theme(theme);
+    let palette = ToolbarPalette::for_resolved(theme);
     let bg_brush = create_solid_brush(rt, palette.surface_bg)?;
     let border_brush = create_solid_brush(rt, palette.surface_border)?;
     let hover_brush = create_solid_brush(rt, palette.hover_pill_bg)?;
@@ -3863,7 +4727,7 @@ fn draw_main_capsule_frame(
             unsafe {
                 rt.FillRoundedRectangle(&pill_rr, &active_brush);
             }
-            if theme == ToolbarTheme::Accent {
+            if matches!(theme, ResolvedToolbarTheme::Accent(_)) {
                 unsafe {
                     rt.DrawRoundedRectangle(&pill_rr, &active_icon_brush, border_w, None);
                 }
@@ -4031,63 +4895,35 @@ fn draw_vector_button_icon(
                 );
             }
         }
-        ToolbarButtonId::Glass => {
-            let back_fill = create_solid_brush(
-                rt,
-                D2D1_COLOR_F {
-                    a: (fg_color.a * 0.25).clamp(0.0, 1.0),
-                    ..fg_color
-                },
-            )?;
-            let front_fill = create_solid_brush(
-                rt,
-                D2D1_COLOR_F {
-                    a: (fg_color.a * 0.45).clamp(0.0, 1.0),
-                    ..fg_color
-                },
-            )?;
-            let back_pane = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: cx - s(6.4),
-                    top: cy - s(6.0),
-                    right: cx + s(2.2),
-                    bottom: cy + s(2.4),
-                },
-                radiusX: s(1.8),
-                radiusY: s(1.8),
+        ToolbarButtonId::Spotlight => {
+            let b = s(6.5);
+            let arm = s(3.2);
+            let ring = D2D1_ELLIPSE {
+                point: pt2f(cx, cy),
+                radiusX: s(3.6),
+                radiusY: s(3.6),
             };
-            let front_pane = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: cx - s(2.2),
-                    top: cy - s(2.0),
-                    right: cx + s(6.4),
-                    bottom: cy + s(6.4),
-                },
-                radiusX: s(1.8),
-                radiusY: s(1.8),
+            let dot = D2D1_ELLIPSE {
+                point: pt2f(cx, cy),
+                radiusX: s(1.3),
+                radiusY: s(1.3),
             };
             unsafe {
-                rt.FillRoundedRectangle(&back_pane, &back_fill);
-                rt.DrawRoundedRectangle(&back_pane, fg_brush, stroke * 0.85, None);
-                rt.FillRoundedRectangle(&front_pane, &front_fill);
-                rt.DrawRoundedRectangle(&front_pane, fg_brush, stroke, None);
-                // Top-right sparkle cross
-                let sx = cx + s(5.6);
-                let sy = cy - s(5.2);
-                rt.DrawLine(
-                    pt2f(sx - s(1.8), sy),
-                    pt2f(sx + s(1.8), sy),
-                    fg_brush,
-                    stroke * 0.8,
-                    None,
-                );
-                rt.DrawLine(
-                    pt2f(sx, sy - s(1.8)),
-                    pt2f(sx, sy + s(1.8)),
-                    fg_brush,
-                    stroke * 0.8,
-                    None,
-                );
+                // Top-left corner bracket
+                rt.DrawLine(pt2f(cx - b, cy - b + arm), pt2f(cx - b, cy - b), fg_brush, stroke, None);
+                rt.DrawLine(pt2f(cx - b, cy - b), pt2f(cx - b + arm, cy - b), fg_brush, stroke, None);
+                // Top-right corner bracket
+                rt.DrawLine(pt2f(cx + b - arm, cy - b), pt2f(cx + b, cy - b), fg_brush, stroke, None);
+                rt.DrawLine(pt2f(cx + b, cy - b), pt2f(cx + b, cy - b + arm), fg_brush, stroke, None);
+                // Bottom-left corner bracket
+                rt.DrawLine(pt2f(cx - b, cy + b - arm), pt2f(cx - b, cy + b), fg_brush, stroke, None);
+                rt.DrawLine(pt2f(cx - b, cy + b), pt2f(cx - b + arm, cy + b), fg_brush, stroke, None);
+                // Bottom-right corner bracket
+                rt.DrawLine(pt2f(cx + b - arm, cy + b), pt2f(cx + b, cy + b), fg_brush, stroke, None);
+                rt.DrawLine(pt2f(cx + b, cy + b - arm), pt2f(cx + b, cy + b), fg_brush, stroke, None);
+                // Center spotlight ring and reticle dot
+                rt.DrawEllipse(&ring, fg_brush, stroke * 0.9, None);
+                rt.FillEllipse(&dot, fg_brush);
             }
         }
         ToolbarButtonId::Opacity => {
@@ -4143,13 +4979,13 @@ fn draw_subpanel_frame(
     rt: &ID2D1DCRenderTarget,
     canvas_size: PixelSize,
     layout: &SubPanelLayout,
-    theme: ToolbarTheme,
+    theme: ResolvedToolbarTheme,
     state: &ToolbarTargetState,
     hovered_discrete: Option<SubPanelDiscreteControl>,
     label_format: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
     value_format: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
 ) -> Win32Result<()> {
-    let palette = ToolbarPalette::for_theme(theme);
+    let palette = ToolbarPalette::for_resolved(theme);
     let bg_brush = create_solid_brush(rt, palette.surface_bg)?;
     let border_brush = create_solid_brush(rt, palette.surface_border)?;
     let hover_brush = create_solid_brush(rt, palette.hover_pill_bg)?;
@@ -4188,8 +5024,12 @@ fn draw_subpanel_frame(
             checkbox_box_client,
             ..
         } => {
-            let ratio =
-                ((f32::from(state.opacity_percent.clamp(10, 100)) - 10.0) / 90.0).clamp(0.0, 1.0);
+            let min_f = f32::from(OPACITY_MIN_PERCENT);
+            let span_f = f32::from(OPACITY_MAX_PERCENT - OPACITY_MIN_PERCENT);
+            let clamped_pct = state
+                .opacity_percent
+                .clamp(OPACITY_MIN_PERCENT, OPACITY_MAX_PERCENT);
+            let ratio = ((f32::from(clamped_pct) - min_f) / span_f).clamp(0.0, 1.0);
             draw_slider_control(
                 rt,
                 *track_client,
@@ -4201,7 +5041,7 @@ fn draw_subpanel_frame(
                 &border_brush,
             );
 
-            let pct_label = format!("{}%", state.opacity_percent.clamp(10, 100));
+            let pct_label = format!("{clamped_pct}%");
             draw_text_line(
                 rt,
                 &pct_label,
@@ -4297,42 +5137,320 @@ fn draw_subpanel_frame(
                 &border_brush,
             );
         }
-        SubPanelControls::Glass {
-            header_label_client,
-            header_value_client,
+        SubPanelControls::Filters {
+            smart_dark_chip,
+            monochrome_chip,
+            paper_tint_chip,
+            dimmer_chip,
+            acrylic_row,
+            slider_label_client,
+            slider_value_client,
             track_client,
             ..
         } => {
-            draw_text_line(
+            let shader_inactive_muted = state.acrylic_active;
+            draw_chip_button(
                 rt,
-                "模糊半径",
+                *smart_dark_chip,
+                "智能暗黑",
+                !shader_inactive_muted && state.shader_effects.smart_dark,
+                hovered_discrete
+                    == Some(SubPanelDiscreteControl::FilterItem(
+                        FilterSubPanelItem::SmartDark,
+                    )),
+                layout.dpi,
                 label_format,
-                to_d2d_rect(*header_label_client),
-                &muted_brush,
+                &hover_brush,
+                &active_brush,
+                if shader_inactive_muted {
+                    &muted_brush
+                } else {
+                    &fg_brush
+                },
+                &active_fg_brush,
+                &border_brush,
             );
-            let blur_clamped = if state.glass_blur_radius.is_finite() {
-                state
-                    .glass_blur_radius
-                    .clamp(GLASS_BLUR_MIN_PX, GLASS_BLUR_MAX_PX)
-            } else {
-                18.0
-            };
-            let blur_label = format!("{:.0} px", blur_clamped.round());
-            draw_text_line(
+            draw_chip_button(
                 rt,
-                &blur_label,
-                value_format,
-                to_d2d_rect(*header_value_client),
+                *monochrome_chip,
+                "墨水屏",
+                !shader_inactive_muted && state.shader_effects.monochrome,
+                hovered_discrete
+                    == Some(SubPanelDiscreteControl::FilterItem(
+                        FilterSubPanelItem::Monochrome,
+                    )),
+                layout.dpi,
+                label_format,
+                &hover_brush,
+                &active_brush,
+                if shader_inactive_muted {
+                    &muted_brush
+                } else {
+                    &fg_brush
+                },
+                &active_fg_brush,
+                &border_brush,
+            );
+            draw_chip_button(
+                rt,
+                *paper_tint_chip,
+                "纸感护眼",
+                !shader_inactive_muted && state.shader_effects.paper_tint,
+                hovered_discrete
+                    == Some(SubPanelDiscreteControl::FilterItem(
+                        FilterSubPanelItem::PaperTint,
+                    )),
+                layout.dpi,
+                label_format,
+                &hover_brush,
+                &active_brush,
+                if shader_inactive_muted {
+                    &muted_brush
+                } else {
+                    &fg_brush
+                },
+                &active_fg_brush,
+                &border_brush,
+            );
+            draw_chip_button(
+                rt,
+                *dimmer_chip,
+                "降亮",
+                !shader_inactive_muted && state.shader_effects.dimmer,
+                hovered_discrete
+                    == Some(SubPanelDiscreteControl::FilterItem(
+                        FilterSubPanelItem::Dimmer,
+                    )),
+                layout.dpi,
+                label_format,
+                &hover_brush,
+                &active_brush,
+                if shader_inactive_muted {
+                    &muted_brush
+                } else {
+                    &fg_brush
+                },
+                &active_fg_brush,
+                &border_brush,
+            );
+            draw_pip_action_row(
+                rt,
+                *acrylic_row,
+                "真·亚克力",
+                false,
+                hovered_discrete
+                    == Some(SubPanelDiscreteControl::FilterItem(
+                        FilterSubPanelItem::Acrylic,
+                    )),
+                Some(state.acrylic_active),
+                layout.dpi,
+                label_format,
+                &hover_brush,
+                &active_brush,
                 &fg_brush,
+                &active_fg_brush,
+                &border_brush,
             );
 
-            let ratio = ((blur_clamped - GLASS_BLUR_MIN_PX)
-                / (GLASS_BLUR_MAX_PX - GLASS_BLUR_MIN_PX))
-                .clamp(0.0, 1.0);
+            let (slider_title, slider_val_text, slider_ratio) = if state.acrylic_active {
+                let pct = state
+                    .acrylic_opacity_percent
+                    .clamp(ACRYLIC_OPACITY_MIN_PERCENT, ACRYLIC_OPACITY_MAX_PERCENT);
+                let r = f32::from(pct - ACRYLIC_OPACITY_MIN_PERCENT)
+                    / f32::from(ACRYLIC_OPACITY_MAX_PERCENT - ACRYLIC_OPACITY_MIN_PERCENT);
+                ("亚克力透光", format!("{pct}%"), r)
+            } else {
+                let w = state.paper_warmth.clamp(PAPER_WARMTH_MIN, PAPER_WARMTH_MAX);
+                let r = f32::from(w - PAPER_WARMTH_MIN)
+                    / f32::from(PAPER_WARMTH_MAX - PAPER_WARMTH_MIN);
+                ("纸感色温", format!("{w}%"), r)
+            };
+
+            draw_text_line(
+                rt,
+                slider_title,
+                label_format,
+                to_d2d_rect(*slider_label_client),
+                &muted_brush,
+            );
+            draw_text_line(
+                rt,
+                &slider_val_text,
+                value_format,
+                to_d2d_rect(*slider_value_client),
+                &fg_brush,
+            );
             draw_slider_control(
                 rt,
                 *track_client,
-                ratio,
+                slider_ratio,
+                layout.dpi,
+                &track_bg_brush,
+                &track_fill_brush,
+                &thumb_brush,
+                &border_brush,
+            );
+        }
+        SubPanelControls::Spotlight {
+            scope_window_chip,
+            scope_desktop_chip,
+            shape_circle_chip,
+            shape_ruler_chip,
+            shape_cutout_chip,
+            radius_label_client,
+            radius_value_client,
+            radius_track_client,
+            dim_label_client,
+            dim_value_client,
+            dim_track_client,
+            ..
+        } => {
+            draw_chip_button(
+                rt,
+                *scope_window_chip,
+                "单窗",
+                state.spotlight_scope == SpotlightScope::Window,
+                hovered_discrete
+                    == Some(SubPanelDiscreteControl::SpotlightItem(
+                        SpotlightSubPanelItem::ScopeWindow,
+                    )),
+                layout.dpi,
+                label_format,
+                &hover_brush,
+                &active_brush,
+                &fg_brush,
+                &active_fg_brush,
+                &border_brush,
+            );
+            draw_chip_button(
+                rt,
+                *scope_desktop_chip,
+                "全桌面",
+                state.spotlight_scope == SpotlightScope::Desktop,
+                hovered_discrete
+                    == Some(SubPanelDiscreteControl::SpotlightItem(
+                        SpotlightSubPanelItem::ScopeDesktop,
+                    )),
+                layout.dpi,
+                label_format,
+                &hover_brush,
+                &active_brush,
+                &fg_brush,
+                &active_fg_brush,
+                &border_brush,
+            );
+            draw_chip_button(
+                rt,
+                *shape_circle_chip,
+                "圆形",
+                state.spotlight_shape == SpotlightShape::Circle,
+                hovered_discrete
+                    == Some(SubPanelDiscreteControl::SpotlightItem(
+                        SpotlightSubPanelItem::ShapeCircle,
+                    )),
+                layout.dpi,
+                label_format,
+                &hover_brush,
+                &active_brush,
+                &fg_brush,
+                &active_fg_brush,
+                &border_brush,
+            );
+            draw_chip_button(
+                rt,
+                *shape_ruler_chip,
+                "阅读尺",
+                state.spotlight_shape == SpotlightShape::ReadingRuler,
+                hovered_discrete
+                    == Some(SubPanelDiscreteControl::SpotlightItem(
+                        SpotlightSubPanelItem::ShapeReadingRuler,
+                    )),
+                layout.dpi,
+                label_format,
+                &hover_brush,
+                &active_brush,
+                &fg_brush,
+                &active_fg_brush,
+                &border_brush,
+            );
+            draw_chip_button(
+                rt,
+                *shape_cutout_chip,
+                "压暗周边",
+                matches!(
+                    state.spotlight_shape,
+                    SpotlightShape::WindowCutout | SpotlightShape::AutoDimInactive
+                ),
+                hovered_discrete
+                    == Some(SubPanelDiscreteControl::SpotlightItem(
+                        SpotlightSubPanelItem::ShapeWindowCutout,
+                    )),
+                layout.dpi,
+                label_format,
+                &hover_brush,
+                &active_brush,
+                &fg_brush,
+                &active_fg_brush,
+                &border_brush,
+            );
+
+            let radius_clamped = state.spotlight_circle_radius_px.clamp(
+                SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+                SPOTLIGHT_CIRCLE_RADIUS_MAX_PX,
+            );
+            let radius_label = format!("{radius_clamped} px");
+            let radius_ratio = ((radius_clamped - SPOTLIGHT_CIRCLE_RADIUS_MIN_PX) as f32)
+                / ((SPOTLIGHT_CIRCLE_RADIUS_MAX_PX - SPOTLIGHT_CIRCLE_RADIUS_MIN_PX) as f32);
+            draw_text_line(
+                rt,
+                "圆形半径",
+                label_format,
+                to_d2d_rect(*radius_label_client),
+                &muted_brush,
+            );
+            draw_text_line(
+                rt,
+                &radius_label,
+                value_format,
+                to_d2d_rect(*radius_value_client),
+                &fg_brush,
+            );
+            draw_slider_control(
+                rt,
+                *radius_track_client,
+                radius_ratio,
+                layout.dpi,
+                &track_bg_brush,
+                &track_fill_brush,
+                &thumb_brush,
+                &border_brush,
+            );
+
+            let dim_clamped = state.spotlight_dim_opacity_percent.clamp(
+                SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
+                SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+            );
+            let dim_label = format!("{dim_clamped}%");
+            let dim_ratio = f32::from(dim_clamped - SPOTLIGHT_DIM_OPACITY_MIN_PERCENT)
+                / f32::from(SPOTLIGHT_DIM_OPACITY_MAX_PERCENT - SPOTLIGHT_DIM_OPACITY_MIN_PERCENT);
+            draw_text_line(
+                rt,
+                "压暗浓度",
+                label_format,
+                to_d2d_rect(*dim_label_client),
+                &muted_brush,
+            );
+            draw_text_line(
+                rt,
+                &dim_label,
+                value_format,
+                to_d2d_rect(*dim_value_client),
+                &fg_brush,
+            );
+            draw_slider_control(
+                rt,
+                *dim_track_client,
+                dim_ratio,
                 layout.dpi,
                 &track_bg_brush,
                 &track_fill_brush,
@@ -4505,6 +5623,52 @@ fn draw_pip_action_row(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_chip_button(
+    rt: &ID2D1DCRenderTarget,
+    chip_rect: RectI32,
+    label: &str,
+    active: bool,
+    hovered: bool,
+    dpi: u32,
+    label_format: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
+    hover_brush: &ID2D1SolidColorBrush,
+    active_brush: &ID2D1SolidColorBrush,
+    fg_brush: &ID2D1SolidColorBrush,
+    active_fg_brush: &ID2D1SolidColorBrush,
+    border_brush: &ID2D1SolidColorBrush,
+) {
+    let s = |dip: f32| scale_dip_to_px_f32(dip, dpi);
+    let rr = D2D1_ROUNDED_RECT {
+        rect: to_d2d_rect(chip_rect),
+        radiusX: s(6.0),
+        radiusY: s(6.0),
+    };
+    if active {
+        unsafe {
+            rt.FillRoundedRectangle(&rr, active_brush);
+        }
+    } else if hovered {
+        unsafe {
+            rt.FillRoundedRectangle(&rr, hover_brush);
+            rt.DrawRoundedRectangle(&rr, border_brush, 1.0, None);
+        }
+    } else {
+        unsafe {
+            rt.DrawRoundedRectangle(&rr, border_brush, 1.0, None);
+        }
+    }
+
+    let text_brush = if active { active_fg_brush } else { fg_brush };
+    let text_rect = D2D_RECT_F {
+        left: chip_rect.left as f32 + s(6.0),
+        top: chip_rect.top as f32,
+        right: (chip_rect.right as f32 - s(4.0)).max(chip_rect.left as f32 + s(8.0)),
+        bottom: chip_rect.bottom as f32,
+    };
+    draw_text_line(rt, label, label_format, text_rect, text_brush);
+}
+
 #[cfg(test)]
 mod tests {
     use lumapane_win32::BASE_DPI;
@@ -4553,26 +5717,29 @@ mod tests {
 
     #[test]
     fn slider_and_wheel_mappings_clamp_and_interpolate_accurately() {
-        assert_eq!(map_x_to_opacity_percent(0, 20, 120), 10);
-        assert_eq!(map_x_to_opacity_percent(20, 20, 120), 10);
-        assert_eq!(map_x_to_opacity_percent(70, 20, 120), 55);
+        assert_eq!(map_x_to_opacity_percent(0, 20, 120), 3);
+        assert_eq!(map_x_to_opacity_percent(20, 20, 120), 3);
+        assert_eq!(map_x_to_opacity_percent(70, 20, 120), 52);
         assert_eq!(map_x_to_opacity_percent(120, 20, 120), 100);
         assert_eq!(map_x_to_opacity_percent(999, 20, 120), 100);
 
-        assert!((map_x_to_blur_radius(0, 20, 140) - 2.0).abs() < 1e-4);
-        assert!((map_x_to_blur_radius(80, 20, 140) - 25.0).abs() < 1e-4);
-        assert!((map_x_to_blur_radius(140, 20, 140) - 48.0).abs() < 1e-4);
+        assert_eq!(map_x_to_u8_range(0, 20, 120, 35, 95), 35);
+        assert_eq!(map_x_to_u8_range(70, 20, 120, 35, 95), 65);
+        assert_eq!(map_x_to_u8_range(120, 20, 120, 35, 95), 95);
+        assert_eq!(map_x_to_u32_range(20, 20, 120, 60, 320), 60);
+        assert_eq!(map_x_to_u32_range(70, 20, 120, 60, 320), 190);
+        assert_eq!(map_x_to_u32_range(120, 20, 120, 60, 320), 320);
 
         // Extreme i32 bounds must saturate without signed subtraction overflow.
-        assert_eq!(map_x_to_opacity_percent(i32::MIN, 100, 300), 10);
+        assert_eq!(map_x_to_opacity_percent(i32::MIN, 100, 300), 3);
         assert_eq!(map_x_to_opacity_percent(i32::MAX, -100, 100), 100);
-        assert!((map_x_to_blur_radius(i32::MIN, 100, 300) - 2.0).abs() < 1e-4);
-        assert!((map_x_to_blur_radius(i32::MAX, -100, 100) - 48.0).abs() < 1e-4);
+        assert_eq!(map_x_to_u8_range(i32::MIN, 100, 300, 35, 95), 35);
+        assert_eq!(map_x_to_u32_range(i32::MAX, -100, 100, 60, 320), 320);
 
         assert_eq!(step_opacity_percent_by_wheel(75, 120), 80);
         assert_eq!(step_opacity_percent_by_wheel(75, -240), 65);
         assert_eq!(step_opacity_percent_by_wheel(98, 120), 100);
-        assert_eq!(step_opacity_percent_by_wheel(12, -120), 10);
+        assert_eq!(step_opacity_percent_by_wheel(6, -120), 3);
     }
 
     #[test]
@@ -4596,11 +5763,22 @@ mod tests {
             click_through: true,
             pip_active: true,
             pip_interact: true,
-            dark_active: false,
-            glass_active: true,
+            shader_effects: WindowShaderEffects {
+                smart_dark: false,
+                monochrome: true,
+                paper_tint: true,
+                dimmer: false,
+            },
+            acrylic_active: false,
+            spotlight_active: true,
             anchor_active: false,
             pip_hide_original: true,
-            glass_blur_radius: 24.0,
+            paper_warmth: 40,
+            acrylic_opacity_percent: 78,
+            spotlight_scope: SpotlightScope::Window,
+            spotlight_shape: SpotlightShape::Circle,
+            spotlight_circle_radius_px: 150,
+            spotlight_dim_opacity_percent: 60,
         };
 
         let text_format = d2d
@@ -4609,9 +5787,9 @@ mod tests {
 
         let mut theme_samples = Vec::new();
         for theme in [
-            ToolbarTheme::Dark,
-            ToolbarTheme::Light,
-            ToolbarTheme::Accent,
+            ResolvedToolbarTheme::Dark,
+            ResolvedToolbarTheme::Light,
+            ResolvedToolbarTheme::Accent((0x1D, 0x4E, 0xD8)),
         ] {
             let mut dib = PremultipliedDibSurface::new(layout.size).expect("capsule dib");
             d2d.render_to_dib(&mut dib, |rt, _dw, sz| {
@@ -4640,7 +5818,7 @@ mod tests {
         assert!(theme_samples[1][2] > 200 && theme_samples[1][0] > 200);
         assert!(theme_samples[2][0] > theme_samples[2][2] + 80);
 
-        // Render all 3 sub-panel kinds cleanly onto DIB surfaces.
+        // Render all 4 sub-panel kinds cleanly onto DIB surfaces.
         let label_fmt = d2d
             .create_text_format(UI_FONT_FAMILY, 12.0, false)
             .expect("label fmt");
@@ -4651,7 +5829,8 @@ mod tests {
         for kind in [
             ToolbarSubPanelKind::Opacity,
             ToolbarSubPanelKind::Pip,
-            ToolbarSubPanelKind::Glass,
+            ToolbarSubPanelKind::Filters,
+            ToolbarSubPanelKind::Spotlight,
         ] {
             let anchor_rect = layout
                 .button_slot(kind.anchor_button())
@@ -4665,7 +5844,7 @@ mod tests {
                     rt,
                     sz,
                     &sub_layout,
-                    ToolbarTheme::Dark,
+                    ResolvedToolbarTheme::Dark,
                     &state,
                     None,
                     &label_fmt,
@@ -4679,40 +5858,116 @@ mod tests {
                 .expect("subpanel center pixel");
             assert!(center_px[3] > 200);
         }
+    }
 
-        // Non-finite glass_blur_radius (NaN / Inf) must render safely without propagating NaN to Direct2D.
-        let glass_anchor = layout
-            .button_slot(ToolbarButtonId::Glass)
-            .expect("glass slot")
-            .screen_rect;
-        let glass_sub = compute_subpanel_layout(
-            ToolbarSubPanelKind::Glass,
-            layout.screen_rect,
-            glass_anchor,
-            work,
-            BASE_DPI,
+    #[test]
+    fn system_theme_and_dynamic_accent_contrast_resolve_cleanly() {
+        let dark_sys = SystemAppearance {
+            apps_dark_mode: true,
+            accent_rgb: (0x1D, 0x4E, 0xD8),
+        };
+        let light_sys = SystemAppearance {
+            apps_dark_mode: false,
+            accent_rgb: (0xFA, 0xCC, 0x15),
+        };
+
+        assert_eq!(
+            resolve_toolbar_theme(ToolbarTheme::System, dark_sys),
+            ResolvedToolbarTheme::Dark
         );
-        let mut nan_state = state.clone();
-        nan_state.glass_blur_radius = f32::NAN;
-        let mut nan_dib = PremultipliedDibSurface::new(glass_sub.size).expect("nan glass dib");
-        d2d.render_to_dib(&mut nan_dib, |rt, _dw, sz| {
-            draw_subpanel_frame(
+        assert_eq!(
+            resolve_toolbar_theme(ToolbarTheme::System, light_sys),
+            ResolvedToolbarTheme::Light
+        );
+        assert_eq!(
+            resolve_toolbar_theme(ToolbarTheme::Accent, light_sys),
+            ResolvedToolbarTheme::Accent((0xFA, 0xCC, 0x15))
+        );
+
+        let dark_accent_pal =
+            ToolbarPalette::for_resolved(ResolvedToolbarTheme::Accent((0x1D, 0x4E, 0xD8)));
+        assert!(
+            dark_accent_pal.icon_fg.r > 0.85,
+            "dark Windows accent should use light foreground ink"
+        );
+
+        let light_accent_pal =
+            ToolbarPalette::for_resolved(ResolvedToolbarTheme::Accent((0xFA, 0xCC, 0x15)));
+        assert!(
+            light_accent_pal.icon_fg.r < 0.2,
+            "bright Windows accent should automatically use dark foreground ink"
+        );
+    }
+
+    #[test]
+    fn cue_zero_opacity_keeps_hittest_alpha_floor_and_reveals_hover_backdrop_and_custom_color() {
+        let mut d2d = D2dContext::new().expect("d2d context");
+        let cue_size = PixelSize::new_clamped(44, 20);
+        let appearance = CueAppearance {
+            bg_opacity_percent: 0,
+            icon_rgb_override: Some((0xF5, 0x9E, 0x0B)),
+        };
+
+        let mut rest_dib = PremultipliedDibSurface::new(cue_size).expect("rest cue dib");
+        d2d.render_to_dib(&mut rest_dib, |rt, _dw, sz| {
+            draw_collapsed_chevron_cue(
                 rt,
                 sz,
-                &glass_sub,
-                ToolbarTheme::Dark,
-                &nan_state,
-                None,
-                &label_fmt,
-                &value_fmt,
+                BASE_DPI,
+                ResolvedToolbarTheme::Dark,
+                appearance,
+                true,
+                false,
+                false,
             )
         })
-        .expect("render glass subpanel with NaN blur radius");
+        .expect("render rest cue");
+
+        // Top-left interior pixel (away from chevron) should be practically invisible yet >= 1 alpha for hit-testing.
+        let rest_bg = rest_dib.pixel_bgra(6, 6).expect("rest bg px");
         assert!(
-            nan_dib
-                .pixel_bgra(glass_sub.size.width / 2, glass_sub.size.height / 2)
-                .expect("nan center px")[3]
-                > 200
+            (1..=4).contains(&rest_bg[3]),
+            "0% opacity rest cue must keep minimal hit-testable alpha floor (got {:?})",
+            rest_bg
+        );
+
+        // Hovering the 0% cue should softly reveal a visible pill backdrop while keeping custom amber chevron.
+        let mut hover_dib = PremultipliedDibSurface::new(cue_size).expect("hover cue dib");
+        d2d.render_to_dib(&mut hover_dib, |rt, _dw, sz| {
+            draw_collapsed_chevron_cue(
+                rt,
+                sz,
+                BASE_DPI,
+                ResolvedToolbarTheme::Dark,
+                appearance,
+                true,
+                true,
+                false,
+            )
+        })
+        .expect("render hover cue");
+
+        let hover_bg = hover_dib.pixel_bgra(6, 6).expect("hover bg px");
+        assert!(
+            hover_bg[3] >= 40,
+            "hovering 0% cue should reveal gentle backdrop feedback (got {:?})",
+            hover_bg
+        );
+
+        // Find the peak amber chevron pixel near the center and confirm R > G > B and opaque.
+        let mut found_amber = false;
+        for y in 6..16 {
+            for x in 16..28 {
+                let px = rest_dib.pixel_bgra(x, y).expect("chevron pixel");
+                if px[3] >= 180 && px[2] > px[1] && px[1] > px[0] {
+                    found_amber = true;
+                    break;
+                }
+            }
+        }
+        assert!(
+            found_amber,
+            "custom amber chevron color (#F59E0B) must render crisply even at 0% bg opacity"
         );
     }
 }

@@ -16,7 +16,8 @@ use std::time::Duration;
 use lumapane_core::{
     atomic_write_json, AnchorDockPreference, AnchorMouseAction, AppConfig, BatchMacroAction,
     GpuAdapterInfo, HwndId, KernelStats, NormalizedCropRect, RecoveryLedgerStore, RectI32,
-    SavedAppProfile, ToolbarButtonId, ToolbarTriggerMode, WindowAction,
+    SavedAppProfile, SpotlightShape, ToolbarButtonId, ToolbarTriggerMode, WindowAction,
+    WindowFilterToggleKind, WindowShaderEffects,
 };
 use lumapane_e2e::{
     activate_window_foreground, capture_and_save_desktop_png, client_point_to_screen,
@@ -37,9 +38,9 @@ use lumapane_overlay::{
 use lumapane_win32::{
     get_dpi_for_hwnd, get_extended_frame_bounds, get_monitor_bounds_for_hwnd,
     get_virtual_screen_bounds, get_window_class_name, get_window_rect_raw, hwnd_from_id,
-    is_valid_window, is_window_visible, percent_to_alpha, scale_dip_to_px, FilterKind,
-    KernelHandle, KernelSpawnOptions, OverlayController, PipOverlayAction, ToggleOrSet,
-    Win32Result, WindowStateRegistry,
+    is_valid_window, is_window_visible, percent_to_alpha, scale_dip_to_px, KernelHandle,
+    KernelSpawnOptions, OverlayController, PipOverlayAction, ToggleOrSet, Win32Result,
+    WindowStateRegistry,
 };
 use serde_json::json;
 use windows::Win32::Foundation::{BOOL, LPARAM, WPARAM};
@@ -163,6 +164,21 @@ impl OverlayController for InstrumentedOverlayManager {
         self.inner.needs_periodic_ui_tick(config, registry)
     }
 
+    fn needs_high_freq_ui_tick(&self) -> bool {
+        self.inner.needs_high_freq_ui_tick()
+    }
+
+    fn on_high_freq_cursor_tick(
+        &mut self,
+        now_ms: u64,
+        cursor: (i32, i32),
+        config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) {
+        self.inner
+            .on_high_freq_cursor_tick(now_ms, cursor, config, registry);
+    }
+
     fn on_periodic_ui_tick(
         &mut self,
         now_ms: u64,
@@ -183,16 +199,38 @@ impl OverlayController for InstrumentedOverlayManager {
         self.inner.handle_pip_action(hwnd, action, config, registry)
     }
 
-    fn handle_filter_action(
+    fn handle_window_filter_action(
         &mut self,
         hwnd: HwndId,
-        kind: FilterKind,
+        kind: WindowFilterToggleKind,
         mode: ToggleOrSet,
         config: &AppConfig,
         registry: &mut WindowStateRegistry,
     ) -> Win32Result<()> {
         self.inner
-            .handle_filter_action(hwnd, kind, mode, config, registry)
+            .handle_window_filter_action(hwnd, kind, mode, config, registry)
+    }
+
+    fn handle_set_shader_effects(
+        &mut self,
+        hwnd: HwndId,
+        effects: WindowShaderEffects,
+        config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) -> Win32Result<()> {
+        self.inner
+            .handle_set_shader_effects(hwnd, effects, config, registry)
+    }
+
+    fn handle_spotlight_action(
+        &mut self,
+        hwnd: HwndId,
+        mode: ToggleOrSet,
+        config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) -> Win32Result<()> {
+        self.inner
+            .handle_spotlight_action(hwnd, mode, config, registry)
     }
 
     fn handle_anchor_toggle(
@@ -251,6 +289,7 @@ impl LiveKernelHarness {
             excluded_pid: Some(current_pid),
             reconcile_crash_ledger: false,
             on_overlay_config_mutation: None,
+            on_remembered_app_state_changed: None,
         };
 
         let kernel = KernelHandle::spawn(opts, move |cfg| {
@@ -982,8 +1021,6 @@ fn scenario_06_top_hover_toolbar_popup_and_zero_focus_theft_real_click() {
     .expect("spawn target A");
     let hwnd_a = target_a.hwnd();
     let raw_hwnd_a = target_a.raw_hwnd();
-    let harness = ScopedKernelSession::acquire(cfg);
-
     move_cursor_to(bounds_a.right + 80, bounds_a.bottom + 80).expect("park cursor outside A");
     assert!(
         activate_window_foreground(hwnd_a),
@@ -991,6 +1028,8 @@ fn scenario_06_top_hover_toolbar_popup_and_zero_focus_theft_real_click() {
     );
     sleep_pumping(Duration::from_millis(100));
     assert_eq!(unsafe { GetForegroundWindow() }, raw_hwnd_a);
+
+    let harness = ScopedKernelSession::acquire(cfg);
 
     let ext_a = get_extended_frame_bounds(hwnd_a).expect("target A extended bounds");
     let dpi_a = get_dpi_for_hwnd(hwnd_a);
@@ -1002,7 +1041,11 @@ fn scenario_06_top_hover_toolbar_popup_and_zero_focus_theft_real_click() {
     .expect("move cursor into top-center adaptive band trigger hotzone");
 
     let cue_rect = wait_until(Duration::from_secs(2), Duration::from_millis(35), || {
-        harness.eval_overlay(|mgr, _, _| mgr.toolbar().collapsed_indicator_screen_rect())
+        harness.eval_overlay(move |mgr, _, _| {
+            (mgr.toolbar().cue_target_hwnd() == Some(hwnd_a))
+                .then(|| mgr.toolbar().collapsed_indicator_screen_rect())
+                .flatten()
+        })
     })
     .expect("LumaPane.HoverToolbarCue must appear when hovering CenterArrow adaptive band");
 
@@ -1477,17 +1520,18 @@ fn scenario_08_cropped_pip_non_sw_hide_keepalive_interact_mapped_click_and_autom
 }
 
 #[test]
-fn scenario_09_d3d11_smart_dark_image_preservation_and_semantic_glass_pixel_sampling() {
+fn scenario_09_d3d11_composable_filters_acrylic_backdrop_and_spotlight_e2e() {
     let _suite_lock = DESKTOP_SUITE_LOCK
         .lock()
         .unwrap_or_else(|p| p.into_inner());
     let _cursor_guard = CursorRestoreGuard::capture();
-    let (scenario_dir, screenshots_dir) = prepare_scenario_dir("scenario-09-d3d11-shaders");
+    let (scenario_dir, screenshots_dir) = prepare_scenario_dir("scenario-09-filters-and-focus");
 
     let mut cfg = isolated_base_config();
     cfg.hover_toolbar.enabled = false;
     cfg.filters.dark_smart_preserve_images = true;
     cfg.filters.dark_auto_exempt_native_dark = true;
+    cfg.spotlight.default_shape = SpotlightShape::Circle;
     let bounds_a = RectI32::new(160, 130, 680, 490);
     let target_a = TargetProcessGuard::spawn(TargetSpawnSpec {
         title: "LumaPaneE2E-S09-ShaderSurfaceA".to_string(),
@@ -1497,7 +1541,7 @@ fn scenario_09_d3d11_smart_dark_image_preservation_and_semantic_glass_pixel_samp
     })
     .expect("spawn target A");
     let hwnd_a = target_a.hwnd();
-    let harness = ScopedKernelSession::acquire(cfg);
+    let harness = ScopedKernelSession::acquire(cfg.clone());
 
     move_cursor_to(bounds_a.right + 100, bounds_a.bottom + 100)
         .expect("park cursor outside shader target A");
@@ -1507,7 +1551,66 @@ fn scenario_09_d3d11_smart_dark_image_preservation_and_semantic_glass_pixel_samp
     );
     sleep_pumping(Duration::from_millis(160));
 
+    let ext_init = get_extended_frame_bounds(hwnd_a).expect("extended frame bounds A");
+    let win_w = ext_init.width().max(520);
+    let win_h = ext_init.height().max(360);
+    let work = get_monitor_bounds_for_hwnd(hwnd_a)
+        .map(|m| m.work_rect)
+        .unwrap_or_else(|_| get_virtual_screen_bounds());
+    let candidate_origins = [
+        (bounds_a.left, bounds_a.top),
+        ((work.right - win_w - 60).max(work.left + 20), work.top + 40),
+        (work.left + 40, (work.bottom - win_h - 60).max(work.top + 40)),
+        (
+            (work.right - win_w - 60).max(work.left + 20),
+            (work.bottom - win_h - 60).max(work.top + 40),
+        ),
+        (
+            work.left + (work.width() - win_w).max(0) / 2,
+            work.top + (work.height() - win_h).max(0) / 2,
+        ),
+    ];
+
+    for &(cand_x, cand_y) in &candidate_origins {
+        unsafe {
+            let _ = SetWindowPos(
+                target_a.raw_hwnd(),
+                HWND_TOP,
+                cand_x,
+                cand_y,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE,
+            );
+        }
+        sleep_pumping(Duration::from_millis(80));
+        let Ok(c_rect) = client_rect_to_screen(hwnd_a, TARGET_CRIMSON_SAMPLE_CLIENT_RECT) else {
+            continue;
+        };
+        let Ok(w_rect) = client_rect_to_screen(hwnd_a, TARGET_PURE_WHITE_SAMPLE_CLIENT_RECT) else {
+            continue;
+        };
+        let is_unobstructed = [c_rect, w_rect].into_iter().all(|rc| {
+            let pt = windows::Win32::Foundation::POINT {
+                x: (rc.left + rc.right) / 2,
+                y: (rc.top + rc.bottom) / 2,
+            };
+            let hit = unsafe { windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(pt) };
+            let root = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::GetAncestor(
+                    hit,
+                    windows::Win32::UI::WindowsAndMessaging::GA_ROOT,
+                )
+            };
+            lumapane_win32::id_from_hwnd(root) == hwnd_a
+        });
+        if is_unobstructed {
+            break;
+        }
+    }
+
     let ext_a = get_extended_frame_bounds(hwnd_a).expect("extended frame bounds A");
+    let _ = move_cursor_to(ext_a.right + 100, ext_a.bottom + 100);
     let white_screen_rect =
         client_rect_to_screen(hwnd_a, TARGET_PURE_WHITE_SAMPLE_CLIENT_RECT)
             .expect("white sample screen rect");
@@ -1518,18 +1621,35 @@ fn scenario_09_d3d11_smart_dark_image_preservation_and_semantic_glass_pixel_samp
         client_rect_to_screen(hwnd_a, TARGET_EMERALD_SAMPLE_CLIENT_RECT)
             .expect("emerald sample screen rect");
 
-    // 1. Sample baseline screen pixels via GetDC(NULL) + BitBlt before enabling Smart Dark.
-    let baseline_capture = CapturedDesktopImage::capture_screen_rect(ext_a)
-        .expect("capture baseline unobstructed target A");
-    let base_white = baseline_capture
-        .sample_sub_rect(white_screen_rect)
-        .expect("sample baseline white region");
-    let base_crimson = baseline_capture
-        .sample_sub_rect(crimson_screen_rect)
-        .expect("sample baseline crimson region");
-    let base_emerald = baseline_capture
-        .sample_sub_rect(emerald_screen_rect)
-        .expect("sample baseline emerald region");
+    // 1. Sample baseline screen pixels via GetDC(NULL) + BitBlt after DWM open animation settles.
+    let mut last_debug = String::new();
+    let (_baseline_capture, base_white, base_crimson, base_emerald) = wait_until(
+        Duration::from_secs(3),
+        Duration::from_millis(80),
+        || {
+            unsafe {
+                let _ = InvalidateRect(target_a.raw_hwnd(), None, BOOL(1));
+                let _ = UpdateWindow(target_a.raw_hwnd());
+            }
+            sleep_pumping(Duration::from_millis(60));
+            let img = CapturedDesktopImage::capture_screen_rect(ext_a).ok()?;
+            let w_stats = img.sample_sub_rect(white_screen_rect).ok()?;
+            let c_stats = img.sample_sub_rect(crimson_screen_rect).ok()?;
+            let e_stats = img.sample_sub_rect(emerald_screen_rect).ok()?;
+            last_debug = format!(
+                "ext={ext_a:?} w={w_stats:?} c={c_stats:?} e={e_stats:?}"
+            );
+            (w_stats.avg_r > 240.0
+                && w_stats.avg_g > 240.0
+                && w_stats.avg_b > 240.0
+                && c_stats.avg_chroma_255 > 100.0
+                && e_stats.avg_chroma_255 > 80.0)
+                .then_some((img, w_stats, c_stats, e_stats))
+        },
+    )
+    .unwrap_or_else(|| {
+        panic!("baseline unobstructed target A must settle: {last_debug}")
+    });
 
     assert!(
         base_white.avg_r > 240.0 && base_white.avg_g > 240.0 && base_white.avg_b > 240.0,
@@ -1544,7 +1664,7 @@ fn scenario_09_d3d11_smart_dark_image_preservation_and_semantic_glass_pixel_samp
         "baseline emerald image tile must have high chroma and dominant G, got {base_emerald:?}"
     );
 
-    // 2. Enable Smart Dark filter (FilterKind::Dark).
+    // 2. Enable Smart Dark filter (WindowFilterToggleKind::SmartDark).
     harness
         .kernel()
         .act_on_window(hwnd_a, WindowAction::SetDark(true))
@@ -1612,49 +1732,51 @@ fn scenario_09_d3d11_smart_dark_image_preservation_and_semantic_glass_pixel_samp
         "Smart Dark must preserve vivid emerald dominant G hue (not invert to magenta), got {dark_emerald:?}"
     );
 
-    // 3. Switch to 3-Layer Semantic Glass (FilterKind::Glass) and poll real composited desktop pixels!
+    // 3. Switch to composable PaperTint + Monochrome (warm E-Ink grayscale) at 60fps with zero host alpha downgrade!
     harness
         .kernel()
-        .act_on_window(hwnd_a, WindowAction::SetGlass(true))
-        .expect("SetGlass(true) on target A");
+        .act_on_window(
+            hwnd_a,
+            WindowAction::SetWindowShaderEffects(WindowShaderEffects {
+                smart_dark: false,
+                monochrome: true,
+                paper_tint: true,
+                dimmer: false,
+            }),
+        )
+        .expect("SetWindowShaderEffects(PaperTint + Monochrome) on target A");
 
-    let glass_hwnd = wait_until(
+    let paper_hwnd = wait_until(
         Duration::from_secs(3),
         Duration::from_millis(40),
         || {
             let fh = harness.eval_overlay(move |mgr, _, _| {
-                mgr.filters()
-                    .and_then(|f| {
-                        (f.active_filter_for(hwnd_a) == Some(FilterKind::Glass))
-                            .then(|| f.filter_overlay_hwnd_for(hwnd_a))
-                            .flatten()
-                    })
+                mgr.filters().and_then(|f| {
+                    let eff = f.active_effects_for(hwnd_a);
+                    (eff.paper_tint && eff.monochrome)
+                        .then(|| f.filter_overlay_hwnd_for(hwnd_a))
+                        .flatten()
+                })
             })?;
             is_window_visible(fh).then_some(fh)
         },
     )
-    .expect("LumaPane.FilterOverlay must remain active and visible in FilterKind::Glass mode");
+    .expect("LumaPane.FilterOverlay must stay visible for composable PaperTint + Monochrome");
 
-    assert!(is_valid_window(glass_hwnd) && is_window_visible(glass_hwnd));
-    let glass_ex = query_window_ex_style(glass_hwnd);
+    assert!(is_valid_window(paper_hwnd) && is_window_visible(paper_hwnd));
+    let paper_ex = query_window_ex_style(paper_hwnd);
+    assert_ne!(paper_ex & WS_EX_TRANSPARENT.0, 0);
+    assert_ne!(paper_ex & WS_EX_NOACTIVATE.0, 0);
     assert_ne!(
-        glass_ex & WS_EX_TRANSPARENT.0,
-        0,
-        "LumaPane.FilterOverlay in Glass mode must retain WS_EX_TRANSPARENT"
-    );
-    assert_ne!(
-        glass_ex & WS_EX_NOACTIVATE.0,
-        0,
-        "LumaPane.FilterOverlay in Glass mode must retain WS_EX_NOACTIVATE"
+        query_layered_alpha(hwnd_a),
+        Some(26),
+        "Composable shader filters must never downgrade host window alpha"
     );
 
-    let (glass_capture, glass_white, glass_crimson, glass_emerald) = wait_until(
+    let (paper_capture, paper_white, paper_crimson, paper_emerald) = wait_until(
         Duration::from_secs(4),
         Duration::from_millis(140),
         || {
-            if query_layered_alpha(hwnd_a) != Some(26) {
-                return None;
-            }
             unsafe {
                 let _ = InvalidateRect(target_a.raw_hwnd(), None, BOOL(1));
                 let _ = UpdateWindow(target_a.raw_hwnd());
@@ -1662,58 +1784,106 @@ fn scenario_09_d3d11_smart_dark_image_preservation_and_semantic_glass_pixel_samp
             sleep_pumping(Duration::from_millis(90));
 
             let _cap_guard =
-                ScopedCaptureAffinityGuard::temporarily_allow_capture(glass_hwnd).ok()?;
+                ScopedCaptureAffinityGuard::temporarily_allow_capture(paper_hwnd).ok()?;
             let img =
                 CapturedDesktopImage::capture_screen_rect(expand_rect_clamped(ext_a, 16)).ok()?;
             let w_stats = img.sample_sub_rect(white_screen_rect).ok()?;
             let c_stats = img.sample_sub_rect(crimson_screen_rect).ok()?;
             let e_stats = img.sample_sub_rect(emerald_screen_rect).ok()?;
-            (w_stats.avg_luma_255 > 115.0).then_some((img, w_stats, c_stats, e_stats))
+            (w_stats.avg_luma_255 > 130.0 && c_stats.avg_chroma_255 < 45.0)
+                .then_some((img, w_stats, c_stats, e_stats))
         },
     )
-    .expect("Semantic Glass must apply host backdrop alpha=26 and transition white region out of Smart Dark (> 115.0)");
+    .expect("PaperTint + Monochrome must render warm paper luminance (> 130) and desaturate crimson");
+
+    assert!(
+        paper_white.avg_r >= paper_white.avg_b,
+        "PaperTint white region must stay warm (R >= B), got {paper_white:?}"
+    );
+    assert!(
+        paper_emerald.avg_chroma_255 < 45.0,
+        "Monochrome E-Ink must desaturate vivid emerald block, got {paper_emerald:?}"
+    );
+
+    let paper_shot = screenshots_dir.join("09b-paper-eink-shader.png");
+    paper_capture
+        .save_png(&paper_shot)
+        .expect("save 09b-paper-eink-shader.png");
+
+    // 4. Switch to True Acrylic (exclusive with shader filters) + stack Focus Spotlight simultaneously!
+    harness
+        .kernel()
+        .act_on_window(
+            hwnd_a,
+            WindowAction::SetWindowFilter(WindowFilterToggleKind::Acrylic, true),
+        )
+        .expect("SetWindowFilter(Acrylic, true)");
+
+    let backdrop_hwnd = wait_until(
+        Duration::from_secs(3),
+        Duration::from_millis(40),
+        || {
+            harness
+                .eval_overlay(move |mgr, _, _| {
+                    let shader_cleared = mgr
+                        .filters()
+                        .is_none_or(|f| !f.active_effects_for(hwnd_a).is_any_active());
+                    shader_cleared
+                        .then(|| mgr.acrylic().backdrop_hwnd_for(hwnd_a))
+                        .flatten()
+                })
+                .filter(|&bh| is_window_visible(bh))
+        },
+    )
+    .expect("LumaPane.AcrylicBackdrop must appear directly behind target A and clear shader overlay");
 
     assert_eq!(
         query_layered_alpha(hwnd_a),
-        Some(26),
-        "Semantic Glass must attenuate underlying host window to GLASS_HOST_BACKDROP_ALPHA (26)"
+        Some(percent_to_alpha(cfg.filters.acrylic_opacity_percent)),
+        "True Acrylic must apply configured host alpha via WindowStateRegistry"
     );
     assert!(
-        glass_white.avg_luma_255 > 115.0,
-        "Semantic Glass Layer-3 frosted white background luminance must exceed 115.0, got {:.1}",
-        glass_white.avg_luma_255
-    );
-    assert!(
-        glass_crimson.avg_r > glass_crimson.avg_g + 75.0,
-        "Semantic Glass Layer-1 vivid crimson block must preserve dominant red chroma, got {glass_crimson:?}"
-    );
-    assert!(
-        glass_emerald.avg_g > glass_emerald.avg_r + 75.0,
-        "Semantic Glass Layer-1 vivid emerald block must preserve dominant green chroma, got {glass_emerald:?}"
+        is_window_ordered_behind(hwnd_a, backdrop_hwnd),
+        "LumaPane.AcrylicBackdrop must sit strictly behind target window"
     );
 
-    let glass_shot = screenshots_dir.join("09b-semantic-glass-shader.png");
-    glass_capture
-        .save_png(&glass_shot)
-        .expect("save 09b-semantic-glass-shader.png");
+    // Stack Focus Spotlight on top of Acrylic cleanly.
+    harness
+        .kernel()
+        .act_on_window(hwnd_a, WindowAction::SetSpotlight(true))
+        .expect("SetSpotlight(true) stacked with Acrylic");
+
+    let spot_hwnd = wait_until(
+        Duration::from_secs(3),
+        Duration::from_millis(40),
+        || {
+            harness
+                .eval_overlay(move |mgr, _, _| {
+                    mgr.spotlight().pool().window_surface_hwnd_for(hwnd_a)
+                })
+                .filter(|&sh| is_window_visible(sh))
+        },
+    )
+    .expect("Window Spotlight surface must become visible alongside Acrylic");
+
+    let spot_ex = query_window_ex_style(spot_hwnd);
+    assert_ne!(spot_ex & WS_EX_TRANSPARENT.0, 0);
+    assert_ne!(spot_ex & WS_EX_NOACTIVATE.0, 0);
+
+    harness
+        .kernel()
+        .act_on_window(hwnd_a, WindowAction::Restore)
+        .expect("Restore target A");
 
     log_e2e_line(&format!(
-        "Scenario 9: Smart Dark white luma {:.1} -> {:.1} (<90), crimson R={:.1}/G={:.1}/B={:.1}, emerald R={:.1}/G={:.1}/B={:.1}; Semantic Glass hostAlpha=26, white luma={:.1} (>115), crimson R={:.1}/G={:.1}, emerald G={:.1}/R={:.1} -> {}, {}",
+        "Scenario 9: SmartDark white luma {:.1}->{:.1}, Paper+EInk white R={:.1}/B={:.1}, crimson chroma={:.1}; Acrylic backdrop={backdrop_hwnd} behind {hwnd_a}; Spotlight={spot_hwnd} -> {}, {}",
         base_white.avg_luma_255,
         dark_white.avg_luma_255,
-        dark_crimson.avg_r,
-        dark_crimson.avg_g,
-        dark_crimson.avg_b,
-        dark_emerald.avg_r,
-        dark_emerald.avg_g,
-        dark_emerald.avg_b,
-        glass_white.avg_luma_255,
-        glass_crimson.avg_r,
-        glass_crimson.avg_g,
-        glass_emerald.avg_g,
-        glass_emerald.avg_r,
+        paper_white.avg_r,
+        paper_white.avg_b,
+        paper_crimson.avg_chroma_255,
         dark_shot.display(),
-        glass_shot.display()
+        paper_shot.display()
     ));
 }
 

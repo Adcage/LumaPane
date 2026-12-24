@@ -6,14 +6,17 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lumapane_core::{
-    normalize_exe_name, AppConfig, ForegroundAction, GpuAdapterInfo, HwndId, KernelCommand,
-    RecoveryLedgerStore, RectI32, RuleFilterMode, SavedAppProfile, WindowAction,
+    normalize_exe_name, AppConfig, BatchMacroAction, ForegroundAction, GpuAdapterInfo, HwndId,
+    KernelCommand, OverlayConfigMutation, RecoveryLedgerStore, RectI32, RuleFilterMode,
+    SavedAppProfile, SpotlightScope, SpotlightShape, WindowAction, WindowFilterToggleKind,
+    WindowShaderEffects, ACRYLIC_OPACITY_MAX_PERCENT, PAPER_WARMTH_MAX,
+    SPOTLIGHT_CIRCLE_RADIUS_MIN_PX, SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
 };
 use lumapane_win32::dpi::{hwnd_from_id, id_from_hwnd};
 use lumapane_win32::error::Win32Error;
 use lumapane_win32::kernel::{
     find_click_through_window_at_point, KernelHandle, KernelSpawnOptions, OverlayController,
-    PipOverlayAction,
+    PipOverlayAction, ToggleOrSet,
 };
 use lumapane_win32::registry::{percent_to_alpha, WindowStateRegistry};
 use windows::core::PCWSTR;
@@ -349,6 +352,7 @@ fn kernel_lifecycle_command_roundtrip_and_clean_shutdown() {
         excluded_pid: None,
         reconcile_crash_ledger: true,
         on_overlay_config_mutation: None,
+        on_remembered_app_state_changed: None,
     };
 
     let kernel =
@@ -471,6 +475,7 @@ fn lock_free_config_hotswap_and_overlay_winevent_notifications() {
         excluded_pid: None,
         reconcile_crash_ledger: true,
         on_overlay_config_mutation: None,
+        on_remembered_app_state_changed: None,
     };
 
     let kernel = KernelHandle::spawn(options, move |_cfg| {
@@ -555,8 +560,9 @@ fn saved_app_profile_auto_apply_on_show_and_blacklist_silencing() {
         topmost: Some(true),
         opacity_percent: Some(80),
         click_through: None,
-        dark_mode: None,
-        glass_mode: None,
+        shader_effects: WindowShaderEffects::default(),
+        acrylic_mode: None,
+        spotlight_enabled: None,
         pip_crop_norm: None,
     });
 
@@ -566,6 +572,7 @@ fn saved_app_profile_auto_apply_on_show_and_blacklist_silencing() {
         excluded_pid: None,
         reconcile_crash_ledger: true,
         on_overlay_config_mutation: None,
+        on_remembered_app_state_changed: None,
     };
 
     let kernel = KernelHandle::spawn_with_noop_overlay(options).expect("spawn kernel");
@@ -676,6 +683,7 @@ fn periodic_ui_tick_executes_returned_actions_and_factory_error_propagates() {
         excluded_pid: None,
         reconcile_crash_ledger: false,
         on_overlay_config_mutation: None,
+        on_remembered_app_state_changed: None,
     };
     let err_res = KernelHandle::spawn(fail_options, |_cfg| -> Result<PeriodicActionOverlay, _> {
         Err(Win32Error::InvalidWindow(HwndId::from_raw(999)))
@@ -695,6 +703,7 @@ fn periodic_ui_tick_executes_returned_actions_and_factory_error_propagates() {
         excluded_pid: None,
         reconcile_crash_ledger: false,
         on_overlay_config_mutation: None,
+        on_remembered_app_state_changed: None,
     };
     let kernel = KernelHandle::spawn(ok_options, move |_cfg| {
         Ok(PeriodicActionOverlay {
@@ -742,6 +751,7 @@ fn startup_crash_ledger_reconciles_and_batch_macro_untops_all() {
         excluded_pid: None,
         reconcile_crash_ledger: true,
         on_overlay_config_mutation: None,
+        on_remembered_app_state_changed: None,
     };
     let kernel =
         KernelHandle::spawn_with_noop_overlay(options).expect("spawn kernel with crash reconcile");
@@ -786,6 +796,7 @@ fn concurrent_shutdown_calls_from_multiple_threads_all_succeed() {
             excluded_pid: None,
             reconcile_crash_ledger: false,
             on_overlay_config_mutation: None,
+            on_remembered_app_state_changed: None,
         };
 
         let kernel =
@@ -869,6 +880,7 @@ fn hotkey_toggle_click_through_rescues_ghost_window_under_cursor_instead_of_fore
             excluded_pid: None,
             reconcile_crash_ledger: false,
             on_overlay_config_mutation: None,
+            on_remembered_app_state_changed: None,
         };
         let kernel =
             KernelHandle::spawn_with_noop_overlay(options).expect("spawn ghost rescue kernel");
@@ -938,6 +950,7 @@ fn hotkey_toggle_pip_interact_targets_active_pip_when_not_foreground() {
         excluded_pid: None,
         reconcile_crash_ledger: false,
         on_overlay_config_mutation: None,
+        on_remembered_app_state_changed: None,
     };
     let kernel = KernelHandle::spawn(options, move |_cfg| {
         Ok(SmartTargetOverlay {
@@ -958,4 +971,391 @@ fn hotkey_toggle_pip_interact_targets_active_pip_when_not_foreground() {
     assert_eq!(received, (target_id, PipOverlayAction::ToggleInteract));
 
     kernel.shutdown().expect("shutdown smart target kernel");
+}
+
+struct FiltersAndFocusOverlay {
+    events_tx: mpsc::Sender<String>,
+    pending_mutations: Vec<OverlayConfigMutation>,
+    high_freq_enabled: bool,
+    high_freq_ticks_sent: usize,
+}
+
+impl OverlayController for FiltersAndFocusOverlay {
+    fn on_config_updated(&mut self, config: &AppConfig, _registry: &mut WindowStateRegistry) {
+        let _ = self.events_tx.send(format!(
+            "config_updated:radius={}:dim={}:scope={:?}:shape={:?}:warmth={}:acrylic={}:auto_dim={}",
+            config.spotlight.circle_radius_px,
+            config.spotlight.dim_opacity_percent,
+            config.spotlight.default_scope,
+            config.spotlight.default_shape,
+            config.filters.paper_warmth,
+            config.filters.acrylic_opacity_percent,
+            config.spotlight.auto_dim_inactive_enabled,
+        ));
+    }
+
+    fn needs_high_freq_ui_tick(&self) -> bool {
+        self.high_freq_enabled
+    }
+
+    fn on_high_freq_cursor_tick(
+        &mut self,
+        _now_ms: u64,
+        _cursor: (i32, i32),
+        _config: &AppConfig,
+        _registry: &mut WindowStateRegistry,
+    ) {
+        if self.high_freq_ticks_sent == 0 {
+            self.high_freq_ticks_sent += 1;
+            let _ = self.events_tx.send("high_freq_cursor_tick".to_string());
+        }
+        self.high_freq_enabled = false;
+    }
+
+    fn drain_config_mutations(&mut self) -> Vec<OverlayConfigMutation> {
+        std::mem::take(&mut self.pending_mutations)
+    }
+
+    fn handle_window_filter_action(
+        &mut self,
+        hwnd: HwndId,
+        kind: WindowFilterToggleKind,
+        mode: ToggleOrSet,
+        config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) -> lumapane_win32::Win32Result<()> {
+        if kind == WindowFilterToggleKind::Acrylic {
+            let next = mode.resolve(registry.is_acrylic_mode(hwnd));
+            registry.set_acrylic_mode(hwnd, next, config.filters.acrylic_opacity_percent)?;
+        } else {
+            let mut effects = registry.shader_effects(hwnd);
+            let next = mode.resolve(effects.get(kind));
+            effects.set(kind, next);
+            registry.set_shader_effects(hwnd, effects)?;
+        }
+        let _ = self
+            .events_tx
+            .send(format!("filter:{}:{kind:?}:{mode:?}", hwnd.raw()));
+        Ok(())
+    }
+
+    fn handle_set_shader_effects(
+        &mut self,
+        hwnd: HwndId,
+        effects: WindowShaderEffects,
+        _config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) -> lumapane_win32::Win32Result<()> {
+        registry.set_shader_effects(hwnd, effects)?;
+        let _ = self.events_tx.send(format!(
+            "shader_effects:{}:{}",
+            hwnd.raw(),
+            effects.is_any_active()
+        ));
+        Ok(())
+    }
+
+    fn handle_spotlight_action(
+        &mut self,
+        hwnd: HwndId,
+        mode: ToggleOrSet,
+        _config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) -> lumapane_win32::Win32Result<()> {
+        let next = mode.resolve(registry.is_spotlight_enabled(hwnd));
+        registry.set_spotlight_enabled(hwnd, next)?;
+        let _ = self
+            .events_tx
+            .send(format!("spotlight:{}:{next}", hwnd.raw()));
+        Ok(())
+    }
+
+    fn handle_batch_macro(
+        &mut self,
+        action: BatchMacroAction,
+        config: &AppConfig,
+        _registry: &mut WindowStateRegistry,
+    ) -> lumapane_win32::Win32Result<()> {
+        let _ = self.events_tx.send(format!(
+            "batch:{action:?}:auto_dim={}",
+            config.spotlight.auto_dim_inactive_enabled
+        ));
+        Ok(())
+    }
+}
+
+#[test]
+fn kernel_dispatches_new_filters_spotlight_high_freq_tick_and_config_mutations() {
+    let temp = TempDirGuard::new("filters_and_focus");
+    let win = TestWindow::create_overlapped(
+        "FiltersAndFocusTarget",
+        RectI32::new(140, 140, 540, 440),
+        true,
+    );
+    let target_id = win.id();
+
+    let (ev_tx, ev_rx) = mpsc::channel::<String>();
+    let (mut_tx, mut_rx) = mpsc::channel::<OverlayConfigMutation>();
+
+    let options = KernelSpawnOptions {
+        initial_config: Arc::new(AppConfig::default()),
+        ledger_store: temp.ledger_store(),
+        excluded_pid: None,
+        reconcile_crash_ledger: false,
+        on_overlay_config_mutation: Some(Arc::new(move |m| {
+            let _ = mut_tx.send(m);
+        })),
+        on_remembered_app_state_changed: None,
+    };
+
+    let queued_mutations = vec![
+        OverlayConfigMutation::SetPipHideOriginal(false),
+        OverlayConfigMutation::SetSpotlightCircleRadius(10),
+        OverlayConfigMutation::SetSpotlightDimOpacity(200),
+        OverlayConfigMutation::SetSpotlightScope(SpotlightScope::Desktop),
+        OverlayConfigMutation::SetSpotlightShape(SpotlightShape::ReadingRuler),
+        OverlayConfigMutation::SetPaperWarmth(250),
+        OverlayConfigMutation::SetAcrylicOpacity(250),
+    ];
+
+    let kernel = KernelHandle::spawn(options, move |_cfg| {
+        Ok(FiltersAndFocusOverlay {
+            events_tx: ev_tx,
+            pending_mutations: queued_mutations,
+            high_freq_enabled: true,
+            high_freq_ticks_sent: 0,
+        })
+    })
+    .expect("spawn filters and focus kernel");
+
+    // High-freq tick fires and drains clamped OverlayConfigMutations
+    assert!(
+        recv_matching_event(&ev_rx, "high_freq_cursor_tick", Duration::from_secs(2)),
+        "expected 16ms high-freq cursor tick to invoke on_high_freq_cursor_tick"
+    );
+    assert!(
+        recv_matching_event(
+            &ev_rx,
+            &format!(
+                "config_updated:radius={}:dim={}:scope=Desktop:shape=ReadingRuler:warmth={}:acrylic={}:auto_dim=false",
+                SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+                SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+                PAPER_WARMTH_MAX,
+                ACRYLIC_OPACITY_MAX_PERCENT,
+            ),
+            Duration::from_secs(2),
+        ),
+        "expected clamped OverlayConfigMutation batch to update kernel config and notify controller"
+    );
+    let mut forwarded_count = 0_usize;
+    while mut_rx.recv_timeout(Duration::from_millis(100)).is_ok() {
+        forwarded_count += 1;
+    }
+    assert_eq!(forwarded_count, 7);
+
+    // Desktop-level ForegroundActions dispatch directly to batch macros without foreground focus
+    kernel
+        .act_on_foreground(ForegroundAction::ToggleDesktopSpotlight)
+        .unwrap();
+    kernel
+        .act_on_foreground(ForegroundAction::TriggerSpotlightPulse)
+        .unwrap();
+    kernel
+        .run_batch_macro(BatchMacroAction::ToggleAutoDimInactive)
+        .unwrap();
+
+    assert!(recv_matching_event(
+        &ev_rx,
+        "batch:ToggleDesktopSpotlight:auto_dim=false",
+        Duration::from_secs(2)
+    ));
+    assert!(recv_matching_event(
+        &ev_rx,
+        "batch:TriggerSpotlightPulse:auto_dim=false",
+        Duration::from_secs(2)
+    ));
+    assert!(recv_matching_event(
+        &ev_rx,
+        "batch:ToggleAutoDimInactive:auto_dim=true",
+        Duration::from_secs(2)
+    ));
+
+    // Per-window shader effects + spotlight + QueryManagedProfiles + Restore
+    let stacked = WindowShaderEffects {
+        smart_dark: true,
+        paper_tint: true,
+        ..Default::default()
+    };
+    kernel
+        .act_on_window(target_id, WindowAction::SetWindowShaderEffects(stacked))
+        .unwrap();
+    kernel
+        .act_on_window(target_id, WindowAction::SetSpotlight(true))
+        .unwrap();
+
+    let profiles = kernel.query_managed_profiles().unwrap();
+    let snap = profiles.get(&target_id).expect("managed profile snapshot");
+    assert_eq!(snap.shader_effects, stacked);
+    assert!(!snap.acrylic_mode);
+    assert!(snap.spotlight_enabled);
+
+    // Acrylic takes over from shader effects and applies live host alpha (clamped to 95%)
+    kernel
+        .act_on_window(
+            target_id,
+            WindowAction::SetWindowFilter(WindowFilterToggleKind::Acrylic, true),
+        )
+        .unwrap();
+    let acrylic_profiles = kernel.query_managed_profiles().unwrap();
+    let acrylic_snap = acrylic_profiles.get(&target_id).expect("acrylic profile");
+    assert_eq!(acrylic_snap.shader_effects, WindowShaderEffects::default());
+    assert!(acrylic_snap.acrylic_mode);
+    assert_eq!(
+        win.layered_alpha(),
+        Some(percent_to_alpha(ACRYLIC_OPACITY_MAX_PERCENT))
+    );
+
+    // Restore clears shader effects, acrylic, and spotlight
+    kernel
+        .act_on_window(target_id, WindowAction::Restore)
+        .unwrap();
+    let _ = kernel.query_stats().unwrap();
+    assert!(!win.has_ex_flag(WS_EX_LAYERED));
+    assert!(kernel.query_managed_profiles().unwrap().is_empty());
+
+    kernel.shutdown().expect("shutdown filters and focus kernel");
+}
+
+#[test]
+fn remembered_app_state_auto_restore_skips_click_through_and_opacity_steps_hit_3_percent_floor() {
+    let temp = TempDirGuard::new("remembered_auto_restore");
+    let exe_name = current_test_exe_name();
+    let (remembered_tx, remembered_rx) = mpsc::channel::<lumapane_core::RememberedAppState>();
+
+    let mut cfg = AppConfig::default();
+    cfg.app_rules.filter_mode = RuleFilterMode::Blacklist;
+    cfg.app_rules.blacklist.clear();
+    cfg.app_rules.auto_remember_last_state = true;
+    cfg.app_rules.auto_apply_remembered_on_launch = true;
+    cfg.app_rules.skip_click_through_on_auto_restore = true;
+
+    let options = KernelSpawnOptions {
+        initial_config: Arc::new(cfg),
+        ledger_store: temp.ledger_store(),
+        excluded_pid: None,
+        reconcile_crash_ledger: false,
+        on_overlay_config_mutation: None,
+        on_remembered_app_state_changed: Some(Arc::new(move |record| {
+            let _ = remembered_tx.send(record);
+        })),
+    };
+
+    let kernel = KernelHandle::spawn_with_noop_overlay(options).expect("spawn remembered kernel");
+
+    // 1. Mutate first window: topmost + 5% opacity + click-through
+    let first_win = TestWindow::create_overlapped(
+        "RememberedFirstWindow",
+        RectI32::new(140, 140, 520, 420),
+        true,
+    );
+    kernel
+        .act_on_window(first_win.id(), WindowAction::SetTopmost(true))
+        .expect("set topmost on first window");
+    kernel
+        .act_on_window(
+            first_win.id(),
+            WindowAction::SetOpacityAlpha(percent_to_alpha(5)),
+        )
+        .expect("set 5% opacity on first window");
+    kernel
+        .act_on_window(first_win.id(), WindowAction::SetClickThrough(true))
+        .expect("set click-through on first window");
+    let _ = kernel.query_stats().expect("sync first window mutations");
+
+    assert!(first_win.has_ex_flag(WS_EX_TOPMOST));
+    assert_eq!(first_win.layered_alpha(), Some(percent_to_alpha(5)));
+    assert!(first_win.has_ex_flag(WS_EX_TRANSPARENT));
+
+    // Verify persistence callback received the latest captured WindowStateBundle for this exe
+    let mut latest_record = None;
+    while let Ok(record) = remembered_rx.recv_timeout(Duration::from_millis(120)) {
+        if record.exe_name == exe_name {
+            latest_record = Some(record);
+        }
+    }
+    let rec = latest_record.expect("remembered app state must be recorded for current test exe");
+    assert_eq!(
+        rec.state
+            .get_typed::<lumapane_core::TopmostModuleState>(lumapane_core::MODULE_TOPMOST)
+            .map(|m| m.enabled),
+        Some(true)
+    );
+    assert_eq!(
+        rec.state
+            .get_typed::<lumapane_core::OpacityModuleState>(lumapane_core::MODULE_OPACITY)
+            .map(|m| m.percent),
+        Some(5)
+    );
+    assert_eq!(
+        rec.state
+            .get_typed::<lumapane_core::ClickThroughModuleState>(
+                lumapane_core::MODULE_CLICK_THROUGH
+            )
+            .map(|m| m.enabled),
+        Some(true)
+    );
+
+    // 2. Open a brand-new window of the same app -> auto-restores topmost + 5% opacity, skips click-through
+    let second_win = TestWindow::create_overlapped(
+        "RememberedSecondWindow",
+        RectI32::new(200, 180, 580, 460),
+        false,
+    );
+    second_win.show_no_activate();
+
+    let expected_alpha = percent_to_alpha(5);
+    let deadline = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < deadline {
+        if second_win.has_ex_flag(WS_EX_TOPMOST) && second_win.layered_alpha() == Some(expected_alpha)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(
+        second_win.has_ex_flag(WS_EX_TOPMOST),
+        "new window of remembered app must auto-restore topmost"
+    );
+    assert_eq!(
+        second_win.layered_alpha(),
+        Some(expected_alpha),
+        "new window of remembered app must auto-restore 5% opacity"
+    );
+    assert!(
+        !second_win.has_ex_flag(WS_EX_TRANSPARENT),
+        "auto-restore must skip click-through by default when skip_click_through_on_auto_restore=true"
+    );
+
+    // 3. Step opacity down to 3% floor, fine step up +2% to 5%, and reset to 100%
+    kernel
+        .act_on_window(second_win.id(), WindowAction::AdjustOpacityPercent(-10))
+        .expect("coarse step down to 3% floor");
+    let _ = kernel.query_stats().expect("sync coarse down");
+    assert_eq!(second_win.layered_alpha(), Some(percent_to_alpha(3)));
+
+    kernel
+        .act_on_window(second_win.id(), WindowAction::AdjustOpacityPercent(2))
+        .expect("fine step up +2%");
+    let _ = kernel.query_stats().expect("sync fine up");
+    assert_eq!(second_win.layered_alpha(), Some(percent_to_alpha(5)));
+
+    kernel
+        .act_on_window(second_win.id(), WindowAction::ResetOpacity)
+        .expect("reset opacity to 100%");
+    let _ = kernel.query_stats().expect("sync reset opacity");
+    assert!(!second_win.has_ex_flag(WS_EX_LAYERED));
+
+    kernel
+        .shutdown()
+        .expect("shutdown remembered app state kernel");
 }

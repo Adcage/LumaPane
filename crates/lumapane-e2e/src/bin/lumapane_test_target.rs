@@ -9,7 +9,7 @@
 //! - A native `EDIT` text input control (`TARGET_EDIT_CLIENT_RECT`) with `IDC_IBEAM` cursor;
 //! - A pure `#FFFFFF` white background card (`TARGET_WHITE_CARD_CLIENT_RECT`) with `#111111` text;
 //! - A high-saturation vivid multi-color RGB mosaic (`TARGET_VIVID_IMAGE_CLIENT_RECT`) for
-//!   D3D11 `smart_dark.hlsl` image color preservation and `semantic_glass.hlsl` pixel sampling;
+//!   D3D11 `window_effects.hlsl` image color preservation and composite filter pixel sampling;
 //! - An optional `--pattern right-dense-left-clean` split density backdrop for `Auto-Move` tests.
 
 use std::env;
@@ -285,7 +285,7 @@ unsafe fn paint_standard_target(hwnd: HWND, hdc: HDC, clicks: u32) {
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
     );
 
-    // Sharp dark horizontal rule inside header ([232..440, 72..78]) for semantic glass Layer-2 edge contrast
+    // Sharp dark horizontal rule inside header ([232..440, 72..78]) for crisp high-contrast edge verification
     let rule_rc = RECT {
         left: white_rc.left + 12,
         top: white_rc.top + 52,
@@ -296,7 +296,7 @@ unsafe fn paint_standard_target(hwnd: HWND, hdc: HDC, clicks: u32) {
 
     // High-saturation vivid multi-color image block ([24, 156, 204, 268]):
     // 2x2 rich vivid tiles with saturated inner accent bands so every interior pixel carries
-    // high HSV saturation (> 0.80) and local chroma variance for smart_dark.hlsl image preservation.
+    // high HSV saturation (> 0.80) and local chroma variance for window_effects.hlsl image preservation.
     let img = TARGET_VIVID_IMAGE_CLIENT_RECT;
     let mid_x = (img.left + img.right) / 2; // 114
     let mid_y = (img.top + img.bottom) / 2; // 212

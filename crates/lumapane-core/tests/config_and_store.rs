@@ -4,10 +4,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lumapane_core::{
-    parse_hex_rgb, resolve_data_paths, AnchorDockPreference, AnchorMouseAction,
-    AnchorTitleDisplayMode, AppConfig, ConfigStore, CoreError, NormalizedCropRect, RuleFilterMode,
-    SavedAppProfile, ToolbarButtonId, ToolbarButtonItem, ToolbarTheme, ToolbarTriggerMode,
-    CURRENT_SCHEMA_VERSION,
+    parse_hex_rgb, resolve_data_paths, AcrylicTone, AnchorDockPreference, AnchorMouseAction,
+    AnchorTitleDisplayMode, AppConfig, ConfigStore, CoreError, NormalizedCropRect, PaperPreset,
+    RuleFilterMode, SavedAppProfile, SettingsAccentColor, SettingsThemeMode, SpotlightScope,
+    SpotlightShape, ToolbarButtonId, ToolbarButtonItem, ToolbarTheme, ToolbarTriggerMode,
+    WindowFilterToggleKind, WindowShaderEffects, ACRYLIC_OPACITY_MAX_PERCENT,
+    ACRYLIC_OPACITY_MIN_PERCENT, CURRENT_SCHEMA_VERSION, DEFAULT_CUE_BG_OPACITY, DIMMER_LEVEL_MAX,
+    DIMMER_LEVEL_MIN, EINK_CONTRAST_MAX, EINK_CONTRAST_MIN, PAPER_DIM_WHITE_MAX,
+    PAPER_DIM_WHITE_MIN, PAPER_SOFT_CONTRAST_MAX, PAPER_SOFT_CONTRAST_MIN, PAPER_WARMTH_MAX,
+    PAPER_WARMTH_MIN, SPOTLIGHT_BAND_HEIGHT_MAX_PX, SPOTLIGHT_BAND_HEIGHT_MIN_PX,
+    SPOTLIGHT_CIRCLE_RADIUS_MAX_PX, SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+    SPOTLIGHT_DIM_OPACITY_MAX_PERCENT, SPOTLIGHT_DIM_OPACITY_MIN_PERCENT, SPOTLIGHT_FEATHER_MAX_PX,
+    SPOTLIGHT_FEATHER_MIN_PX,
 };
 use serde_json::json;
 
@@ -57,17 +65,21 @@ fn empty_json_object_deserializes_to_full_v1_defaults() {
     assert!(!cfg.general.run_as_admin);
     assert!(cfg.general.pause_in_fullscreen);
     assert_eq!(cfg.general.language, "zh-CN");
+    assert_eq!(cfg.general.settings_theme, SettingsThemeMode::System);
+    assert_eq!(cfg.general.settings_accent, SettingsAccentColor::Blue);
 
     assert!(cfg.hover_toolbar.enabled);
     assert_eq!(cfg.hover_toolbar.trigger_mode, ToolbarTriggerMode::TopEdgeClick);
     assert_eq!(cfg.hover_toolbar.hover_delay_ms, 180);
-    assert_eq!(cfg.hover_toolbar.theme, ToolbarTheme::Dark);
+    assert_eq!(cfg.hover_toolbar.theme, ToolbarTheme::System);
+    assert_eq!(cfg.hover_toolbar.cue_bg_opacity, DEFAULT_CUE_BG_OPACITY);
+    assert_eq!(cfg.hover_toolbar.cue_icon_color, None);
     let expected_buttons = vec![
         ToolbarButtonItem { id: ToolbarButtonId::Pip, visible: true },
         ToolbarButtonItem { id: ToolbarButtonId::Dark, visible: true },
         ToolbarButtonItem { id: ToolbarButtonId::Topmost, visible: true },
         ToolbarButtonItem { id: ToolbarButtonId::Anchor, visible: true },
-        ToolbarButtonItem { id: ToolbarButtonId::Glass, visible: true },
+        ToolbarButtonItem { id: ToolbarButtonId::Spotlight, visible: true },
         ToolbarButtonItem { id: ToolbarButtonId::Opacity, visible: true },
     ];
     assert_eq!(cfg.hover_toolbar.buttons, expected_buttons);
@@ -105,12 +117,34 @@ fn empty_json_object_deserializes_to_full_v1_defaults() {
     assert_eq!(cfg.anchors.middle_click_action, AnchorMouseAction::Close);
     assert!(!cfg.anchors.auto_move_avoid_content);
 
+    assert_eq!(
+        cfg.filters.quick_shader_preset,
+        WindowShaderEffects {
+            smart_dark: true,
+            monochrome: false,
+            paper_tint: false,
+            dimmer: false,
+        }
+    );
     assert!(cfg.filters.dark_auto_exempt_native_dark);
     assert!(cfg.filters.dark_smart_preserve_images);
-    assert!((cfg.filters.glass_blur_radius - 18.0).abs() < f32::EPSILON);
-    assert!((cfg.filters.glass_bg_opacity - 0.45).abs() < f32::EPSILON);
-    assert!((cfg.filters.glass_text_opacity - 1.0).abs() < f32::EPSILON);
-    assert!((cfg.filters.glass_image_opacity - 0.95).abs() < f32::EPSILON);
+    assert_eq!(cfg.filters.paper_preset, PaperPreset::Kindle);
+    assert_eq!(cfg.filters.paper_warmth, 40);
+    assert_eq!(cfg.filters.paper_dim_white, 16);
+    assert_eq!(cfg.filters.paper_soft_contrast, 10);
+    assert_eq!(cfg.filters.eink_contrast, 112);
+    assert_eq!(cfg.filters.dimmer_level, 32);
+    assert_eq!(cfg.filters.acrylic_tone, AcrylicTone::FrostedLight);
+    assert_eq!(cfg.filters.acrylic_opacity_percent, 78);
+
+    assert_eq!(cfg.spotlight.default_scope, SpotlightScope::Window);
+    assert_eq!(cfg.spotlight.default_shape, SpotlightShape::Circle);
+    assert_eq!(cfg.spotlight.dim_opacity_percent, 60);
+    assert_eq!(cfg.spotlight.circle_radius_px, 150);
+    assert_eq!(cfg.spotlight.feather_px, 48);
+    assert_eq!(cfg.spotlight.band_height_px, 110);
+    assert!(!cfg.spotlight.laser_ring_enabled);
+    assert!(!cfg.spotlight.auto_dim_inactive_enabled);
 
     assert_eq!(cfg.hotkeys.toggle_topmost, "Alt+Z");
     assert_eq!(cfg.hotkeys.toggle_opacity, "Alt+A");
@@ -119,7 +153,10 @@ fn empty_json_object_deserializes_to_full_v1_defaults() {
     assert_eq!(cfg.hotkeys.toggle_pip_interact, "Alt+Shift+Q");
     assert_eq!(cfg.hotkeys.start_pip_crop, "Alt+C");
     assert_eq!(cfg.hotkeys.toggle_dark, "Alt+W");
-    assert_eq!(cfg.hotkeys.toggle_glass, "Alt+G");
+    assert_eq!(cfg.hotkeys.toggle_paper, "Alt+G");
+    assert_eq!(cfg.hotkeys.toggle_spotlight, "Alt+F");
+    assert_eq!(cfg.hotkeys.toggle_desktop_spotlight, "Alt+Shift+G");
+    assert_eq!(cfg.hotkeys.trigger_spotlight_pulse, "");
     assert_eq!(cfg.hotkeys.toggle_anchor, "Alt+S");
     assert_eq!(cfg.hotkeys.batch_shrink_all, "Alt+Shift+S");
     assert_eq!(cfg.hotkeys.batch_minimize_all_pip, "Alt+Shift+M");
@@ -142,14 +179,30 @@ fn app_config_serializes_with_camel_case_field_and_enum_names() {
 
     assert_eq!(val["schemaVersion"], 1);
     assert_eq!(val["hoverToolbar"]["triggerMode"], "topEdgeClick");
-    assert_eq!(val["hoverToolbar"]["theme"], "dark");
+    assert_eq!(val["hoverToolbar"]["theme"], "system");
+    assert_eq!(val["hoverToolbar"]["cueBgOpacity"], DEFAULT_CUE_BG_OPACITY);
+    assert_eq!(val["hoverToolbar"]["cueIconColor"], serde_json::Value::Null);
     assert_eq!(val["hoverToolbar"]["buttons"][0]["id"], "pip");
+    assert_eq!(val["hoverToolbar"]["buttons"][4]["id"], "spotlight");
     assert_eq!(val["topmost"]["borderColor"], "#3B82F6");
     assert_eq!(val["opacity"]["defaultOpacityPercent"], 75);
     assert_eq!(val["anchors"]["dockPreference"], "minMovement");
     assert_eq!(val["anchors"]["titleDisplayMode"], "multiWindowOnly");
     assert_eq!(val["anchors"]["rightClickAction"], "minimize");
     assert_eq!(val["anchors"]["middleClickAction"], "close");
+    assert_eq!(val["filters"]["quickShaderPreset"]["smartDark"], true);
+    assert_eq!(val["filters"]["quickShaderPreset"]["paperTint"], false);
+    assert_eq!(val["filters"]["paperPreset"], "kindle");
+    assert_eq!(val["filters"]["acrylicTone"], "frostedLight");
+    assert_eq!(val["filters"]["acrylicOpacityPercent"], 78);
+    assert_eq!(val["spotlight"]["defaultScope"], "window");
+    assert_eq!(val["spotlight"]["defaultShape"], "circle");
+    assert_eq!(val["spotlight"]["dimOpacityPercent"], 60);
+    assert_eq!(val["spotlight"]["circleRadiusPx"], 150);
+    assert_eq!(val["hotkeys"]["togglePaper"], "Alt+G");
+    assert_eq!(val["hotkeys"]["toggleSpotlight"], "Alt+F");
+    assert_eq!(val["hotkeys"]["toggleDesktopSpotlight"], "Alt+Shift+G");
+    assert_eq!(val["hotkeys"]["triggerSpotlightPulse"], "");
     assert_eq!(val["appRules"]["filterMode"], "blacklist");
 }
 
@@ -157,18 +210,28 @@ fn app_config_serializes_with_camel_case_field_and_enum_names() {
 fn validate_and_clamp_enforces_numeric_bounds_and_safety_floors() {
     let mut cfg = AppConfig::default();
     cfg.hover_toolbar.hover_delay_ms = 5000;
+    cfg.hover_toolbar.cue_bg_opacity = 180;
+    cfg.hover_toolbar.cue_icon_color = Some("  ".to_string());
     cfg.topmost.border_width = 25;
     cfg.topmost.border_opacity = 0.01;
-    cfg.opacity.default_opacity_percent = 3;
+    cfg.opacity.default_opacity_percent = 1;
+    cfg.opacity.coarse_step_percent = 99;
+    cfg.opacity.fine_step_percent = 0;
     cfg.opacity.hover_fade_duration_ms = 5000;
     cfg.pip.hover_zoom_scale = 9.0;
     cfg.pip.magnifier_size_px = 10;
     cfg.pip.magnifier_zoom = 0.5;
     cfg.anchors.max_count = 99;
-    cfg.filters.glass_blur_radius = 100.0;
-    cfg.filters.glass_bg_opacity = 0.0;
-    cfg.filters.glass_text_opacity = 0.0;
-    cfg.filters.glass_image_opacity = 0.0;
+    cfg.filters.paper_warmth = 200;
+    cfg.filters.paper_dim_white = 99;
+    cfg.filters.paper_soft_contrast = 88;
+    cfg.filters.eink_contrast = 250;
+    cfg.filters.dimmer_level = 99;
+    cfg.filters.acrylic_opacity_percent = 100;
+    cfg.spotlight.dim_opacity_percent = 99;
+    cfg.spotlight.circle_radius_px = 999;
+    cfg.spotlight.feather_px = 999;
+    cfg.spotlight.band_height_px = 999;
     cfg.app_rules.saved_profiles.push(SavedAppProfile {
         id: "p1".to_string(),
         enabled: true,
@@ -178,8 +241,13 @@ fn validate_and_clamp_enforces_numeric_bounds_and_safety_floors() {
         topmost: Some(true),
         opacity_percent: Some(2),
         click_through: Some(false),
-        dark_mode: None,
-        glass_mode: None,
+        shader_effects: WindowShaderEffects {
+            smart_dark: true,
+            paper_tint: true,
+            ..WindowShaderEffects::default()
+        },
+        acrylic_mode: Some(true),
+        spotlight_enabled: Some(true),
         pip_crop_norm: Some(NormalizedCropRect {
             x: 0.98,
             y: -0.2,
@@ -187,25 +255,60 @@ fn validate_and_clamp_enforces_numeric_bounds_and_safety_floors() {
             height: 2.0,
         }),
     });
+    cfg.app_rules.saved_profiles.push(SavedAppProfile {
+        id: "p2".to_string(),
+        enabled: true,
+        exe_name: "code.exe".to_string(),
+        shader_effects: WindowShaderEffects {
+            smart_dark: true,
+            monochrome: true,
+            ..WindowShaderEffects::default()
+        },
+        acrylic_mode: Some(false),
+        spotlight_enabled: Some(false),
+        ..SavedAppProfile::default()
+    });
 
     cfg.validate_and_clamp().expect("clamping should succeed");
 
     assert_eq!(cfg.hover_toolbar.hover_delay_ms, 2000);
+    assert_eq!(cfg.hover_toolbar.cue_bg_opacity, 100);
+    assert_eq!(cfg.hover_toolbar.cue_icon_color, None);
     assert_eq!(cfg.topmost.border_width, 8);
     assert!((cfg.topmost.border_opacity - 0.1).abs() < f32::EPSILON);
-    assert_eq!(cfg.opacity.default_opacity_percent, 10);
+    assert_eq!(cfg.opacity.default_opacity_percent, 3);
+    assert_eq!(cfg.opacity.coarse_step_percent, 50);
+    assert_eq!(cfg.opacity.fine_step_percent, 1);
     assert_eq!(cfg.opacity.hover_fade_duration_ms, 1000);
     assert!((cfg.pip.hover_zoom_scale - 3.0).abs() < f32::EPSILON);
     assert_eq!(cfg.pip.magnifier_size_px, 100);
     assert!((cfg.pip.magnifier_zoom - 1.5).abs() < f32::EPSILON);
     assert_eq!(cfg.anchors.max_count, 20);
-    assert!((cfg.filters.glass_blur_radius - 48.0).abs() < f32::EPSILON);
-    assert!((cfg.filters.glass_bg_opacity - 0.05).abs() < f32::EPSILON);
-    assert!((cfg.filters.glass_text_opacity - 0.2).abs() < f32::EPSILON);
-    assert!((cfg.filters.glass_image_opacity - 0.1).abs() < f32::EPSILON);
+    assert_eq!(cfg.filters.paper_warmth, PAPER_WARMTH_MAX);
+    assert_eq!(cfg.filters.paper_dim_white, PAPER_DIM_WHITE_MAX);
+    assert_eq!(cfg.filters.paper_soft_contrast, PAPER_SOFT_CONTRAST_MAX);
+    assert_eq!(cfg.filters.eink_contrast, EINK_CONTRAST_MAX);
+    assert_eq!(cfg.filters.dimmer_level, DIMMER_LEVEL_MAX);
+    assert_eq!(cfg.filters.acrylic_opacity_percent, ACRYLIC_OPACITY_MAX_PERCENT);
+    assert_eq!(cfg.spotlight.dim_opacity_percent, SPOTLIGHT_DIM_OPACITY_MAX_PERCENT);
+    assert_eq!(cfg.spotlight.circle_radius_px, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX);
+    assert_eq!(cfg.spotlight.feather_px, SPOTLIGHT_FEATHER_MAX_PX);
+    assert_eq!(cfg.spotlight.band_height_px, SPOTLIGHT_BAND_HEIGHT_MAX_PX);
 
     let profile = &cfg.app_rules.saved_profiles[0];
-    assert_eq!(profile.opacity_percent, Some(10));
+    assert_eq!(profile.opacity_percent, Some(3));
+    assert_eq!(
+        profile.shader_effects,
+        WindowShaderEffects::default(),
+        "acrylic_mode == Some(true) must clear shader_effects"
+    );
+    assert_eq!(profile.acrylic_mode, Some(true));
+    assert_eq!(profile.spotlight_enabled, Some(true));
+
+    let profile2 = &cfg.app_rules.saved_profiles[1];
+    assert!(profile2.shader_effects.smart_dark);
+    assert!(profile2.shader_effects.monochrome);
+    assert_eq!(profile2.acrylic_mode, Some(false));
     let crop = profile.pip_crop_norm.as_ref().expect("crop rect present");
     assert!((0.0..=1.0).contains(&crop.x));
     assert!((0.0..=1.0).contains(&crop.y));
@@ -214,14 +317,50 @@ fn validate_and_clamp_enforces_numeric_bounds_and_safety_floors() {
     assert!(crop.x + crop.width <= 1.0 + 1e-5);
     assert!(crop.y + crop.height <= 1.0 + 1e-5);
 
-    // Lower bound checks on other direction
+    // Lower bound checks on other direction + cue icon color validation
+    cfg.hover_toolbar.cue_bg_opacity = 0;
+    cfg.hover_toolbar.cue_icon_color = Some("#0ea5e9".to_string());
     cfg.topmost.border_width = 0;
     cfg.opacity.default_opacity_percent = 150;
     cfg.anchors.max_count = 0;
+    cfg.filters.paper_warmth = 0;
+    cfg.filters.paper_dim_white = 0;
+    cfg.filters.paper_soft_contrast = 0;
+    cfg.filters.eink_contrast = 10;
+    cfg.filters.dimmer_level = 0;
+    cfg.filters.acrylic_opacity_percent = 1;
+    cfg.spotlight.dim_opacity_percent = 1;
+    cfg.spotlight.circle_radius_px = 1;
+    cfg.spotlight.feather_px = 0;
+    cfg.spotlight.band_height_px = 1;
     cfg.validate_and_clamp().expect("second clamp succeeds");
+    assert_eq!(cfg.hover_toolbar.cue_bg_opacity, 0);
+    assert_eq!(cfg.hover_toolbar.cue_icon_color.as_deref(), Some("#0EA5E9"));
     assert_eq!(cfg.topmost.border_width, 1);
     assert_eq!(cfg.opacity.default_opacity_percent, 100);
     assert_eq!(cfg.anchors.max_count, 1);
+    assert_eq!(cfg.filters.paper_warmth, PAPER_WARMTH_MIN);
+    assert_eq!(cfg.filters.paper_dim_white, PAPER_DIM_WHITE_MIN);
+    assert_eq!(cfg.filters.paper_soft_contrast, PAPER_SOFT_CONTRAST_MIN);
+    assert_eq!(cfg.filters.eink_contrast, EINK_CONTRAST_MIN);
+    assert_eq!(cfg.filters.dimmer_level, DIMMER_LEVEL_MIN);
+    assert_eq!(cfg.filters.acrylic_opacity_percent, ACRYLIC_OPACITY_MIN_PERCENT);
+    assert_eq!(cfg.spotlight.dim_opacity_percent, SPOTLIGHT_DIM_OPACITY_MIN_PERCENT);
+    assert_eq!(cfg.spotlight.circle_radius_px, SPOTLIGHT_CIRCLE_RADIUS_MIN_PX);
+    assert_eq!(cfg.spotlight.feather_px, SPOTLIGHT_FEATHER_MIN_PX);
+    assert_eq!(cfg.spotlight.band_height_px, SPOTLIGHT_BAND_HEIGHT_MIN_PX);
+
+    cfg.hover_toolbar.cue_icon_color = Some("not-a-hex".to_string());
+    let err = cfg
+        .validate_and_clamp()
+        .expect_err("invalid cue icon color must be rejected");
+    assert!(matches!(
+        err,
+        CoreError::Validation {
+            field: "hoverToolbar.cueIconColor",
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -253,7 +392,7 @@ fn validate_and_clamp_deduplicates_and_completes_toolbar_buttons() {
             ToolbarButtonId::Pip,
             ToolbarButtonId::Topmost,
             ToolbarButtonId::Anchor,
-            ToolbarButtonId::Glass,
+            ToolbarButtonId::Spotlight,
         ]
     );
 }
@@ -292,8 +431,9 @@ fn saved_profile_rejects_invalid_title_regex() {
         topmost: None,
         opacity_percent: None,
         click_through: None,
-        dark_mode: None,
-        glass_mode: None,
+        shader_effects: WindowShaderEffects::default(),
+        acrylic_mode: None,
+        spotlight_enabled: None,
         pip_crop_norm: None,
     });
 
@@ -312,10 +452,24 @@ fn apply_json_patch_deep_merges_and_validates_without_mutating_original() {
                 "borderColor": "#10b981"
             },
             "opacity": {
-                "defaultOpacityPercent": 4
+                "defaultOpacityPercent": 1,
+                "coarseStepPercent": 15,
+                "fineStepPercent": 3
             },
             "anchors": {
                 "dockPreference": "right"
+            },
+            "filters": {
+                "paperPreset": "amber",
+                "paperWarmth": 150,
+                "acrylicTone": "warmAmber",
+                "acrylicOpacityPercent": 20
+            },
+            "spotlight": {
+                "defaultScope": "desktop",
+                "defaultShape": "readingRuler",
+                "circleRadiusPx": 500,
+                "dimOpacityPercent": 10
             }
         }))
         .expect("valid deep patch should succeed");
@@ -324,9 +478,19 @@ fn apply_json_patch_deep_merges_and_validates_without_mutating_original() {
     assert_eq!(patched.topmost.border_color, "#10B981");
     assert!(patched.topmost.border_enabled);
     assert!(patched.topmost.adapt_rounded_corners);
-    assert_eq!(patched.opacity.default_opacity_percent, 10);
+    assert_eq!(patched.opacity.default_opacity_percent, 3);
+    assert_eq!(patched.opacity.coarse_step_percent, 15);
+    assert_eq!(patched.opacity.fine_step_percent, 3);
     assert_eq!(patched.anchors.dock_preference, AnchorDockPreference::Right);
     assert_eq!(patched.anchors.max_count, 6);
+    assert_eq!(patched.filters.paper_preset, PaperPreset::Amber);
+    assert_eq!(patched.filters.paper_warmth, PAPER_WARMTH_MAX);
+    assert_eq!(patched.filters.acrylic_tone, AcrylicTone::WarmAmber);
+    assert_eq!(patched.filters.acrylic_opacity_percent, ACRYLIC_OPACITY_MIN_PERCENT);
+    assert_eq!(patched.spotlight.default_scope, SpotlightScope::Desktop);
+    assert_eq!(patched.spotlight.default_shape, SpotlightShape::ReadingRuler);
+    assert_eq!(patched.spotlight.circle_radius_px, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX);
+    assert_eq!(patched.spotlight.dim_opacity_percent, SPOTLIGHT_DIM_OPACITY_MIN_PERCENT);
 
     // Original must remain untouched
     assert_eq!(original.topmost.border_width, 2);
@@ -547,9 +711,9 @@ fn export_and_import_json_roundtrip_and_rejects_invalid_import() {
     assert!(exported.ends_with('\n'));
 
     let imported = store
-        .import_json_str(r##"{"opacity":{"defaultOpacityPercent":5},"topmost":{"borderColor":"#22c55e"}}"##)
+        .import_json_str(r##"{"opacity":{"defaultOpacityPercent":1},"topmost":{"borderColor":"#22c55e"}}"##)
         .expect("import valid partial json");
-    assert_eq!(imported.opacity.default_opacity_percent, 10);
+    assert_eq!(imported.opacity.default_opacity_percent, 3);
     assert_eq!(imported.topmost.border_color, "#22C55E");
 
     let (on_disk, _) = store.load_or_recover().expect("reload imported");
@@ -563,4 +727,237 @@ fn export_and_import_json_roundtrip_and_rejects_invalid_import() {
     // Existing valid config on disk must not be corrupted by failed import
     let (still_valid, _) = store.load_or_recover().expect("disk config preserved");
     assert_eq!(still_valid, imported);
+}
+
+#[test]
+fn window_shader_effects_supports_get_set_toggle_and_acrylic_noop() {
+    let mut effects = WindowShaderEffects::default();
+    assert!(!effects.is_any_active());
+    assert!(!effects.get(WindowFilterToggleKind::SmartDark));
+    assert!(!effects.get(WindowFilterToggleKind::Acrylic));
+
+    effects.set(WindowFilterToggleKind::PaperTint, true);
+    assert!(effects.is_any_active());
+    assert!(effects.get(WindowFilterToggleKind::PaperTint));
+
+    assert!(effects.toggle(WindowFilterToggleKind::Monochrome));
+    assert!(effects.get(WindowFilterToggleKind::Monochrome));
+    assert!(!effects.toggle(WindowFilterToggleKind::Monochrome));
+    assert!(!effects.get(WindowFilterToggleKind::Monochrome));
+
+    effects.set(WindowFilterToggleKind::Acrylic, true);
+    assert!(!effects.get(WindowFilterToggleKind::Acrylic));
+    assert!(!effects.toggle(WindowFilterToggleKind::Acrylic));
+
+    effects.set(WindowFilterToggleKind::Dimmer, true);
+    assert!(effects.get(WindowFilterToggleKind::Dimmer));
+    effects.set(WindowFilterToggleKind::PaperTint, false);
+    effects.set(WindowFilterToggleKind::Dimmer, false);
+    assert!(!effects.is_any_active());
+}
+
+#[test]
+fn legacy_config_migrates_glass_toolbar_button_and_toggle_glass_hotkey() {
+    let legacy_json = r#"{
+        "schemaVersion": 1,
+        "hoverToolbar": {
+            "buttons": [
+                { "id": "glass", "visible": false },
+                { "id": "dark", "visible": true }
+            ]
+        },
+        "filters": {
+            "darkAutoExemptNativeDark": false,
+            "glassBlurRadius": 24.0,
+            "glassBgOpacity": 0.5
+        },
+        "hotkeys": {
+            "toggleGlass": "Ctrl+Alt+G"
+        },
+        "appRules": {
+            "savedProfiles": [
+                {
+                    "id": "legacy-profile",
+                    "enabled": true,
+                    "exeName": "notepad.exe",
+                    "darkMode": true,
+                    "glassMode": true
+                }
+            ]
+        }
+    }"#;
+
+    let mut cfg: AppConfig =
+        serde_json::from_str(legacy_json).expect("legacy config with glass fields should deserialize");
+    cfg.validate_and_clamp()
+        .expect("migrated legacy config should validate cleanly");
+
+    assert_eq!(
+        cfg.hover_toolbar.buttons[0],
+        ToolbarButtonItem {
+            id: ToolbarButtonId::Spotlight,
+            visible: false
+        }
+    );
+    assert_eq!(
+        cfg.hover_toolbar.buttons[1],
+        ToolbarButtonItem {
+            id: ToolbarButtonId::Dark,
+            visible: true
+        }
+    );
+    assert_eq!(cfg.hover_toolbar.buttons.len(), 6);
+    assert!(!cfg.filters.dark_auto_exempt_native_dark);
+    assert_eq!(cfg.filters.paper_warmth, 40);
+    assert_eq!(cfg.spotlight.circle_radius_px, 150);
+    assert_eq!(cfg.hotkeys.toggle_paper, "Ctrl+Alt+G");
+    assert_eq!(cfg.hotkeys.toggle_spotlight, "Alt+F");
+    assert_eq!(cfg.hotkeys.toggle_desktop_spotlight, "Alt+Shift+G");
+    assert_eq!(cfg.app_rules.saved_profiles.len(), 1);
+    assert_eq!(cfg.app_rules.saved_profiles[0].id, "legacy-profile");
+}
+
+#[test]
+fn window_state_bundle_registry_normalizes_conflicts_safety_filters_and_dedupes_remembered_apps() {
+    use lumapane_core::{
+        AcrylicModuleState, ClickThroughModuleState, OpacityModuleState, RememberedAppState,
+        TopmostModuleState, WindowStateBundle, WindowStateModuleRegistry, MODULE_ACRYLIC,
+        MODULE_CLICK_THROUGH, MODULE_OPACITY, MODULE_SHADER_EFFECTS, MODULE_TOPMOST,
+    };
+
+    let mut raw_bundle = WindowStateBundle::new();
+    raw_bundle.insert_typed(MODULE_TOPMOST, &TopmostModuleState { enabled: true });
+    raw_bundle.insert_typed(MODULE_OPACITY, &OpacityModuleState { percent: 1 });
+    raw_bundle.insert_typed(
+        MODULE_CLICK_THROUGH,
+        &ClickThroughModuleState { enabled: true },
+    );
+    raw_bundle.insert_typed(
+        MODULE_SHADER_EFFECTS,
+        &WindowShaderEffects {
+            smart_dark: true,
+            ..WindowShaderEffects::default()
+        },
+    );
+    raw_bundle.insert_typed(MODULE_ACRYLIC, &AcrylicModuleState { enabled: true });
+    raw_bundle
+        .modules
+        .insert("futureCustomModule".to_string(), json!({ "level": 42 }));
+
+    let reg = WindowStateModuleRegistry::builtin();
+    let normalized = reg.normalize_bundle(&raw_bundle);
+    assert_eq!(
+        normalized
+            .get_typed::<OpacityModuleState>(MODULE_OPACITY)
+            .map(|o| o.percent),
+        Some(3),
+        "opacity module should self-clamp floor to 3%"
+    );
+    assert!(
+        normalized.contains(MODULE_ACRYLIC) && !normalized.contains(MODULE_SHADER_EFFECTS),
+        "acrylic module must clear conflicting shaderEffects module"
+    );
+    assert_eq!(
+        normalized.modules.get("futureCustomModule"),
+        Some(&json!({ "level": 42 })),
+        "unknown future module payloads must be preserved verbatim"
+    );
+
+    let safe_restore = reg.filter_for_auto_restore(&normalized, true);
+    assert!(
+        !safe_restore.contains(MODULE_CLICK_THROUGH),
+        "clickThrough module must opt out of unsafe automatic restore by default"
+    );
+    assert!(safe_restore.contains(MODULE_TOPMOST));
+
+    // Verify SavedAppProfile round-trip via WindowStateBundle & RememberedAppState deduplication.
+    let profile = SavedAppProfile::from_state_bundle(
+        "p-bundle".to_string(),
+        "notepad.exe".to_string(),
+        true,
+        &normalized,
+    );
+    assert_eq!(profile.topmost, Some(true));
+    assert_eq!(profile.opacity_percent, Some(3));
+    assert_eq!(profile.acrylic_mode, Some(true));
+
+    let mut cfg = AppConfig::default();
+    cfg.app_rules.remembered_apps = vec![
+        RememberedAppState {
+            exe_name: "NOTEPAD".to_string(),
+            display_name: Some("Older".to_string()),
+            auto_apply_on_launch: true,
+            updated_at_ms: 100,
+            state: normalized.clone(),
+        },
+        RememberedAppState {
+            exe_name: r"C:\Windows\notepad.exe".to_string(),
+            display_name: Some("Newer".to_string()),
+            auto_apply_on_launch: false,
+            updated_at_ms: 200,
+            state: normalized,
+        },
+    ];
+    cfg.validate_and_clamp().expect("remembered apps normalize");
+    assert_eq!(cfg.app_rules.remembered_apps.len(), 1);
+    assert_eq!(cfg.app_rules.remembered_apps[0].exe_name, "notepad.exe");
+    assert!(!cfg.app_rules.remembered_apps[0].auto_apply_on_launch);
+    assert_eq!(cfg.app_rules.remembered_apps[0].updated_at_ms, 200);
+}
+
+#[test]
+fn wheel_adjust_config_validates_clamps_and_completes_all_six_targets() {
+    use lumapane_core::{
+        WheelAdjustItemConfig, WheelAdjustTarget, WheelTriggerMode, WHEEL_TOGGLE_IDLE_MAX_MS,
+        WHEEL_TOGGLE_IDLE_MIN_MS,
+    };
+
+    let mut cfg = AppConfig::default();
+    assert!(cfg.wheel_adjust.enabled);
+    assert!(cfg.wheel_adjust.show_bubble);
+    assert_eq!(cfg.wheel_adjust.trigger_mode, WheelTriggerMode::Hold);
+    assert!(cfg.wheel_adjust.top_edge_cue_wheel_opacity);
+    assert_eq!(cfg.wheel_adjust.items.len(), 6);
+
+    cfg.wheel_adjust.toggle_idle_timeout_ms = 50;
+    cfg.wheel_adjust.items = vec![
+        WheelAdjustItemConfig {
+            target: WheelAdjustTarget::Opacity,
+            enabled: false,
+            coarse_step: 999,
+            fine_step: 0,
+        },
+        WheelAdjustItemConfig {
+            target: WheelAdjustTarget::Opacity,
+            enabled: true,
+            coarse_step: 5,
+            fine_step: 1,
+        },
+    ];
+    cfg.validate_and_clamp().expect("validate wheel adjust");
+    assert_eq!(
+        cfg.wheel_adjust.toggle_idle_timeout_ms,
+        WHEEL_TOGGLE_IDLE_MIN_MS
+    );
+    assert_eq!(cfg.wheel_adjust.items.len(), 6);
+    let opacity_item = cfg.wheel_adjust.item_for(WheelAdjustTarget::Opacity);
+    assert!(!opacity_item.enabled);
+    assert_eq!(opacity_item.coarse_step, 50);
+    assert_eq!(opacity_item.fine_step, 1);
+
+    let patched = cfg
+        .apply_json_patch(&serde_json::json!({
+            "wheelAdjust": {
+                "showBubble": false,
+                "triggerMode": "toggle",
+                "toggleIdleTimeoutMs": 999999
+            }
+        }))
+        .expect("patch wheelAdjust");
+    assert!(!patched.wheel_adjust.show_bubble);
+    assert_eq!(patched.wheel_adjust.trigger_mode, WheelTriggerMode::Toggle);
+    assert_eq!(
+        patched.wheel_adjust.toggle_idle_timeout_ms,
+        WHEEL_TOGGLE_IDLE_MAX_MS
+    );
 }

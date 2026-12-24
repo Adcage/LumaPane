@@ -15,6 +15,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::slice;
+use std::sync::OnceLock;
 
 use lumapane_core::{CoreError, GpuAdapterInfo, HwndId, RectI32};
 use lumapane_win32::{
@@ -59,6 +60,7 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGISwapChain1, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
@@ -108,9 +110,18 @@ pub fn decode_adapter_description(raw_utf16: &[u16]) -> String {
     }
 }
 
+/// Pins the process-wide implicit COM Multi-Threaded Apartment so `CoUninitialize()` on transient
+/// worker/kernel threads never unloads WinRT `Windows.Graphics.Capture` DLLs behind `windows-rs`'s
+/// static `FactoryCache`, and threads without explicit `CoInitializeEx` can safely query WinRT.
+fn ensure_winrt_mta_pinned() {
+    static MTA_PINNED: OnceLock<bool> = OnceLock::new();
+    let _ = MTA_PINNED.get_or_init(|| unsafe { CoIncrementMTAUsage().is_ok() });
+}
+
 /// Safely probes whether Windows Graphics Capture is supported on the current Windows session.
 #[must_use]
 pub fn query_wgc_is_supported() -> bool {
+    ensure_winrt_mta_pinned();
     match catch_unwind(GraphicsCaptureSession::IsSupported) {
         Ok(Ok(supported)) => supported,
         Ok(Err(_)) | Err(_) => false,
@@ -158,6 +169,7 @@ impl D3d11Context {
     /// hardware acceleration (`D3D_DRIVER_TYPE_HARDWARE`) first and falling back cleanly to
     /// `D3D_DRIVER_TYPE_WARP` when hardware initialization is unavailable.
     pub fn new() -> Win32Result<Self> {
+        ensure_winrt_mta_pinned();
         match create_d3d11_device_for_driver(D3D_DRIVER_TYPE_HARDWARE) {
             Ok((device, device_context, feature_level)) => {
                 Self::from_raw_device(device, device_context, feature_level, false)
@@ -212,12 +224,12 @@ impl D3d11Context {
             context: "IDXGIAdapter::GetDesc",
             source,
         })?;
+        ensure_winrt_mta_pinned();
         let dxgi_factory2: IDXGIFactory2 =
             unsafe { dxgi_adapter.GetParent() }.map_err(|source| Win32Error::WinApi {
                 context: "IDXGIAdapter::GetParent<IDXGIFactory2>",
                 source,
             })?;
-
         let winrt_inspectable = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi_device) }
             .map_err(|source| Win32Error::WinApi {
                 context: "CreateDirect3D11DeviceFromDXGIDevice",
@@ -235,7 +247,6 @@ impl D3d11Context {
         let point_clamp_sampler = create_clamp_sampler(&device, D3D11_FILTER_MIN_MAG_MIP_POINT)?;
         let premultiplied_alpha_blend_state = create_blend_state(&device, true)?;
         let opaque_blend_state = create_blend_state(&device, false)?;
-
         let adapter_info = GpuAdapterInfo {
             name: decode_adapter_description(&desc.Description),
             vendor_id: desc.VendorId,
@@ -667,6 +678,7 @@ impl WgcWindowCaptureSession {
     /// Starts a free-threaded 2-buffer `B8G8R8A8UIntNormalized` WGC capture session targeting
     /// `target_hwnd` alone (excluding cursor and capture border where supported by the OS).
     pub fn start(d3d_ctx: &D3d11Context, target_hwnd: HwndId) -> Win32Result<Self> {
+        ensure_winrt_mta_pinned();
         if !is_valid_window(target_hwnd) {
             return Err(Win32Error::InvalidWindow(target_hwnd));
         }

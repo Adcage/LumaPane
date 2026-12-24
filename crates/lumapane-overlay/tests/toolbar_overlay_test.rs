@@ -2,13 +2,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
 
 use lumapane_core::{
-    AppConfig, HwndId, RectI32, ToolbarButtonId, ToolbarButtonItem, ToolbarTheme,
-    ToolbarTriggerMode, WindowAction,
+    AppConfig, HwndId, RectI32, SpotlightScope, SpotlightShape, ToolbarButtonId,
+    ToolbarButtonItem, ToolbarTheme, ToolbarTriggerMode, WindowAction, WindowFilterToggleKind,
+    WindowShaderEffects, ACRYLIC_OPACITY_MAX_PERCENT, ACRYLIC_OPACITY_MIN_PERCENT,
+    PAPER_WARMTH_MAX, PAPER_WARMTH_MIN, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX,
+    SPOTLIGHT_CIRCLE_RADIUS_MIN_PX, SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+    SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
 };
 use lumapane_overlay::{
-    compute_trigger_hotzone, BorderOverlayManager, D2dContext, HoverToolbarOverlay,
-    OverlayCursorKind, OverlayFeatureFlags, PipSubPanelItem, ToolbarCommand, ToolbarSubPanelKind,
-    ToolbarTargetState, TOOLBAR_GRACE_PERIOD_MS, TOP_EDGE_OUTER_RESIZE_DIP,
+    compute_trigger_hotzone, BorderOverlayManager, D2dContext, FilterSubPanelItem,
+    HoverToolbarOverlay, OverlayCursorKind, OverlayFeatureFlags, PipSubPanelItem,
+    SpotlightSubPanelItem, ToolbarCommand, ToolbarSubPanelKind, ToolbarTargetState,
+    TOOLBAR_GRACE_PERIOD_MS, TOP_EDGE_OUTER_RESIZE_DIP,
 };
 use lumapane_win32::{
     alpha_to_percent, get_caption_minimize_rect, get_dpi_for_hwnd, get_extended_frame_bounds,
@@ -301,7 +306,7 @@ fn dual_trigger_hotzones_dwell_expansion_and_custom_button_layout() {
             visible: true,
         },
         ToolbarButtonItem {
-            id: ToolbarButtonId::Glass,
+            id: ToolbarButtonId::Spotlight,
             visible: true,
         },
     ];
@@ -404,7 +409,7 @@ fn dual_trigger_hotzones_dwell_expansion_and_custom_button_layout() {
     assert_eq!(ex_style & required_ex, required_ex);
     assert_eq!(ex_style & WS_EX_TRANSPARENT, WINDOW_EX_STYLE(0));
 
-    // Verify custom button order (Topmost -> Opacity -> Pip -> Glass) and visible=false filtering.
+    // Verify custom button order (Topmost -> Opacity -> Pip -> Spotlight) and visible=false filtering.
     assert_eq!(toolbar.button_screen_rect(ToolbarButtonId::Dark), None);
     assert_eq!(toolbar.button_screen_rect(ToolbarButtonId::Anchor), None);
     let r_top = toolbar
@@ -416,12 +421,12 @@ fn dual_trigger_hotzones_dwell_expansion_and_custom_button_layout() {
     let r_pip = toolbar
         .button_screen_rect(ToolbarButtonId::Pip)
         .expect("Pip visible");
-    let r_gls = toolbar
-        .button_screen_rect(ToolbarButtonId::Glass)
-        .expect("Glass visible");
+    let r_spt = toolbar
+        .button_screen_rect(ToolbarButtonId::Spotlight)
+        .expect("Spotlight visible");
     assert!(r_top.right <= r_opa.left);
     assert!(r_opa.right <= r_pip.left);
-    assert!(r_pip.right <= r_gls.left);
+    assert!(r_pip.right <= r_spt.left);
 
     // Switch to MinimizeButton trigger mode and verify dwell timing on caption minimize rect.
     toolbar.hide_all().expect("hide_all");
@@ -531,6 +536,7 @@ fn main_button_click_dispatch_themes_and_zero_foreground_focus_theft() {
     );
 
     for (idx, theme) in [
+        ToolbarTheme::System,
         ToolbarTheme::Dark,
         ToolbarTheme::Light,
         ToolbarTheme::Accent,
@@ -539,6 +545,12 @@ fn main_button_click_dispatch_themes_and_zero_foreground_focus_theft() {
     .enumerate()
     {
         config.hover_toolbar.theme = theme;
+        config.hover_toolbar.cue_bg_opacity = if idx == 0 { 0 } else { 88 };
+        config.hover_toolbar.cue_icon_color = if idx == 0 {
+            Some("#10B981".to_string())
+        } else {
+            None
+        };
         if toolbar.is_expanded() {
             toolbar
                 .tick_with_cursor(
@@ -551,8 +563,8 @@ fn main_button_click_dispatch_themes_and_zero_foreground_focus_theft() {
                     &registry,
                     |_| OverlayFeatureFlags {
                         pip_active: true,
-                        dark_active: false,
-                        glass_active: false,
+                        shader_effects: WindowShaderEffects::default(),
+                        acrylic_active: false,
                         anchor_active: false,
                         pip_interact: false,
                         ..OverlayFeatureFlags::default()
@@ -570,8 +582,8 @@ fn main_button_click_dispatch_themes_and_zero_foreground_focus_theft() {
                 &registry,
                 |_| OverlayFeatureFlags {
                     pip_active: true,
-                    dark_active: false,
-                    glass_active: false,
+                    shader_effects: WindowShaderEffects::default(),
+                    acrylic_active: false,
                     anchor_active: false,
                     pip_interact: false,
                     ..OverlayFeatureFlags::default()
@@ -640,7 +652,7 @@ fn main_button_click_dispatch_themes_and_zero_foreground_focus_theft() {
         (ToolbarButtonId::Dark, WindowAction::ToggleDark),
         (ToolbarButtonId::Topmost, WindowAction::ToggleTopmost),
         (ToolbarButtonId::Anchor, WindowAction::ToggleAnchor),
-        (ToolbarButtonId::Glass, WindowAction::ToggleGlass),
+        (ToolbarButtonId::Spotlight, WindowAction::ToggleSpotlight),
         (ToolbarButtonId::Opacity, WindowAction::ToggleOpacityPreset),
     ];
 
@@ -882,7 +894,7 @@ fn opacity_subpanel_slider_drag_wheel_and_click_through_ghost_window_rescue() {
         drag_cmds[0],
         ToolbarCommand::Window {
             hwnd: target_a.id(),
-            action: WindowAction::SetOpacityAlpha(percent_to_alpha(10)),
+            action: WindowAction::SetOpacityAlpha(percent_to_alpha(3)),
         }
     );
     match drag_cmds[1] {
@@ -893,8 +905,8 @@ fn opacity_subpanel_slider_drag_wheel_and_click_through_ghost_window_rescue() {
             assert_eq!(hwnd, target_a.id());
             let pct = alpha_to_percent(alpha);
             assert!(
-                (53..=57).contains(&pct),
-                "expected midpoint percent ~55%, got {pct}%"
+                (49..=55).contains(&pct),
+                "expected midpoint percent ~52%, got {pct}%"
             );
         }
         ref other => panic!("unexpected midpoint drag command: {other:?}"),
@@ -946,13 +958,13 @@ fn opacity_subpanel_slider_drag_wheel_and_click_through_ghost_window_rescue() {
 }
 
 #[test]
-fn pip_and_glass_subpanels_location_follow_and_auto_collapse() {
+fn pip_filters_and_spotlight_subpanels_location_follow_and_auto_collapse() {
     let _guard = TOOLBAR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     ensure_dpi_aware();
 
     let target_a = TestTargetWindow::create(
         RectI32::new(180, 150, 780, 530),
-        "PiP & Glass SubPanel Target",
+        "PiP, Filters & Spotlight SubPanel Target",
         false,
     );
 
@@ -962,7 +974,10 @@ fn pip_and_glass_subpanels_location_follow_and_auto_collapse() {
     config.hover_toolbar.trigger_mode = ToolbarTriggerMode::CenterArrow;
     config.hover_toolbar.hover_delay_ms = 0;
     config.pip.hide_original_window = true;
-    config.filters.glass_blur_radius = 18.0;
+    config.filters.paper_warmth = 65;
+    config.filters.acrylic_opacity_percent = 72;
+    config.spotlight.circle_radius_px = 180;
+    config.spotlight.dim_opacity_percent = 65;
 
     let mut toolbar = HoverToolbarOverlay::new();
     let trigger_pt = rect_center(
@@ -1063,97 +1078,246 @@ fn pip_and_glass_subpanels_location_follow_and_auto_collapse() {
         ]
     );
 
-    // Hover Glass button -> switch to Glass sub-panel and drag blur radius slider (0.0 ..= 60.0).
-    let glass_btn_pt = rect_center(
+    // Hover Dark ("视觉滤镜") button -> switch to Filters sub-panel, click Monochrome + Acrylic, and drag slider.
+    let dark_btn_pt = rect_center(
         toolbar
-            .button_screen_rect(ToolbarButtonId::Glass)
-            .expect("Glass button"),
+            .button_screen_rect(ToolbarButtonId::Dark)
+            .expect("Dark button"),
     );
+    let acrylic_flags = OverlayFeatureFlags {
+        acrylic_active: true,
+        ..OverlayFeatureFlags::default()
+    };
     toolbar
         .tick_with_cursor(
             &mut d2d,
             220,
-            glass_btn_pt,
+            dark_btn_pt,
             Some(target_a.id()),
             false,
             &config,
             &registry,
-            |_| OverlayFeatureFlags {
-                glass_active: true,
-                ..OverlayFeatureFlags::default()
-            },
+            |_| acrylic_flags,
         )
-        .expect("hover Glass button");
+        .expect("hover Dark button");
     assert_eq!(
         toolbar.active_subpanel_kind(),
-        Some(ToolbarSubPanelKind::Glass)
+        Some(ToolbarSubPanelKind::Filters)
     );
 
-    let glass_sub_rect = toolbar.subpanel_screen_rect().expect("glass subpanel rect");
-    let blur_track = toolbar
+    let filters_sub_rect = toolbar
+        .subpanel_screen_rect()
+        .expect("filters subpanel rect");
+    let mono_row = toolbar
+        .subpanel_filter_item_screen_rect(FilterSubPanelItem::Monochrome)
+        .expect("Monochrome chip");
+    let paper_row = toolbar
+        .subpanel_filter_item_screen_rect(FilterSubPanelItem::PaperTint)
+        .expect("PaperTint chip");
+    for r in [mono_row, paper_row] {
+        let (sx, sy) = rect_center(r);
+        send_left_click_client(
+            sub_raw,
+            sx - filters_sub_rect.left,
+            sy - filters_sub_rect.top,
+        );
+    }
+    let filter_click_cmds = toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            240,
+            rect_center(paper_row),
+            Some(target_a.id()),
+            false,
+            &config,
+            &registry,
+            |_| acrylic_flags,
+        )
+        .expect("dispatch Filters sub-panel clicks");
+    assert_eq!(
+        filter_click_cmds,
+        vec![
+            ToolbarCommand::Window {
+                hwnd: target_a.id(),
+                action: WindowAction::ToggleWindowFilter(WindowFilterToggleKind::Monochrome),
+            },
+            ToolbarCommand::Window {
+                hwnd: target_a.id(),
+                action: WindowAction::ToggleWindowFilter(WindowFilterToggleKind::PaperTint),
+            },
+        ]
+    );
+
+    // When acrylic_active=true, dragging the Filters slider updates AcrylicOpacity (35..=95%).
+    let slider_track = toolbar
         .subpanel_slider_track_screen_rect()
-        .expect("glass blur slider track");
-    let blur_cy = (blur_track.top + blur_track.bottom) / 2 - glass_sub_rect.top;
-    let blur_left_cx = blur_track.left - glass_sub_rect.left;
-    let blur_mid_cx = (blur_track.left + blur_track.right) / 2 - glass_sub_rect.left;
-    let blur_right_cx = blur_track.right - glass_sub_rect.left;
+        .expect("filters slider track");
+    let slider_cy = (slider_track.top + slider_track.bottom) / 2 - filters_sub_rect.top;
+    let slider_left_cx = slider_track.left - filters_sub_rect.left;
+    let slider_mid_cx = (slider_track.left + slider_track.right) / 2 - filters_sub_rect.left;
+    let slider_right_cx = slider_track.right - filters_sub_rect.left;
 
     unsafe {
         SendMessageW(
             sub_raw,
             WM_LBUTTONDOWN,
             WPARAM(1),
-            pack_signed_lparam_xy(blur_left_cx as i16, blur_cy as i16),
+            pack_signed_lparam_xy(slider_left_cx as i16, slider_cy as i16),
         );
         SendMessageW(
             sub_raw,
             WM_MOUSEMOVE,
             WPARAM(1),
-            pack_signed_lparam_xy(blur_mid_cx as i16, blur_cy as i16),
+            pack_signed_lparam_xy(slider_mid_cx as i16, slider_cy as i16),
         );
         SendMessageW(
             sub_raw,
             WM_MOUSEMOVE,
             WPARAM(1),
-            pack_signed_lparam_xy(blur_right_cx as i16, blur_cy as i16),
+            pack_signed_lparam_xy(slider_right_cx as i16, slider_cy as i16),
         );
         SendMessageW(
             sub_raw,
             WM_LBUTTONUP,
             WPARAM(0),
-            pack_signed_lparam_xy(blur_right_cx as i16, blur_cy as i16),
+            pack_signed_lparam_xy(slider_right_cx as i16, slider_cy as i16),
         );
     }
 
-    let glass_cmds = toolbar
+    let acrylic_cmds = toolbar
         .tick_with_cursor(
             &mut d2d,
             260,
-            rect_center(blur_track),
+            rect_center(slider_track),
             Some(target_a.id()),
             false,
             &config,
             &registry,
-            |_| OverlayFeatureFlags {
-                glass_active: true,
-                ..OverlayFeatureFlags::default()
-            },
+            |_| acrylic_flags,
         )
-        .expect("drag Glass blur slider");
-
-    assert_eq!(glass_cmds.len(), 3);
-    assert_eq!(glass_cmds[0], ToolbarCommand::SetGlassBlurRadius(2.0));
-    match glass_cmds[1] {
-        ToolbarCommand::SetGlassBlurRadius(r) => {
+        .expect("drag Filters acrylic opacity slider");
+    assert_eq!(acrylic_cmds.len(), 3);
+    assert_eq!(
+        acrylic_cmds[0],
+        ToolbarCommand::SetAcrylicOpacity(ACRYLIC_OPACITY_MIN_PERCENT)
+    );
+    match acrylic_cmds[1] {
+        ToolbarCommand::SetAcrylicOpacity(pct) => {
             assert!(
-                (23.0..=27.0).contains(&r),
-                "expected midpoint blur ~25.0px, got {r}"
+                (62..=68).contains(&pct),
+                "expected midpoint acrylic opacity ~65%, got {pct}"
             );
         }
-        ref other => panic!("unexpected midpoint glass command: {other:?}"),
+        ref other => panic!("unexpected midpoint acrylic command: {other:?}"),
     }
-    assert_eq!(glass_cmds[2], ToolbarCommand::SetGlassBlurRadius(48.0));
-    config.filters.glass_blur_radius = 48.0;
+    assert_eq!(
+        acrylic_cmds[2],
+        ToolbarCommand::SetAcrylicOpacity(ACRYLIC_OPACITY_MAX_PERCENT)
+    );
+    config.filters.acrylic_opacity_percent = ACRYLIC_OPACITY_MAX_PERCENT;
+
+    // Hover Spotlight button -> switch to Spotlight sub-panel, click ShapeReadingRuler, and drag CircleRadius & DimOpacity sliders.
+    let spt_btn_pt = rect_center(
+        toolbar
+            .button_screen_rect(ToolbarButtonId::Spotlight)
+            .expect("Spotlight button"),
+    );
+    let spt_flags = OverlayFeatureFlags {
+        spotlight_active: true,
+        ..OverlayFeatureFlags::default()
+    };
+    toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            280,
+            spt_btn_pt,
+            Some(target_a.id()),
+            false,
+            &config,
+            &registry,
+            |_| spt_flags,
+        )
+        .expect("hover Spotlight button");
+    assert_eq!(
+        toolbar.active_subpanel_kind(),
+        Some(ToolbarSubPanelKind::Spotlight)
+    );
+    let spt_sub_rect = toolbar
+        .subpanel_screen_rect()
+        .expect("spotlight subpanel rect");
+    let ruler_btn = toolbar
+        .subpanel_spotlight_item_screen_rect(SpotlightSubPanelItem::ShapeReadingRuler)
+        .expect("ShapeReadingRuler button");
+    let (rx, ry) = rect_center(ruler_btn);
+    send_left_click_client(sub_raw, rx - spt_sub_rect.left, ry - spt_sub_rect.top);
+    let spt_click_cmds = toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            290,
+            (rx, ry),
+            Some(target_a.id()),
+            false,
+            &config,
+            &registry,
+            |_| spt_flags,
+        )
+        .expect("click ShapeReadingRuler");
+    assert_eq!(
+        spt_click_cmds,
+        vec![ToolbarCommand::SetSpotlightShape(
+            SpotlightShape::ReadingRuler
+        )]
+    );
+
+    let radius_track = toolbar
+        .subpanel_slider_track_screen_rect()
+        .expect("spotlight radius track");
+    let dim_track = toolbar
+        .subpanel_spotlight_dim_track_screen_rect()
+        .expect("spotlight dim opacity track");
+    assert!(dim_track.top > radius_track.bottom);
+
+    let r_cy = (radius_track.top + radius_track.bottom) / 2 - spt_sub_rect.top;
+    unsafe {
+        SendMessageW(
+            sub_raw,
+            WM_LBUTTONDOWN,
+            WPARAM(1),
+            pack_signed_lparam_xy((radius_track.left - spt_sub_rect.left) as i16, r_cy as i16),
+        );
+        SendMessageW(
+            sub_raw,
+            WM_MOUSEMOVE,
+            WPARAM(1),
+            pack_signed_lparam_xy((radius_track.right - spt_sub_rect.left) as i16, r_cy as i16),
+        );
+        SendMessageW(
+            sub_raw,
+            WM_LBUTTONUP,
+            WPARAM(0),
+            pack_signed_lparam_xy((radius_track.right - spt_sub_rect.left) as i16, r_cy as i16),
+        );
+    }
+    let radius_cmds = toolbar
+        .tick_with_cursor(
+            &mut d2d,
+            305,
+            rect_center(radius_track),
+            Some(target_a.id()),
+            false,
+            &config,
+            &registry,
+            |_| spt_flags,
+        )
+        .expect("drag Spotlight radius slider");
+    assert_eq!(
+        radius_cmds,
+        vec![
+            ToolbarCommand::SetSpotlightCircleRadius(SPOTLIGHT_CIRCLE_RADIUS_MIN_PX),
+            ToolbarCommand::SetSpotlightCircleRadius(SPOTLIGHT_CIRCLE_RADIUS_MAX_PX),
+        ]
+    );
+    config.spotlight.circle_radius_px = SPOTLIGHT_CIRCLE_RADIUS_MAX_PX;
 
     // Verify on_target_location_changed translates both capsule & sub-panel with 0-pixel redraw!
     let capsule_before = toolbar.capsule_screen_rect().expect("capsule before move");
@@ -1445,7 +1609,7 @@ fn slider_drag_pins_active_subpanel_across_other_buttons_and_resets_state_on_swi
         mid_drag_cmds[0],
         ToolbarCommand::Window {
             hwnd: target.id(),
-            action: WindowAction::SetOpacityAlpha(percent_to_alpha(10)),
+            action: WindowAction::SetOpacityAlpha(percent_to_alpha(3)),
         }
     );
 
@@ -1646,8 +1810,11 @@ fn location_change_invalidates_stale_bitmap_on_state_mutation_while_preserving_z
     let active_flags = OverlayFeatureFlags {
         pip_active: true,
         pip_interact: true,
-        dark_active: true,
-        glass_active: false,
+        shader_effects: WindowShaderEffects {
+            smart_dark: true,
+            ..WindowShaderEffects::default()
+        },
+        acrylic_active: false,
         anchor_active: true,
         ..OverlayFeatureFlags::default()
     };
@@ -1894,9 +2061,9 @@ fn opacity_slider_drag_survives_mouse_leave_and_clears_on_capture_lost() {
             ToolbarCommand::Window {
                 action: WindowAction::SetOpacityAlpha(a),
                 ..
-            } if alpha_to_percent(*a) == 10
+            } if alpha_to_percent(*a) == 3
         )),
-        "slider drag must survive WM_MOUSELEAVE and clamp cleanly to 10%, got {cmds:?}"
+        "slider drag must survive WM_MOUSELEAVE and clamp cleanly to 3%, got {cmds:?}"
     );
 
     // WM_CAPTURECHANGED clears active drag so later MouseMove emits nothing.
@@ -1935,12 +2102,17 @@ fn opacity_slider_drag_survives_mouse_leave_and_clears_on_capture_lost() {
 #[test]
 fn subpanel_override_flags_prevent_50ms_snapback_before_config_roundtrip() {
     let registry = WindowStateRegistry::with_in_memory_ledger();
-    let config = AppConfig::default(); // hide_original=true, glass_blur_radius=18.0
+    let config = AppConfig::default();
     let fake_hwnd = HwndId::from_raw(0x1234);
 
     let flags = OverlayFeatureFlags {
         pip_hide_original_override: Some(false),
-        glass_blur_override: Some(36.0),
+        paper_warmth_override: Some(77),
+        acrylic_opacity_override: Some(64),
+        spotlight_scope_override: Some(SpotlightScope::Desktop),
+        spotlight_shape_override: Some(SpotlightShape::ReadingRuler),
+        spotlight_radius_override: Some(240),
+        spotlight_dim_opacity_override: Some(78),
         ..OverlayFeatureFlags::default()
     };
     let state = ToolbarTargetState::from_registry_and_overlays(fake_hwnd, &config, &registry, flags);
@@ -1948,18 +2120,23 @@ fn subpanel_override_flags_prevent_50ms_snapback_before_config_roundtrip() {
         !state.pip_hide_original,
         "pip_hide_original_override must take precedence over stale config.pip.hide_original_window"
     );
-    assert!(
-        (state.glass_blur_radius - 36.0).abs() < 1e-4,
-        "glass_blur_override must take precedence over stale config.filters.glass_blur_radius"
-    );
+    assert_eq!(state.paper_warmth, 77);
+    assert_eq!(state.acrylic_opacity_percent, 64);
+    assert_eq!(state.spotlight_scope, SpotlightScope::Desktop);
+    assert_eq!(state.spotlight_shape, SpotlightShape::ReadingRuler);
+    assert_eq!(state.spotlight_circle_radius_px, 240);
+    assert_eq!(state.spotlight_dim_opacity_percent, 78);
 
-    // Out-of-range overrides clamp strictly to unified 2.0..=48.0 px range.
+    // Out-of-range overrides clamp strictly to valid ranges.
     let extreme_low = ToolbarTargetState::from_registry_and_overlays(
         fake_hwnd,
         &config,
         &registry,
         OverlayFeatureFlags {
-            glass_blur_override: Some(0.0),
+            paper_warmth_override: Some(0),
+            acrylic_opacity_override: Some(10),
+            spotlight_radius_override: Some(5),
+            spotlight_dim_opacity_override: Some(5),
             ..OverlayFeatureFlags::default()
         },
     );
@@ -1968,12 +2145,34 @@ fn subpanel_override_flags_prevent_50ms_snapback_before_config_roundtrip() {
         &config,
         &registry,
         OverlayFeatureFlags {
-            glass_blur_override: Some(99.0),
+            paper_warmth_override: Some(250),
+            acrylic_opacity_override: Some(100),
+            spotlight_radius_override: Some(999),
+            spotlight_dim_opacity_override: Some(100),
             ..OverlayFeatureFlags::default()
         },
     );
-    assert!((extreme_low.glass_blur_radius - 2.0).abs() < 1e-4);
-    assert!((extreme_high.glass_blur_radius - 48.0).abs() < 1e-4);
+    assert_eq!(extreme_low.paper_warmth, PAPER_WARMTH_MIN);
+    assert_eq!(extreme_low.acrylic_opacity_percent, ACRYLIC_OPACITY_MIN_PERCENT);
+    assert_eq!(
+        extreme_low.spotlight_circle_radius_px,
+        SPOTLIGHT_CIRCLE_RADIUS_MIN_PX
+    );
+    assert_eq!(
+        extreme_low.spotlight_dim_opacity_percent,
+        SPOTLIGHT_DIM_OPACITY_MIN_PERCENT
+    );
+
+    assert_eq!(extreme_high.paper_warmth, PAPER_WARMTH_MAX);
+    assert_eq!(extreme_high.acrylic_opacity_percent, ACRYLIC_OPACITY_MAX_PERCENT);
+    assert_eq!(
+        extreme_high.spotlight_circle_radius_px,
+        SPOTLIGHT_CIRCLE_RADIUS_MAX_PX
+    );
+    assert_eq!(
+        extreme_high.spotlight_dim_opacity_percent,
+        SPOTLIGHT_DIM_OPACITY_MAX_PERCENT
+    );
 }
 
 #[test]

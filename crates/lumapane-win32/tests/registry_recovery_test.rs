@@ -4,7 +4,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Once;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use lumapane_core::{HwndId, OriginalWindowSnapshot, RecoveryLedger, RecoveryLedgerStore, RectI32};
+use lumapane_core::{
+    HwndId, OriginalWindowSnapshot, RecoveryLedger, RecoveryLedgerStore, RectI32,
+    WindowShaderEffects,
+};
 use lumapane_win32::dpi::{get_virtual_screen_bounds, hwnd_from_id, id_from_hwnd};
 use lumapane_win32::error::Win32Error;
 use lumapane_win32::registry::{
@@ -232,14 +235,16 @@ impl Drop for TestWindow {
 
 #[test]
 fn alpha_percentage_helpers_clamp_and_round_accurately() {
-    assert_eq!(percent_to_alpha(0), 26);
+    assert_eq!(percent_to_alpha(0), 8);
+    assert_eq!(percent_to_alpha(3), 8);
     assert_eq!(percent_to_alpha(10), 26);
     assert_eq!(percent_to_alpha(60), 153);
     assert_eq!(percent_to_alpha(75), 191);
     assert_eq!(percent_to_alpha(100), 255);
     assert_eq!(percent_to_alpha(200), 255);
 
-    assert_eq!(alpha_to_percent(0), 10);
+    assert_eq!(alpha_to_percent(0), 3);
+    assert_eq!(alpha_to_percent(8), 3);
     assert_eq!(alpha_to_percent(26), 10);
     assert_eq!(alpha_to_percent(153), 60);
     assert_eq!(alpha_to_percent(191), 75);
@@ -465,11 +470,24 @@ fn native_ws_ex_layered_preserved_and_plain_window_stripped_on_disable() {
     assert!(plain.has_ex_flag(WS_EX_LAYERED));
     assert_eq!(plain.layered_alpha(), Some(percent_to_alpha(75)));
 
-    // Below-10% alpha clamps safely to 26
+    // Below-3% alpha clamps safely to 8 (MIN_EFFECTIVE_ALPHA)
     registry
         .set_opacity_alpha(plain.id(), 5)
         .expect("clamp low alpha");
-    assert_eq!(plain.layered_alpha(), Some(26));
+    assert_eq!(plain.layered_alpha(), Some(8));
+
+    // Step-based opacity adjustment supports coarse/fine deltas and respects the 3%..=100% floor/ceiling
+    let raised = registry
+        .adjust_opacity_percent(plain.id(), 2)
+        .expect("fine step opacity up from 3% to 5%");
+    assert_eq!(raised, 5);
+    assert_eq!(plain.layered_alpha(), Some(percent_to_alpha(5)));
+
+    let floored = registry
+        .adjust_opacity_percent(plain.id(), -10)
+        .expect("coarse step opacity down clamps to 3%");
+    assert_eq!(floored, 3);
+    assert_eq!(plain.layered_alpha(), Some(8));
 
     // Disable opacity -> WS_EX_LAYERED stripped and entry pruned
     registry
@@ -511,7 +529,15 @@ fn click_through_sets_layered_and_transparent_and_restore_all_resets_everything(
     assert!(win_a.has_ex_flag(WS_EX_LAYERED));
     assert_eq!(win_a.layered_alpha(), Some(255));
     registry.set_topmost(win_a.id(), true, true).unwrap();
-    registry.set_dark_mode(win_a.id(), true).unwrap();
+    registry
+        .set_shader_effects(
+            win_a.id(),
+            WindowShaderEffects {
+                smart_dark: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
 
     // Combine opacity + click-through + manual anchor on win_b
     registry.set_opacity_alpha(win_b.id(), 140).unwrap();
@@ -530,7 +556,7 @@ fn click_through_sets_layered_and_transparent_and_restore_all_resets_everything(
 
     // Destroy win_c externally and verify on_window_destroyed cleans up without touching dead HWND
     let id_c = win_c.id();
-    registry.set_glass_mode(id_c, true).unwrap();
+    registry.set_acrylic_mode(id_c, true, 78).unwrap();
     assert_eq!(registry.stats().managed_window_count, 3);
     drop(win_c);
     assert!(registry.on_window_destroyed(id_c));
@@ -747,11 +773,22 @@ fn restore_window_overlay_flags_and_pip_crash_reconciliation_preserve_baseline()
     assert!(!native_top.has_ex_flag(WS_EX_TOPMOST));
 
     // Overlay flags + baseline idempotency
+    let stacked_effects = WindowShaderEffects {
+        smart_dark: true,
+        paper_tint: true,
+        ..Default::default()
+    };
     registry
-        .set_overlay_flags(top_id, true, true, true)
-        .expect("set overlay flags");
-    assert!(registry.is_dark_mode(top_id));
-    assert!(registry.is_glass_mode(top_id));
+        .set_shader_effects(top_id, stacked_effects)
+        .expect("set shader effects");
+    registry
+        .set_spotlight_enabled(top_id, true)
+        .expect("set spotlight enabled");
+    registry
+        .set_manual_anchor(top_id, true)
+        .expect("set manual anchor");
+    assert_eq!(registry.shader_effects(top_id), stacked_effects);
+    assert!(registry.is_spotlight_enabled(top_id));
     assert!(registry.is_manual_anchor(top_id));
     assert!(registry.entry(top_id).unwrap().original.had_topmost);
 
@@ -802,10 +839,20 @@ fn restore_window_overlay_flags_and_pip_crash_reconciliation_preserve_baseline()
     // 3) In-memory ledger mode operates cleanly without disk store
     let mut mem_reg = WindowStateRegistry::with_in_memory_ledger();
     assert!(mem_reg.is_empty());
-    mem_reg.set_dark_mode(pip_id, true).unwrap();
+    mem_reg
+        .set_shader_effects(
+            pip_id,
+            WindowShaderEffects {
+                smart_dark: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     assert_eq!(mem_reg.len(), 1);
     assert_eq!(mem_reg.ledger().len(), 1);
-    mem_reg.set_dark_mode(pip_id, false).unwrap();
+    mem_reg
+        .set_shader_effects(pip_id, WindowShaderEffects::default())
+        .unwrap();
     assert!(mem_reg.is_empty());
     assert!(mem_reg.ledger().is_empty());
 }
@@ -1074,4 +1121,114 @@ fn multi_cycle_window_mutation_soak_has_zero_gdi_user_handle_leak() {
         user_after <= user_baseline,
         "50-cycle registry mutation soak leaked USER objects: baseline={user_baseline}, after={user_after}"
     );
+}
+
+#[test]
+fn acrylic_shader_mutual_exclusion_custom_opacity_and_crash_recovery() {
+    let temp = TempDirGuard::new("acrylic_mutual_exclusion");
+    let store = temp.ledger_store();
+    let mut registry = WindowStateRegistry::new(store.clone()).expect("initialize registry");
+
+    // 1) Plain window: Acrylic applies host alpha without setting opacity_enabled = true
+    let plain = TestWindow::create_overlapped(
+        "LumaPane Acrylic Plain",
+        WINDOW_EX_STYLE(0),
+        RectI32::new(120, 120, 520, 420),
+    );
+    let plain_id = plain.id();
+    assert!(!plain.has_ex_flag(WS_EX_LAYERED));
+
+    assert!(registry.set_acrylic_mode(plain_id, true, 78).unwrap());
+    assert!(plain.has_ex_flag(WS_EX_LAYERED));
+    assert_eq!(plain.layered_alpha(), Some(percent_to_alpha(78)));
+    let entry = registry.entry(plain_id).expect("acrylic entry tracked");
+    assert!(entry.acrylic_mode);
+    assert!(entry.acrylic_host_alpha_applied);
+    assert!(!entry.opacity_enabled);
+    assert_eq!(registry.stats().opaque_modified_count, 0);
+    assert_eq!(registry.stats().filter_overlay_count, 1);
+
+    // Live Acrylic opacity slider update while !opacity_enabled
+    registry
+        .update_acrylic_opacity_if_applied(plain_id, 60)
+        .unwrap();
+    assert_eq!(plain.layered_alpha(), Some(percent_to_alpha(60)));
+
+    // Click-through preserves Acrylic alpha while enabled and after disabling
+    assert!(registry.set_click_through(plain_id, true).unwrap());
+    assert_eq!(plain.layered_alpha(), Some(percent_to_alpha(60)));
+    assert!(!registry.set_click_through(plain_id, false).unwrap());
+    assert_eq!(plain.layered_alpha(), Some(percent_to_alpha(60)));
+
+    // Enabling shader effects clears Acrylic and restores WS_EX_LAYERED to original
+    let effects = WindowShaderEffects {
+        smart_dark: true,
+        paper_tint: true,
+        ..Default::default()
+    };
+    assert_eq!(registry.set_shader_effects(plain_id, effects).unwrap(), effects);
+    assert!(!registry.is_acrylic_mode(plain_id));
+    assert!(!registry.entry(plain_id).unwrap().acrylic_host_alpha_applied);
+    assert!(!plain.has_ex_flag(WS_EX_LAYERED));
+
+    // Re-enabling Acrylic clears shader_effects and re-applies host alpha
+    assert!(registry.set_acrylic_mode(plain_id, true, 70).unwrap());
+    assert_eq!(registry.shader_effects(plain_id), WindowShaderEffects::default());
+    assert!(plain.has_ex_flag(WS_EX_LAYERED));
+    assert_eq!(plain.layered_alpha(), Some(percent_to_alpha(70)));
+
+    // Disabling Acrylic restores WS_EX_LAYERED and prunes entry + ledger
+    assert!(!registry.set_acrylic_mode(plain_id, false, 70).unwrap());
+    assert!(!plain.has_ex_flag(WS_EX_LAYERED));
+    assert!(registry.entry(plain_id).is_none());
+    assert!(store.load_or_empty().unwrap().entries.is_empty());
+
+    // 2) Pre-layered window + custom opacity precedence + crash recovery
+    let pre_layered = TestWindow::create_overlapped(
+        "LumaPane Acrylic PreLayered",
+        WINDOW_EX_STYLE(0),
+        RectI32::new(160, 160, 560, 460),
+    );
+    unsafe {
+        let cur = GetWindowLongPtrW(pre_layered.hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(
+            pre_layered.hwnd,
+            GWL_EXSTYLE,
+            cur | (WS_EX_LAYERED.0 as isize),
+        );
+        SetLayeredWindowAttributes(pre_layered.hwnd, COLORREF(0), 210, LWA_ALPHA)
+            .expect("pre-configure alpha 210");
+    }
+    let pre_id = pre_layered.id();
+
+    registry.set_acrylic_mode(pre_id, true, 80).unwrap();
+    assert_eq!(pre_layered.layered_alpha(), Some(percent_to_alpha(80)));
+
+    // Custom opacity takes over and suppresses acrylic_host_alpha_applied updates
+    registry
+        .set_opacity_alpha(pre_id, percent_to_alpha(50))
+        .unwrap();
+    assert_eq!(pre_layered.layered_alpha(), Some(percent_to_alpha(50)));
+    assert!(registry.entry(pre_id).unwrap().opacity_enabled);
+    assert!(!registry.entry(pre_id).unwrap().acrylic_host_alpha_applied);
+    registry.update_acrylic_opacity_if_applied(pre_id, 90).unwrap();
+    assert_eq!(pre_layered.layered_alpha(), Some(percent_to_alpha(50)));
+
+    // Spotlight tracking updates stats and prunes cleanly
+    assert!(registry.set_spotlight_enabled(pre_id, true).unwrap());
+    assert!(registry.stats().spotlight_active);
+    assert_eq!(registry.stats().spotlight_count, 1);
+    assert!(!registry.set_spotlight_enabled(pre_id, false).unwrap());
+    assert!(!registry.stats().spotlight_active);
+    assert_eq!(registry.stats().spotlight_count, 0);
+
+    // Simulate crash -> startup recovery restores original WS_EX_LAYERED & initial_alpha 210
+    drop(registry);
+    let recovered =
+        reconcile_crash_ledger_on_startup(&store).expect("reconcile crashed acrylic window");
+    pump_messages();
+    assert_eq!(recovered, 1);
+    assert!(pre_layered.has_ex_flag(WS_EX_LAYERED));
+    assert_eq!(pre_layered.layered_alpha(), Some(210));
+    assert!(store.load_or_empty().unwrap().entries.is_empty());
 }

@@ -8,9 +8,11 @@ use lumapane_core::{
     analyze_hotkeys_config, normalize_exe_name, normalize_hotkeys_config,
     parse_and_normalize_hotkey, AppConfig, AppRulesConfig, BatchMacroAction, CompiledAppRules,
     CoreError, ForegroundAction, GpuAdapterInfo, HotkeyAction, HotkeyBindState, HotkeyModifiers,
-    HotkeysConfig, HwndId, IpcError, KernelCommand, KernelStats, OriginalWindowSnapshot,
-    PatchConfigResult, RecoveryLedger, RecoveryLedgerStore, RectI32, RuleFilterMode,
-    RunningAppInfo, RuntimeStatus, SavedAppProfile, WindowAction, WindowMatchTarget,
+    HotkeysConfig, HwndId, IpcError, KernelCommand, KernelStats, ManagedWindowProfileSnapshot,
+    OriginalWindowSnapshot, OverlayConfigMutation, PatchConfigResult, RecoveryLedger,
+    RecoveryLedgerStore, RectI32, RuleFilterMode, RunningAppInfo, RuntimeStatus, SavedAppProfile,
+    SpotlightScope, SpotlightShape, WindowAction, WindowFilterToggleKind, WindowMatchTarget,
+    WindowShaderEffects,
 };
 use serde_json::json;
 
@@ -163,21 +165,56 @@ fn analyze_hotkeys_config_detects_conflicts_disabled_and_invalid() {
     let defaults = HotkeysConfig::default();
     let default_map = analyze_hotkeys_config(&defaults);
     assert_eq!(default_map.len(), HotkeyAction::ALL.len());
-    assert_eq!(HotkeyAction::ALL.len(), 14);
+    assert_eq!(HotkeyAction::ALL.len(), 39);
+
+    let default_disabled = [
+        HotkeyAction::TriggerSpotlightPulse,
+        HotkeyAction::OpacityCoarseUp,
+        HotkeyAction::OpacityCoarseDown,
+        HotkeyAction::OpacityFineUp,
+        HotkeyAction::OpacityFineDown,
+        HotkeyAction::OpacityReset,
+        HotkeyAction::ToggleMonochrome,
+        HotkeyAction::ToggleDimmer,
+        HotkeyAction::ToggleAcrylic,
+        HotkeyAction::ToggleAutoDimInactive,
+        HotkeyAction::ApplyRememberedState,
+        HotkeyAction::WheelOpacityCoarse,
+        HotkeyAction::WheelOpacityFine,
+        HotkeyAction::WheelSpotlightSizeCoarse,
+        HotkeyAction::WheelSpotlightSizeFine,
+        HotkeyAction::WheelSpotlightDimCoarse,
+        HotkeyAction::WheelSpotlightDimFine,
+        HotkeyAction::WheelPaperWarmthCoarse,
+        HotkeyAction::WheelPaperWarmthFine,
+        HotkeyAction::WheelDimmerLevelCoarse,
+        HotkeyAction::WheelDimmerLevelFine,
+        HotkeyAction::WheelAcrylicOpacityCoarse,
+        HotkeyAction::WheelAcrylicOpacityFine,
+    ];
 
     for action in HotkeyAction::ALL {
         assert!(!action.label_zh().is_empty());
-        assert!(
-            matches!(default_map.get(&action), Some(HotkeyBindState::Bound { .. })),
-            "default hotkey for {action:?} should be bound cleanly"
-        );
+        if default_disabled.contains(&action) {
+            assert_eq!(
+                default_map.get(&action),
+                Some(&HotkeyBindState::Disabled),
+                "{action:?} should default to Disabled"
+            );
+        } else {
+            assert!(
+                matches!(default_map.get(&action), Some(HotkeyBindState::Bound { .. })),
+                "default hotkey for {action:?} should be bound cleanly"
+            );
+        }
     }
 
     let cfg = HotkeysConfig {
         toggle_topmost: "shift + alt + z".to_string(),
         batch_untop_all: "Alt+Shift+Z".to_string(),
         toggle_dark: "   ".to_string(),
-        toggle_glass: "G".to_string(),
+        toggle_paper: "G".to_string(),
+        trigger_spotlight_pulse: "Ctrl+Alt+P".to_string(),
         ..HotkeysConfig::default()
     };
 
@@ -209,19 +246,27 @@ fn analyze_hotkeys_config_detects_conflicts_disabled_and_invalid() {
 
     assert_eq!(analysis[&HotkeyAction::ToggleDark], HotkeyBindState::Disabled);
     assert!(matches!(
-        analysis[&HotkeyAction::ToggleGlass],
+        analysis[&HotkeyAction::TogglePaper],
         HotkeyBindState::Invalid { .. }
     ));
+    assert_eq!(
+        analysis[&HotkeyAction::TriggerSpotlightPulse],
+        HotkeyBindState::Bound {
+            canonical: "Ctrl+Alt+P".to_string()
+        }
+    );
 
     // Verify normalize_hotkeys_config canonicalizes valid entries in place
     let mut norm_cfg = HotkeysConfig {
         toggle_topmost: " shift + alt + z ".to_string(),
         toggle_dark: "   ".to_string(),
+        toggle_spotlight: " alt + f ".to_string(),
         ..HotkeysConfig::default()
     };
     normalize_hotkeys_config(&mut norm_cfg).expect("valid hotkeys should normalize");
     assert_eq!(norm_cfg.toggle_topmost, "Alt+Shift+Z");
     assert_eq!(norm_cfg.toggle_dark, "");
+    assert_eq!(norm_cfg.toggle_spotlight, "Alt+F");
 }
 
 #[test]
@@ -298,10 +343,14 @@ fn compiled_rules_matches_saved_profile_with_class_glob_and_title_regex() {
                 exe_name: "notepad.exe".to_string(),
                 class_pattern: Some("Notepad".to_string()),
                 title_regex: None,
-                dark_mode: Some(true),
+                shader_effects: WindowShaderEffects {
+                    smart_dark: true,
+                    ..WindowShaderEffects::default()
+                },
                 ..SavedAppProfile::default()
             },
         ],
+        ..AppRulesConfig::default()
     };
 
     let compiled = CompiledAppRules::compile(&cfg).expect("profiles should compile");
@@ -351,6 +400,7 @@ fn compiled_rules_silences_profiles_for_blacklisted_apps_and_validates_regex() {
             topmost: Some(true),
             ..SavedAppProfile::default()
         }],
+        ..AppRulesConfig::default()
     };
     let compiled = CompiledAppRules::compile(&cfg).expect("compile should succeed");
     let matched = compiled.match_saved_profile(&WindowMatchTarget {
@@ -669,28 +719,128 @@ fn protocol_ipc_error_conversion_and_cross_layer_types() {
         class_name: "Notepad".to_string(),
         title: "Untitled - Notepad".to_string(),
         icon_data_url: Some("data:image/png;base64,AAAA".to_string()),
-        active_profile_snapshot: None,
+        active_profile_snapshot: Some(ManagedWindowProfileSnapshot {
+            topmost: true,
+            opacity_percent: Some(80),
+            click_through: false,
+            shader_effects: WindowShaderEffects {
+                smart_dark: true,
+                paper_tint: true,
+                ..WindowShaderEffects::default()
+            },
+            acrylic_mode: false,
+            spotlight_enabled: true,
+            pip_crop_norm: None,
+        }),
     };
     let app_val = serde_json::to_value(&app_info).expect("serialize RunningAppInfo");
     assert_eq!(app_val["hwnd"], 42);
     assert_eq!(app_val["iconDataUrl"], "data:image/png;base64,AAAA");
+    assert_eq!(
+        app_val["activeProfileSnapshot"]["shaderEffects"]["paperTint"],
+        true
+    );
+    assert_eq!(app_val["activeProfileSnapshot"]["acrylicMode"], false);
+    assert_eq!(app_val["activeProfileSnapshot"]["spotlightEnabled"], true);
+
+    let legacy_stats: KernelStats = serde_json::from_str(r#"{"managedWindowCount":2}"#)
+        .expect("KernelStats missing spotlight fields should deserialize");
+    assert!(!legacy_stats.spotlight_active);
+    assert_eq!(legacy_stats.spotlight_count, 0);
+
+    let mutations = [
+        OverlayConfigMutation::SetPipHideOriginal(true),
+        OverlayConfigMutation::SetSpotlightCircleRadius(180),
+        OverlayConfigMutation::SetSpotlightDimOpacity(70),
+        OverlayConfigMutation::SetSpotlightScope(SpotlightScope::Desktop),
+        OverlayConfigMutation::SetSpotlightShape(SpotlightShape::ReadingRuler),
+        OverlayConfigMutation::SetPaperWarmth(55),
+        OverlayConfigMutation::SetAcrylicOpacity(82),
+    ];
+    assert_eq!(mutations.len(), 7);
 
     // Ensure KernelCommand variants construct and format cleanly
     let (stats_tx, _stats_rx) = mpsc::sync_channel::<KernelStats>(1);
     let (quit_tx, _quit_rx) = mpsc::sync_channel::<()>(1);
     let cmds = [
         KernelCommand::UpdateConfig(Arc::new(cfg)),
-        KernelCommand::ActOnForeground(ForegroundAction::ToggleTopmost),
+        KernelCommand::ActOnForeground(ForegroundAction::TogglePaper),
+        KernelCommand::ActOnForeground(ForegroundAction::ToggleDesktopSpotlight),
         KernelCommand::ActOnWindow {
             hwnd: HwndId::from_raw(42),
-            action: WindowAction::SetOpacityAlpha(190),
+            action: WindowAction::ToggleWindowFilter(WindowFilterToggleKind::PaperTint),
         },
-        KernelCommand::RunBatchMacro(BatchMacroAction::UntopAll),
+        KernelCommand::ActOnWindow {
+            hwnd: HwndId::from_raw(42),
+            action: WindowAction::SetSpotlight(true),
+        },
+        KernelCommand::RunBatchMacro(BatchMacroAction::ToggleAutoDimInactive),
         KernelCommand::UntopAllWindows,
         KernelCommand::RestoreAllWindows(None),
         KernelCommand::QueryRuntimeStats(stats_tx),
         KernelCommand::Shutdown(quit_tx),
     ];
-    assert_eq!(cmds.len(), 8);
+    assert_eq!(cmds.len(), 10);
     assert!(!format!("{:?}", cmds[0]).is_empty());
+
+    let legacy_hotkey: HotkeyAction =
+        serde_json::from_str("\"toggleGlass\"").expect("legacy toggleGlass action deserializes");
+    assert_eq!(legacy_hotkey, HotkeyAction::TogglePaper);
+}
+
+#[test]
+fn modifier_only_shortcuts_allowed_for_wheel_actions_and_rejected_for_standard_toggles() {
+    let parsed_pair = lumapane_core::parse_and_normalize_hotkey_for_action(
+        HotkeyAction::WheelOpacityCoarse,
+        "Shift + Alt",
+    )
+    .expect("wheel action should accept modifier-only chord")
+    .expect("non-empty wheel shortcut");
+    assert_eq!(parsed_pair.canonical, "Alt+Shift");
+    assert!(parsed_pair.is_modifier_only());
+    assert!(parsed_pair.modifiers.alt && parsed_pair.modifiers.shift);
+
+    let parsed_single = lumapane_core::parse_and_normalize_hotkey_for_action(
+        HotkeyAction::WheelOpacityFine,
+        "Alt",
+    )
+    .expect("wheel action should accept single modifier")
+    .expect("non-empty single modifier");
+    assert_eq!(parsed_single.canonical, "Alt");
+    assert!(parsed_single.is_modifier_only());
+
+    let rejected_toggle = lumapane_core::parse_and_normalize_hotkey_for_action(
+        HotkeyAction::ToggleTopmost,
+        "Alt+Shift",
+    );
+    assert!(
+        rejected_toggle.is_err(),
+        "standard toggle actions must still require a non-modifier primary key"
+    );
+
+    let mut cfg = HotkeysConfig {
+        wheel_opacity_coarse: "shift+alt".to_string(),
+        wheel_opacity_fine: "Ctrl+Alt".to_string(),
+        wheel_paper_warmth_coarse: "Alt+Shift".to_string(),
+        ..HotkeysConfig::default()
+    };
+    let analysis = analyze_hotkeys_config(&cfg);
+    assert_eq!(
+        analysis[&HotkeyAction::WheelOpacityFine],
+        HotkeyBindState::Bound {
+            canonical: "Ctrl+Alt".to_string()
+        }
+    );
+    assert!(matches!(
+        analysis[&HotkeyAction::WheelOpacityCoarse],
+        HotkeyBindState::InternalConflict { .. }
+    ));
+    assert!(matches!(
+        analysis[&HotkeyAction::WheelPaperWarmthCoarse],
+        HotkeyBindState::InternalConflict { .. }
+    ));
+
+    normalize_hotkeys_config(&mut cfg).expect("normalize modifier-only wheel bindings");
+    assert_eq!(cfg.wheel_opacity_coarse, "Alt+Shift");
+    assert_eq!(cfg.wheel_opacity_fine, "Ctrl+Alt");
 }

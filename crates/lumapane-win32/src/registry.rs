@@ -9,6 +9,8 @@ use std::collections::HashMap;
 
 use lumapane_core::{
     HwndId, KernelStats, OriginalWindowSnapshot, RecoveryLedger, RecoveryLedgerStore, RectI32,
+    WindowShaderEffects, ACRYLIC_OPACITY_MAX_PERCENT, ACRYLIC_OPACITY_MIN_PERCENT,
+    OPACITY_MAX_PERCENT, OPACITY_MIN_PERCENT,
 };
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, trace, warn};
@@ -38,7 +40,8 @@ use crate::window::{
 };
 
 const MODULE_NAME: &str = "win32::registry";
-const MIN_EFFECTIVE_ALPHA: u8 = 26;
+/// Minimum layered alpha (`8`, corresponding to `3%` opacity) so windows never become 0-alpha ghosts.
+const MIN_EFFECTIVE_ALPHA: u8 = 8;
 const FULL_OPAQUE_ALPHA: u8 = 255;
 const PIP_CORNER_VISIBLE_PX: i32 = 2;
 const UIPI_ACCESS_DENIED_HINT: &str =
@@ -101,8 +104,10 @@ pub struct ManagedWindowEntry {
     pub pip_hidden_active: bool,
     pub saved_rect: Option<RectI32>,
     pub taskbar_removed: bool,
-    pub dark_mode: bool,
-    pub glass_mode: bool,
+    pub shader_effects: WindowShaderEffects,
+    pub acrylic_mode: bool,
+    pub acrylic_host_alpha_applied: bool,
+    pub spotlight_enabled: bool,
     pub manual_anchor: bool,
 }
 
@@ -118,8 +123,10 @@ impl ManagedWindowEntry {
             && !self.pip_hidden_active
             && self.saved_rect.is_none()
             && !self.taskbar_removed
-            && !self.dark_mode
-            && !self.glass_mode
+            && !self.shader_effects.is_any_active()
+            && !self.acrylic_mode
+            && !self.acrylic_host_alpha_applied
+            && !self.spotlight_enabled
             && !self.manual_anchor
     }
 
@@ -130,18 +137,19 @@ impl ManagedWindowEntry {
     }
 }
 
-/// Converts an opacity percentage (`10%..=100%`) to a clamped Win32 byte alpha (`26..=255`).
+/// Converts an opacity percentage (`3%..=100%`) to a clamped Win32 byte alpha (`8..=255`).
 #[must_use]
 pub fn percent_to_alpha(percent: u8) -> u8 {
-    let clamped = percent.clamp(10, 100);
+    let clamped = percent.clamp(OPACITY_MIN_PERCENT, OPACITY_MAX_PERCENT);
     ((u16::from(clamped) * 255 + 50) / 100)
         .clamp(u16::from(MIN_EFFECTIVE_ALPHA), u16::from(FULL_OPAQUE_ALPHA)) as u8
 }
 
-/// Converts a Win32 byte alpha (`0..=255`) to a rounded opacity percentage (`10%..=100%`).
+/// Converts a Win32 byte alpha (`0..=255`) to a rounded opacity percentage (`3%..=100%`).
 #[must_use]
 pub fn alpha_to_percent(alpha: u8) -> u8 {
-    ((u16::from(alpha) * 100 + 127) / 255).clamp(10, 100) as u8
+    ((u16::from(alpha) * 100 + 127) / 255)
+        .clamp(u16::from(OPACITY_MIN_PERCENT), u16::from(OPACITY_MAX_PERCENT)) as u8
 }
 
 struct ComApartmentGuard {
@@ -307,9 +315,16 @@ impl WindowStateRegistry {
             if entry.manual_anchor {
                 stats.anchor_count += 1;
             }
-            if entry.dark_mode || entry.glass_mode {
+            if entry.shader_effects.is_any_active() || entry.acrylic_mode {
                 stats.filter_overlay_count += 1;
             }
+            if entry.spotlight_enabled {
+                stats.spotlight_count += 1;
+            }
+        }
+
+        if stats.spotlight_count > 0 {
+            stats.spotlight_active = true;
         }
 
         stats
@@ -544,6 +559,7 @@ impl WindowStateRegistry {
 
             if let Some(entry) = self.entries.get_mut(&hwnd) {
                 entry.opacity_enabled = true;
+                entry.acrylic_host_alpha_applied = false;
                 entry.target_alpha = clamped;
                 if !entry.hover_restored {
                     entry.current_alpha = clamped;
@@ -568,6 +584,7 @@ impl WindowStateRegistry {
 
             if let Some(entry) = self.entries.get_mut(&hwnd) {
                 entry.opacity_enabled = false;
+                entry.acrylic_host_alpha_applied = false;
                 entry.target_alpha = FULL_OPAQUE_ALPHA;
                 entry.current_alpha = FULL_OPAQUE_ALPHA;
                 entry.hover_restored = false;
@@ -583,6 +600,33 @@ impl WindowStateRegistry {
             self.prune_if_at_baseline(hwnd)?;
             Ok(())
         }
+    }
+
+    /// Adjusts a window's opacity percentage by `delta_percent` (clamped to `3%..=100%`).
+    ///
+    /// Returns the resulting effective opacity percentage.
+    pub fn adjust_opacity_percent(
+        &mut self,
+        hwnd: HwndId,
+        delta_percent: i16,
+    ) -> Win32Result<u8> {
+        let current_percent = self.entries.get(&hwnd).map_or(OPACITY_MAX_PERCENT, |entry| {
+            if entry.opacity_enabled {
+                alpha_to_percent(entry.target_alpha)
+            } else {
+                OPACITY_MAX_PERCENT
+            }
+        });
+        let next_percent = (i16::from(current_percent) + delta_percent)
+            .clamp(i16::from(OPACITY_MIN_PERCENT), i16::from(OPACITY_MAX_PERCENT))
+            as u8;
+        let next_alpha = if next_percent >= OPACITY_MAX_PERCENT {
+            FULL_OPAQUE_ALPHA
+        } else {
+            percent_to_alpha(next_percent)
+        };
+        self.set_opacity_alpha(hwnd, next_alpha)?;
+        Ok(next_percent)
     }
 
     /// Toggles window opacity between `percent_to_alpha(default_percent)` and `255`.
@@ -668,7 +712,7 @@ impl WindowStateRegistry {
         if enabled {
             self.ensure_managed_entry(hwnd)?;
             let effective_alpha = self.entries.get(&hwnd).map_or(FULL_OPAQUE_ALPHA, |entry| {
-                if entry.opacity_enabled {
+                if entry.opacity_enabled || entry.acrylic_host_alpha_applied {
                     entry.current_alpha
                 } else {
                     entry.original.initial_alpha
@@ -709,10 +753,16 @@ impl WindowStateRegistry {
             );
             Ok(true)
         } else {
-            let (opacity_enabled, current_alpha, original) = match self.entries.get(&hwnd) {
-                Some(entry) => (entry.opacity_enabled, entry.current_alpha, entry.original),
-                None => return Ok(false),
-            };
+            let (opacity_enabled, acrylic_host_alpha_applied, current_alpha, original) =
+                match self.entries.get(&hwnd) {
+                    Some(entry) => (
+                        entry.opacity_enabled,
+                        entry.acrylic_host_alpha_applied,
+                        entry.current_alpha,
+                        entry.original,
+                    ),
+                    None => return Ok(false),
+                };
 
             let prev_ex = get_window_ex_style(hwnd);
             let mut ex_style = prev_ex;
@@ -724,7 +774,7 @@ impl WindowStateRegistry {
 
             let mut ex_changed = false;
             let reconcile_res = (|| -> Win32Result<()> {
-                if opacity_enabled {
+                if opacity_enabled || acrylic_host_alpha_applied {
                     ex_style |= WS_EX_LAYERED.0;
                     if ex_style != prev_ex {
                         set_window_ex_style(hwnd, ex_style)?;
@@ -982,34 +1032,193 @@ impl WindowStateRegistry {
         Ok(())
     }
 
-    /// Updates all three non-style overlay flags (`dark_mode`, `glass_mode`, `manual_anchor`) at once.
-    pub fn set_overlay_flags(
+    /// Updates the Layer 1 [`WindowShaderEffects`] combination for `hwnd`.
+    ///
+    /// When any shader effect is active, mutually exclusive Acrylic mode is cleared and any
+    /// Acrylic-owned host alpha is restored to the baseline snapshot if no custom opacity override
+    /// is active.
+    pub fn set_shader_effects(
         &mut self,
         hwnd: HwndId,
-        dark_mode: bool,
-        glass_mode: bool,
-        manual_anchor: bool,
+        effects: WindowShaderEffects,
+    ) -> Win32Result<WindowShaderEffects> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        if !effects.is_any_active() && !self.entries.contains_key(&hwnd) {
+            return Ok(WindowShaderEffects::default());
+        }
+
+        self.ensure_managed_entry(hwnd)?;
+
+        if effects.is_any_active() {
+            let should_restore_acrylic_alpha = self.entries.get(&hwnd).and_then(|entry| {
+                (entry.acrylic_host_alpha_applied && !entry.opacity_enabled).then_some((
+                    entry.click_through,
+                    entry.original,
+                ))
+            });
+
+            if let Some((click_through, original)) = should_restore_acrylic_alpha {
+                if let Err(err) =
+                    reconcile_layered_style_on_opacity_off(hwnd, click_through, original)
+                {
+                    let _ = self.prune_if_at_baseline(hwnd);
+                    return Err(err);
+                }
+            }
+
+            if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.acrylic_mode = false;
+                if entry.acrylic_host_alpha_applied {
+                    entry.acrylic_host_alpha_applied = false;
+                    if !entry.opacity_enabled {
+                        entry.target_alpha = FULL_OPAQUE_ALPHA;
+                        entry.current_alpha = FULL_OPAQUE_ALPHA;
+                        entry.hover_restored = false;
+                    }
+                }
+            }
+        }
+
+        if let Some(entry) = self.entries.get_mut(&hwnd) {
+            entry.shader_effects = effects;
+        }
+        self.prune_if_at_baseline(hwnd)?;
+        Ok(effects)
+    }
+
+    /// Returns the active [`WindowShaderEffects`] state for `hwnd`.
+    #[must_use]
+    pub fn shader_effects(&self, hwnd: HwndId) -> WindowShaderEffects {
+        self.entries
+            .get(&hwnd)
+            .map_or_else(WindowShaderEffects::default, |e| e.shader_effects)
+    }
+
+    /// Enables or disables mutually exclusive dual-layer True Acrylic translucency on `hwnd`.
+    ///
+    /// When enabled, `shader_effects` is cleared and, unless custom `opacity_enabled` is active,
+    /// `hwnd` receives a uniform layered alpha corresponding to `acrylic_opacity_percent` (`35..=95`)
+    /// without marking `opacity_enabled = true`.
+    pub fn set_acrylic_mode(
+        &mut self,
+        hwnd: HwndId,
+        enabled: bool,
+        acrylic_opacity_percent: u8,
+    ) -> Win32Result<bool> {
+        if !is_valid_window(hwnd) {
+            return Err(Win32Error::InvalidWindow(hwnd));
+        }
+
+        if !enabled && !self.entries.contains_key(&hwnd) {
+            return Ok(false);
+        }
+
+        if enabled {
+            self.ensure_managed_entry(hwnd)?;
+            let custom_opacity_active = self
+                .entries
+                .get(&hwnd)
+                .is_some_and(|entry| entry.opacity_enabled);
+
+            if !custom_opacity_active {
+                let acrylic_alpha = percent_to_alpha(
+                    acrylic_opacity_percent
+                        .clamp(ACRYLIC_OPACITY_MIN_PERCENT, ACRYLIC_OPACITY_MAX_PERCENT),
+                );
+                if let Err(err) = apply_layered_host_alpha(hwnd, acrylic_alpha) {
+                    let _ = self.prune_if_at_baseline(hwnd);
+                    return Err(err);
+                }
+
+                if let Some(entry) = self.entries.get_mut(&hwnd) {
+                    entry.shader_effects = WindowShaderEffects::default();
+                    entry.acrylic_mode = true;
+                    entry.acrylic_host_alpha_applied = true;
+                    entry.target_alpha = acrylic_alpha;
+                    entry.current_alpha = acrylic_alpha;
+                    entry.hover_restored = false;
+                }
+            } else if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.shader_effects = WindowShaderEffects::default();
+                entry.acrylic_mode = true;
+            }
+
+            Ok(true)
+        } else {
+            let Some((acrylic_host_alpha_applied, opacity_enabled, click_through, original)) =
+                self.entries.get(&hwnd).map(|entry| {
+                    (
+                        entry.acrylic_host_alpha_applied,
+                        entry.opacity_enabled,
+                        entry.click_through,
+                        entry.original,
+                    )
+                })
+            else {
+                return Ok(false);
+            };
+
+            if acrylic_host_alpha_applied && !opacity_enabled {
+                reconcile_layered_style_on_opacity_off(hwnd, click_through, original)?;
+            }
+
+            if let Some(entry) = self.entries.get_mut(&hwnd) {
+                entry.acrylic_mode = false;
+                entry.acrylic_host_alpha_applied = false;
+                if !entry.opacity_enabled {
+                    entry.target_alpha = FULL_OPAQUE_ALPHA;
+                    entry.current_alpha = FULL_OPAQUE_ALPHA;
+                    entry.hover_restored = false;
+                }
+            }
+
+            self.prune_if_at_baseline(hwnd)?;
+            Ok(false)
+        }
+    }
+
+    /// Updates live host window alpha when Acrylic opacity changes in Settings or the Hover Toolbar,
+    /// only if `acrylic_mode && acrylic_host_alpha_applied && !opacity_enabled`.
+    pub fn update_acrylic_opacity_if_applied(
+        &mut self,
+        hwnd: HwndId,
+        acrylic_opacity_percent: u8,
     ) -> Win32Result<()> {
         if !is_valid_window(hwnd) {
             return Err(Win32Error::InvalidWindow(hwnd));
         }
 
-        if !dark_mode && !glass_mode && !manual_anchor && !self.entries.contains_key(&hwnd) {
+        let should_update = self.entries.get(&hwnd).is_some_and(|entry| {
+            entry.acrylic_mode && entry.acrylic_host_alpha_applied && !entry.opacity_enabled
+        });
+        if !should_update {
             return Ok(());
         }
 
-        self.ensure_managed_entry(hwnd)?;
+        let acrylic_alpha = percent_to_alpha(
+            acrylic_opacity_percent.clamp(ACRYLIC_OPACITY_MIN_PERCENT, ACRYLIC_OPACITY_MAX_PERCENT),
+        );
+        apply_layered_host_alpha(hwnd, acrylic_alpha)?;
+
         if let Some(entry) = self.entries.get_mut(&hwnd) {
-            entry.dark_mode = dark_mode;
-            entry.glass_mode = glass_mode;
-            entry.manual_anchor = manual_anchor;
+            entry.target_alpha = acrylic_alpha;
+            entry.current_alpha = acrylic_alpha;
+            entry.hover_restored = false;
         }
-        self.prune_if_at_baseline(hwnd)?;
         Ok(())
     }
 
-    /// Updates the dark-filter overlay state flag for `hwnd`.
-    pub fn set_dark_mode(&mut self, hwnd: HwndId, enabled: bool) -> Win32Result<bool> {
+    /// Returns whether True Acrylic mode is active on `hwnd`.
+    #[must_use]
+    pub fn is_acrylic_mode(&self, hwnd: HwndId) -> bool {
+        self.entries.get(&hwnd).is_some_and(|e| e.acrylic_mode)
+    }
+
+    /// Enables or disables per-window Focus Spotlight mask tracking for `hwnd`.
+    pub fn set_spotlight_enabled(&mut self, hwnd: HwndId, enabled: bool) -> Win32Result<bool> {
         if !is_valid_window(hwnd) {
             return Err(Win32Error::InvalidWindow(hwnd));
         }
@@ -1019,39 +1228,16 @@ impl WindowStateRegistry {
 
         self.ensure_managed_entry(hwnd)?;
         if let Some(entry) = self.entries.get_mut(&hwnd) {
-            entry.dark_mode = enabled;
+            entry.spotlight_enabled = enabled;
         }
         self.prune_if_at_baseline(hwnd)?;
         Ok(enabled)
     }
 
-    /// Returns whether dark-filter mode is active on `hwnd`.
+    /// Returns whether per-window Focus Spotlight mode is active on `hwnd`.
     #[must_use]
-    pub fn is_dark_mode(&self, hwnd: HwndId) -> bool {
-        self.entries.get(&hwnd).is_some_and(|e| e.dark_mode)
-    }
-
-    /// Updates the frosted-glass overlay state flag for `hwnd`.
-    pub fn set_glass_mode(&mut self, hwnd: HwndId, enabled: bool) -> Win32Result<bool> {
-        if !is_valid_window(hwnd) {
-            return Err(Win32Error::InvalidWindow(hwnd));
-        }
-        if !enabled && !self.entries.contains_key(&hwnd) {
-            return Ok(false);
-        }
-
-        self.ensure_managed_entry(hwnd)?;
-        if let Some(entry) = self.entries.get_mut(&hwnd) {
-            entry.glass_mode = enabled;
-        }
-        self.prune_if_at_baseline(hwnd)?;
-        Ok(enabled)
-    }
-
-    /// Returns whether frosted-glass mode is active on `hwnd`.
-    #[must_use]
-    pub fn is_glass_mode(&self, hwnd: HwndId) -> bool {
-        self.entries.get(&hwnd).is_some_and(|e| e.glass_mode)
+    pub fn is_spotlight_enabled(&self, hwnd: HwndId) -> bool {
+        self.entries.get(&hwnd).is_some_and(|e| e.spotlight_enabled)
     }
 
     /// Updates the manual desktop-anchor attachment flag for `hwnd`.
@@ -1333,8 +1519,10 @@ impl WindowStateRegistry {
             pip_hidden_active: false,
             saved_rect: inherited_saved_rect,
             taskbar_removed: inherited_taskbar_removed,
-            dark_mode: false,
-            glass_mode: false,
+            shader_effects: WindowShaderEffects::default(),
+            acrylic_mode: false,
+            acrylic_host_alpha_applied: false,
+            spotlight_enabled: false,
             manual_anchor: false,
         };
 
@@ -1713,6 +1901,27 @@ fn apply_restored_zorder_and_placement(
     }
 
     ensure_topmost_flag_matches(hwnd, had_topmost)?;
+    Ok(())
+}
+
+fn apply_layered_host_alpha(hwnd: HwndId, alpha: u8) -> Win32Result<()> {
+    let prev_ex = get_window_ex_style(hwnd);
+    let mut ex_changed = false;
+    let res = (|| -> Win32Result<()> {
+        if (prev_ex & WS_EX_LAYERED.0) == 0 {
+            set_window_ex_style(hwnd, prev_ex | WS_EX_LAYERED.0)?;
+            ex_changed = true;
+        }
+        set_layered_alpha(hwnd, alpha)?;
+        Ok(())
+    })();
+
+    if let Err(err) = res {
+        if ex_changed {
+            let _ = set_window_ex_style(hwnd, prev_ex);
+        }
+        return Err(err);
+    }
     Ok(())
 }
 

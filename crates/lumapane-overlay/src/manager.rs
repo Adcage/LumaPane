@@ -8,27 +8,34 @@
 //! 4. [`PipManager`]
 //! 5. [`CropSelectorOverlay`]
 //! 6. [`PipInteractController`]
-//! 7. `Option<(D3d11Context, FilterOverlayManager)>`
-//! 8. [`AutoMoveEngine`]
+//! 7. `Option<(D3d11Context, FilterOverlayManager)>` (lazy Layer 1A composite HLSL)
+//! 8. [`AcrylicBackdropManager`] (Layer 1B dual-layer True Acrylic)
+//! 9. [`SpotlightManager`] (Layer 2 Focus Spotlight)
+//! 10. [`AutoMoveEngine`]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use lumapane_core::{
     AppConfig, BatchMacroAction, CompiledAppRules, CoreError, GpuAdapterInfo, HwndId, KernelStats,
-    ManagedWindowProfileSnapshot, OverlayConfigMutation, WindowAction, GLASS_BLUR_MAX_PX,
-    GLASS_BLUR_MIN_PX,
+    ManagedWindowProfileSnapshot, OverlayConfigMutation, WheelAdjustTarget, WheelPrecision,
+    WindowAction, WindowFilterToggleKind, WindowShaderEffects, ACRYLIC_OPACITY_MAX_PERCENT,
+    ACRYLIC_OPACITY_MIN_PERCENT, OPACITY_MAX_PERCENT, OPACITY_MIN_PERCENT, PAPER_WARMTH_MAX,
+    PAPER_WARMTH_MIN, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX, SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+    SPOTLIGHT_DIM_OPACITY_MAX_PERCENT, SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
 };
 use lumapane_win32::{
-    get_dpi_for_hwnd, get_monitor_bounds_for_hwnd, get_virtual_screen_bounds,
+    alpha_to_percent, get_dpi_for_hwnd, get_monitor_bounds_for_hwnd, get_virtual_screen_bounds,
     get_window_process_info, id_from_hwnd, is_eligible_target_window_with_pid_policy,
     is_valid_window, is_window_fullscreen, is_window_minimized, is_window_visible, scale_dip_to_px,
-    AutoMoveEngine, AutoMoveItemDescriptor, AutoMoveItemKey, FilterKind, HoverOpacityAnimator,
-    OverlayController, PipOverlayAction, ToggleOrSet, Win32Result, WindowStateRegistry,
+    AutoMoveEngine, AutoMoveItemDescriptor, AutoMoveItemKey, HoverOpacityAnimator,
+    OverlayController, PipOverlayAction, ToggleOrSet, WheelHoldKeySpec, Win32Result,
+    WindowStateRegistry,
 };
 use tracing::{debug, warn};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
+use crate::acrylic::AcrylicBackdropManager;
 use crate::anchors::{AnchorCommand, AnchorOverlayManager};
 use crate::border::BorderOverlayManager;
 use crate::crop::CropSelectorOverlay;
@@ -37,7 +44,9 @@ use crate::d3d_pipeline::{probe_primary_gpu_adapter_info, D3d11Context};
 use crate::filter_overlay::FilterOverlayManager;
 use crate::interact::PipInteractController;
 use crate::pip::{PipCommand, PipManager};
+use crate::spotlight::SpotlightManager;
 use crate::toolbar::{HoverToolbarOverlay, OverlayFeatureFlags, ToolbarCommand};
+use crate::wheel_adjust::WheelAdjustOverlay;
 
 const MODULE_NAME: &str = "overlay::manager";
 const PIP_AUTO_MOVE_MARGIN_DIP: f32 = 16.0;
@@ -49,10 +58,11 @@ pub type AutoMoveCallback =
     Box<dyn FnMut(u64, &AppConfig, &mut PipManager, &mut AnchorOverlayManager) + 'static>;
 
 /// Unified single-threaded STA orchestrator implementing [`OverlayController`] across all Direct2D,
-/// DWM Thumbnail, and Direct3D 11 / DirectComposition overlay subsystems.
+/// DWM Thumbnail, True Acrylic, Focus Spotlight, and Direct3D 11 / DirectComposition overlay subsystems.
 pub struct OverlayManager {
     excluded_pid: Option<u32>,
     compiled_rules: CompiledAppRules,
+    last_config: AppConfig,
     d2d: D2dContext,
     borders: BorderOverlayManager,
     toolbar: HoverToolbarOverlay,
@@ -62,7 +72,11 @@ pub struct OverlayManager {
     interact: PipInteractController,
     d3d_filters: Option<(D3d11Context, FilterOverlayManager)>,
     d3d_init_attempted: bool,
-    pending_glass_blur_override: Option<f32>,
+    pending_paper_warmth_override: Option<u8>,
+    acrylic: AcrylicBackdropManager,
+    spotlight: SpotlightManager,
+    wheel_adjust: WheelAdjustOverlay,
+    pending_window_actions: Vec<(HwndId, WindowAction)>,
     pending_config_mutations: Vec<OverlayConfigMutation>,
     cached_gpu_info: RefCell<Option<GpuAdapterInfo>>,
     foreground_hwnd: Option<HwndId>,
@@ -77,7 +91,7 @@ impl OverlayManager {
     /// Win32 kernel STA thread.
     ///
     /// Direct3D 11 / DirectComposition and HLSL shader compilation are initialized lazily on first
-    /// filter activation so cold-start idle resident memory stays minimal with zero GPU user-mode
+    /// shader filter activation so cold-start idle resident memory stays minimal with zero GPU user-mode
     /// driver or `d3dcompiler_47.dll` allocations until needed.
     pub fn new(excluded_pid: Option<u32>, initial_config: &AppConfig) -> Win32Result<Self> {
         let compiled_rules = CompiledAppRules::compile(&initial_config.app_rules)
@@ -98,6 +112,7 @@ impl OverlayManager {
         Ok(Self {
             excluded_pid,
             compiled_rules,
+            last_config: initial_config.clone(),
             d2d,
             borders: BorderOverlayManager::new(),
             toolbar,
@@ -107,7 +122,11 @@ impl OverlayManager {
             interact: PipInteractController::new(),
             d3d_filters: None,
             d3d_init_attempted: false,
-            pending_glass_blur_override: None,
+            pending_paper_warmth_override: None,
+            acrylic: AcrylicBackdropManager::new(),
+            spotlight: SpotlightManager::new(),
+            wheel_adjust: WheelAdjustOverlay::new(),
+            pending_window_actions: Vec::new(),
             pending_config_mutations: Vec::new(),
             cached_gpu_info: RefCell::new(None),
             foreground_hwnd: None,
@@ -126,14 +145,14 @@ impl OverlayManager {
                     *self.cached_gpu_info.borrow_mut() = Some(d3d_ctx.adapter_info().clone());
                     match FilterOverlayManager::new(&d3d_ctx) {
                         Ok(mut filter_mgr) => {
-                            if let Some(pending_blur) = self.pending_glass_blur_override {
-                                filter_mgr.set_glass_blur_override(Some(pending_blur));
+                            if let Some(pending_warmth) = self.pending_paper_warmth_override {
+                                filter_mgr.set_paper_warmth_override(Some(pending_warmth));
                             }
                             debug!(
                                 module = MODULE_NAME,
                                 action = "lazy_init_d3d_filters_ok",
                                 adapter = %d3d_ctx.adapter_info().name,
-                                "Lazily initialized D3D11 context and HLSL filter shaders"
+                                "Lazily initialized D3D11 context and composite HLSL filter shaders"
                             );
                             self.d3d_filters = Some((d3d_ctx, filter_mgr));
                         }
@@ -281,14 +300,56 @@ impl OverlayManager {
         self.d3d_filters.as_mut().map(|(_, mgr)| mgr)
     }
 
+    /// Borrows [`AcrylicBackdropManager`].
+    #[must_use]
+    pub fn acrylic(&self) -> &AcrylicBackdropManager {
+        &self.acrylic
+    }
+
+    /// Mutably borrows [`AcrylicBackdropManager`].
+    pub fn acrylic_mut(&mut self) -> &mut AcrylicBackdropManager {
+        &mut self.acrylic
+    }
+
+    /// Borrows [`SpotlightManager`].
+    #[must_use]
+    pub fn spotlight(&self) -> &SpotlightManager {
+        &self.spotlight
+    }
+
+    /// Mutably borrows [`SpotlightManager`].
+    pub fn spotlight_mut(&mut self) -> &mut SpotlightManager {
+        &mut self.spotlight
+    }
+
     fn compute_overlay_flags_for(&self, hwnd: HwndId) -> OverlayFeatureFlags {
         compute_feature_flags_from_parts(
             &self.pip,
             &self.d3d_filters,
+            &self.acrylic,
+            &self.spotlight,
             &self.anchors,
-            self.pending_glass_blur_override,
+            self.pending_paper_warmth_override,
             hwnd,
         )
+    }
+
+    fn active_shader_effects_for(
+        &self,
+        hwnd: HwndId,
+        registry: &WindowStateRegistry,
+    ) -> WindowShaderEffects {
+        let from_filters = self
+            .d3d_filters
+            .as_ref()
+            .map_or_else(WindowShaderEffects::default, |(_, f)| {
+                f.active_effects_for(hwnd)
+            });
+        if from_filters.is_any_active() {
+            from_filters
+        } else {
+            registry.shader_effects(hwnd)
+        }
     }
 
     fn resolve_effective_foreground(&mut self, config: &AppConfig) -> (Option<HwndId>, bool) {
@@ -327,6 +388,11 @@ impl OverlayManager {
                 let _ = filters.tick(d3d_ctx, self.last_tick_ms, config, registry);
             }
         }
+        let acrylic_hwnds = self.acrylic.active_target_hwnds();
+        for hwnd in acrylic_hwnds {
+            let _ = self.acrylic.sync_window(&mut self.d2d, hwnd, config, registry);
+            self.acrylic.sync_z_order_behind_target(hwnd);
+        }
     }
 
     fn sync_border_for_managed_window(
@@ -343,6 +409,9 @@ impl OverlayManager {
             let _ =
                 self.borders
                     .sync_window_border(&mut self.d2d, hwnd, should_show, &config.topmost);
+            if self.acrylic.is_active(hwnd) {
+                self.acrylic.sync_z_order_behind_target(hwnd);
+            }
         }
     }
 
@@ -358,36 +427,57 @@ impl OverlayManager {
     }
 }
 
+fn filter_overlay_hwnd_from(
+    d3d_filters: &Option<(D3d11Context, FilterOverlayManager)>,
+    hwnd: HwndId,
+) -> Option<HwndId> {
+    d3d_filters
+        .as_ref()
+        .and_then(|(_, filters)| filters.filter_overlay_hwnd_for(hwnd))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn compute_feature_flags_from_parts(
     pip: &PipManager,
     d3d_filters: &Option<(D3d11Context, FilterOverlayManager)>,
+    acrylic: &AcrylicBackdropManager,
+    spotlight: &SpotlightManager,
     anchors: &AnchorOverlayManager,
-    pending_glass_blur_override: Option<f32>,
+    pending_paper_warmth_override: Option<u8>,
     hwnd: HwndId,
 ) -> OverlayFeatureFlags {
     let pip_snap = pip.pip_session_snapshot(hwnd);
-    let active_filter = d3d_filters
+    let shader_effects = d3d_filters
         .as_ref()
-        .and_then(|(_, filters)| filters.active_filter_for(hwnd));
-    let glass_blur_override = d3d_filters
+        .map_or_else(WindowShaderEffects::default, |(_, filters)| {
+            filters.active_effects_for(hwnd)
+        });
+    let paper_warmth_override = d3d_filters
         .as_ref()
-        .and_then(|(_, filters)| filters.glass_blur_override())
-        .or(pending_glass_blur_override);
+        .and_then(|(_, filters)| filters.paper_warmth_override())
+        .or(pending_paper_warmth_override);
 
     OverlayFeatureFlags {
         pip_active: pip_snap.is_some(),
         pip_interact: pip_snap.as_ref().is_some_and(|s| s.interact_enabled),
-        dark_active: active_filter == Some(FilterKind::Dark),
-        glass_active: active_filter == Some(FilterKind::Glass),
+        shader_effects,
+        acrylic_active: acrylic.is_active(hwnd),
+        spotlight_active: spotlight.is_window_enabled(hwnd) || spotlight.is_desktop_active(),
         anchor_active: anchors.is_manually_anchored(hwnd)
             || anchors.anchor_hwnd_for(hwnd).is_some(),
         pip_hide_original_override: pip.hide_original_override(),
-        glass_blur_override,
+        paper_warmth_override,
+        acrylic_opacity_override: acrylic.opacity_override(),
+        spotlight_scope_override: spotlight.scope_override(),
+        spotlight_shape_override: spotlight.shape_override(),
+        spotlight_radius_override: spotlight.radius_override(),
+        spotlight_dim_opacity_override: spotlight.dim_opacity_override(),
     }
 }
 
 impl OverlayController for OverlayManager {
     fn on_config_updated(&mut self, config: &AppConfig, registry: &mut WindowStateRegistry) {
+        self.last_config = config.clone();
         if let Ok(compiled) = CompiledAppRules::compile(&config.app_rules) {
             self.compiled_rules = compiled;
             self.toolbar
@@ -414,13 +504,31 @@ impl OverlayController for OverlayManager {
             self.auto_move.cancel_all_anchors();
         }
 
-        self.pending_glass_blur_override = None;
+        self.pending_paper_warmth_override = None;
         if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
-            filters.set_glass_blur_override(None);
+            filters.set_paper_warmth_override(None);
             if filters.active_filter_count() > 0 {
                 let _ = filters.tick(d3d_ctx, self.last_tick_ms, config, registry);
             }
         }
+
+        let _ = self.acrylic.on_config_updated(&mut self.d2d, config, registry);
+        for &hwnd in &active_topmost {
+            if self.acrylic.is_active(hwnd) {
+                self.acrylic.sync_z_order_behind_target(hwnd);
+            }
+        }
+
+        let d3d_ref = &self.d3d_filters;
+        let borders_ref = &self.borders;
+        self.spotlight.on_config_updated(
+            &mut self.d2d,
+            self.last_tick_ms,
+            config,
+            registry,
+            |h| filter_overlay_hwnd_from(d3d_ref, h),
+            |h| borders_ref.border_hwnd_for(h),
+        );
 
         if config.anchors.auto_enabled
             || self.anchors.active_anchor_count() > 0
@@ -441,8 +549,12 @@ impl OverlayController for OverlayManager {
             .borders
             .sync_window_border(&mut self.d2d, hwnd, visible, &config.topmost);
 
+        if self.acrylic.is_active(hwnd) {
+            self.acrylic.sync_z_order_behind_target(hwnd);
+        }
+
         if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
-            if filters.active_filter_for(hwnd).is_some() {
+            if filters.active_effects_for(hwnd).is_any_active() {
                 filters.sync_window_z_band_only(d3d_ctx, hwnd, visible);
             }
         }
@@ -462,13 +574,30 @@ impl OverlayController for OverlayManager {
             let _ = self.toolbar.hide_all();
         }
 
-        if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
-            if let Some(fg) = fg_hwnd {
-                if filters.active_filter_for(fg).is_some() {
+        if let Some(fg) = fg_hwnd {
+            if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
+                if filters.active_effects_for(fg).is_any_active() {
                     let _ = filters.sync_window(d3d_ctx, fg, config, registry);
                 }
             }
+            if self.acrylic.is_active(fg) {
+                let _ = self.acrylic.sync_window(&mut self.d2d, fg, config, registry);
+                self.acrylic.sync_z_order_behind_target(fg);
+            }
         }
+
+        let d3d_ref = &self.d3d_filters;
+        let borders_ref = &self.borders;
+        self.spotlight.on_foreground_changed(
+            &mut self.d2d,
+            fg_hwnd,
+            fullscreen_active,
+            self.last_tick_ms,
+            config,
+            registry,
+            |h| filter_overlay_hwnd_from(d3d_ref, h),
+            |h| borders_ref.border_hwnd_for(h),
+        );
 
         if config.anchors.auto_enabled
             || self.anchors.active_anchor_count() > 0
@@ -501,11 +630,28 @@ impl OverlayController for OverlayManager {
             flags,
         );
 
+        if self.acrylic.is_active(hwnd) {
+            let _ = self.acrylic.sync_window(&mut self.d2d, hwnd, config, registry);
+            self.acrylic.sync_z_order_behind_target(hwnd);
+        }
+
         if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
-            if filters.active_filter_for(hwnd).is_some() {
+            if filters.active_effects_for(hwnd).is_any_active() {
                 let _ = filters.sync_window(d3d_ctx, hwnd, config, registry);
             }
         }
+
+        let d3d_ref = &self.d3d_filters;
+        let borders_ref = &self.borders;
+        self.spotlight.on_window_location_or_visibility_changed(
+            &mut self.d2d,
+            hwnd,
+            self.last_tick_ms,
+            config,
+            registry,
+            |h| filter_overlay_hwnd_from(d3d_ref, h),
+            |h| borders_ref.border_hwnd_for(h),
+        );
     }
 
     fn on_window_visibility_or_minimize_changed(
@@ -522,11 +668,28 @@ impl OverlayController for OverlayManager {
             let _ = self.toolbar.hide_all();
         }
 
+        if self.acrylic.is_active(hwnd) {
+            let _ = self.acrylic.sync_window(&mut self.d2d, hwnd, config, registry);
+            self.acrylic.sync_z_order_behind_target(hwnd);
+        }
+
         if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
-            if filters.active_filter_for(hwnd).is_some() {
+            if filters.active_effects_for(hwnd).is_any_active() {
                 let _ = filters.sync_window(d3d_ctx, hwnd, config, registry);
             }
         }
+
+        let d3d_ref = &self.d3d_filters;
+        let borders_ref = &self.borders;
+        self.spotlight.on_window_location_or_visibility_changed(
+            &mut self.d2d,
+            hwnd,
+            self.last_tick_ms,
+            config,
+            registry,
+            |h| filter_overlay_hwnd_from(d3d_ref, h),
+            |h| borders_ref.border_hwnd_for(h),
+        );
 
         if config.anchors.auto_enabled
             || self.anchors.active_anchor_count() > 0
@@ -545,7 +708,7 @@ impl OverlayController for OverlayManager {
     fn on_window_destroyed(
         &mut self,
         hwnd: HwndId,
-        _config: &AppConfig,
+        config: &AppConfig,
         registry: &mut WindowStateRegistry,
     ) {
         if self.foreground_hwnd == Some(hwnd) {
@@ -560,9 +723,21 @@ impl OverlayController for OverlayManager {
         self.anchors.on_window_destroyed(hwnd);
         self.auto_move.cancel_item(AutoMoveItemKey::Pip(hwnd));
         self.auto_move.cancel_item(AutoMoveItemKey::Anchor(hwnd));
+        self.acrylic.remove_window(hwnd, registry);
         if let Some((_, ref mut filters)) = self.d3d_filters {
             filters.remove_window(hwnd, registry);
         }
+        let d3d_ref = &self.d3d_filters;
+        let borders_ref = &self.borders;
+        self.spotlight.on_window_destroyed(
+            &mut self.d2d,
+            hwnd,
+            self.last_tick_ms,
+            config,
+            registry,
+            |h| filter_overlay_hwnd_from(d3d_ref, h),
+            |h| borders_ref.border_hwnd_for(h),
+        );
     }
 
     fn needs_periodic_ui_tick(&self, config: &AppConfig, registry: &WindowStateRegistry) -> bool {
@@ -584,11 +759,50 @@ impl OverlayController for OverlayManager {
                 .d3d_filters
                 .as_ref()
                 .is_some_and(|(_, filters)| filters.active_filter_count() > 0)
+            || self.spotlight.needs_high_freq_tick(config)
+            || self.wheel_adjust.is_active()
+            || !self.pending_window_actions.is_empty()
             || auto_move_needs_tick
     }
 
     fn needs_high_freq_ui_tick(&self) -> bool {
         self.toolbar.needs_high_freq_tick()
+            || self.spotlight.needs_high_freq_tick(&self.last_config)
+            || self.wheel_adjust.is_active()
+    }
+
+    fn on_high_freq_cursor_tick(
+        &mut self,
+        now_ms: u64,
+        cursor: (i32, i32),
+        config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) {
+        self.last_tick_ms = now_ms;
+        self.last_config = config.clone();
+        if self.wheel_adjust.is_active() {
+            if let Ok(outcome) =
+                self.wheel_adjust
+                    .tick(&mut self.d2d, now_ms, cursor, config, registry)
+            {
+                self.pending_window_actions.extend(outcome.window_actions);
+                self.pending_config_mutations
+                    .extend(outcome.config_mutations);
+            }
+        }
+        if self.spotlight.needs_high_freq_tick(config) {
+            let d3d_ref = &self.d3d_filters;
+            let borders_ref = &self.borders;
+            self.spotlight.on_high_freq_cursor_tick(
+                &mut self.d2d,
+                now_ms,
+                cursor,
+                config,
+                registry,
+                |h| filter_overlay_hwnd_from(d3d_ref, h),
+                |h| borders_ref.border_hwnd_for(h),
+            );
+        }
     }
 
     fn on_periodic_ui_tick(
@@ -598,15 +812,19 @@ impl OverlayController for OverlayManager {
         registry: &mut WindowStateRegistry,
     ) -> Vec<(HwndId, WindowAction)> {
         self.last_tick_ms = now_ms;
-        let mut queued_actions: Vec<(HwndId, WindowAction)> = Vec::new();
+        self.last_config = config.clone();
+        let mut queued_actions: Vec<(HwndId, WindowAction)> =
+            std::mem::take(&mut self.pending_window_actions);
 
         let (fg_hwnd, fullscreen_paused) = self.resolve_effective_foreground(config);
 
         if self.toolbar.needs_periodic_tick(config) || self.toolbar.is_expanded() {
             let pip_ref = &self.pip;
             let filters_ref = &self.d3d_filters;
+            let acrylic_ref = &self.acrylic;
+            let spotlight_ref = &self.spotlight;
             let anchors_ref = &self.anchors;
-            let pending_blur = self.pending_glass_blur_override;
+            let pending_warmth = self.pending_paper_warmth_override;
 
             if let Ok(toolbar_cmds) = self.toolbar.tick(
                 &mut self.d2d,
@@ -619,8 +837,10 @@ impl OverlayController for OverlayManager {
                     compute_feature_flags_from_parts(
                         pip_ref,
                         filters_ref,
+                        acrylic_ref,
+                        spotlight_ref,
                         anchors_ref,
-                        pending_blur,
+                        pending_warmth,
                         cand_hwnd,
                     )
                 },
@@ -628,6 +848,32 @@ impl OverlayController for OverlayManager {
                 for cmd in toolbar_cmds {
                     match cmd {
                         ToolbarCommand::Window { hwnd, action } => {
+                            if let WindowAction::AdjustOpacityPercent(delta) = action {
+                                let cur = registry
+                                    .entry(hwnd)
+                                    .filter(|e| e.opacity_enabled)
+                                    .map(|e| alpha_to_percent(e.target_alpha))
+                                    .unwrap_or(OPACITY_MAX_PERCENT);
+                                let next = (i16::from(cur) + delta).clamp(
+                                    i16::from(OPACITY_MIN_PERCENT),
+                                    i16::from(OPACITY_MAX_PERCENT),
+                                ) as u8;
+                                let mut pt = windows::Win32::Foundation::POINT::default();
+                                if unsafe {
+                                    windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt)
+                                }
+                                .is_ok()
+                                {
+                                    let _ = self.wheel_adjust.show_transient_opacity_feedback(
+                                        &mut self.d2d,
+                                        now_ms,
+                                        hwnd,
+                                        (pt.x, pt.y),
+                                        next,
+                                        config,
+                                    );
+                                }
+                            }
                             queued_actions.push((hwnd, action));
                         }
                         ToolbarCommand::SetPipHideOriginal(hide) => {
@@ -637,18 +883,102 @@ impl OverlayController for OverlayManager {
                             self.sync_all_managed_borders(config, registry);
                             self.sync_all_active_filters(config, registry);
                         }
-                        ToolbarCommand::SetGlassBlurRadius(radius) => {
-                            let clamped = if radius.is_finite() {
-                                radius.clamp(GLASS_BLUR_MIN_PX, GLASS_BLUR_MAX_PX)
-                            } else {
-                                18.0
-                            };
-                            self.pending_glass_blur_override = Some(clamped);
+                        ToolbarCommand::SetPaperWarmth(warmth) => {
+                            let clamped = warmth.clamp(PAPER_WARMTH_MIN, PAPER_WARMTH_MAX);
+                            self.pending_paper_warmth_override = Some(clamped);
                             self.pending_config_mutations
-                                .push(OverlayConfigMutation::SetGlassBlurRadius(clamped));
+                                .push(OverlayConfigMutation::SetPaperWarmth(clamped));
                             if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
-                                filters.set_glass_blur_override(Some(clamped));
+                                filters.set_paper_warmth_override(Some(clamped));
                                 let _ = filters.tick(d3d_ctx, now_ms, config, registry);
+                            }
+                        }
+                        ToolbarCommand::SetAcrylicOpacity(opacity) => {
+                            let clamped = opacity
+                                .clamp(ACRYLIC_OPACITY_MIN_PERCENT, ACRYLIC_OPACITY_MAX_PERCENT);
+                            let _ = self.acrylic.set_opacity_override(Some(clamped), registry);
+                            self.pending_config_mutations
+                                .push(OverlayConfigMutation::SetAcrylicOpacity(clamped));
+                        }
+                        ToolbarCommand::SetSpotlightScope(scope) => {
+                            let target_hwnd = self.toolbar.active_target_hwnd();
+                            self.pending_config_mutations
+                                .push(OverlayConfigMutation::SetSpotlightScope(scope));
+                            let d3d_ref = &self.d3d_filters;
+                            let borders_ref = &self.borders;
+                            let cursor = HoverOpacityAnimator::get_cursor_screen_pos();
+                            let _ = self.spotlight.switch_scope_from_toolbar(
+                                &mut self.d2d,
+                                scope,
+                                target_hwnd,
+                                now_ms,
+                                cursor,
+                                config,
+                                registry,
+                                |h| filter_overlay_hwnd_from(d3d_ref, h),
+                                |h| borders_ref.border_hwnd_for(h),
+                            );
+                        }
+                        ToolbarCommand::SetSpotlightShape(shape) => {
+                            self.spotlight.set_shape_override(Some(shape));
+                            self.pending_config_mutations
+                                .push(OverlayConfigMutation::SetSpotlightShape(shape));
+                            if let Some(cursor) = HoverOpacityAnimator::get_cursor_screen_pos() {
+                                let d3d_ref = &self.d3d_filters;
+                                let borders_ref = &self.borders;
+                                self.spotlight.on_high_freq_cursor_tick(
+                                    &mut self.d2d,
+                                    now_ms,
+                                    cursor,
+                                    config,
+                                    registry,
+                                    |h| filter_overlay_hwnd_from(d3d_ref, h),
+                                    |h| borders_ref.border_hwnd_for(h),
+                                );
+                            }
+                        }
+                        ToolbarCommand::SetSpotlightCircleRadius(radius) => {
+                            let clamped = radius.clamp(
+                                SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+                                SPOTLIGHT_CIRCLE_RADIUS_MAX_PX,
+                            );
+                            self.spotlight.set_radius_override(Some(clamped));
+                            self.pending_config_mutations
+                                .push(OverlayConfigMutation::SetSpotlightCircleRadius(clamped));
+                            if let Some(cursor) = HoverOpacityAnimator::get_cursor_screen_pos() {
+                                let d3d_ref = &self.d3d_filters;
+                                let borders_ref = &self.borders;
+                                self.spotlight.on_high_freq_cursor_tick(
+                                    &mut self.d2d,
+                                    now_ms,
+                                    cursor,
+                                    config,
+                                    registry,
+                                    |h| filter_overlay_hwnd_from(d3d_ref, h),
+                                    |h| borders_ref.border_hwnd_for(h),
+                                );
+                            }
+                        }
+                        ToolbarCommand::SetSpotlightDimOpacity(dim) => {
+                            let clamped = dim.clamp(
+                                SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
+                                SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+                            );
+                            self.spotlight.set_dim_opacity_override(Some(clamped));
+                            self.pending_config_mutations
+                                .push(OverlayConfigMutation::SetSpotlightDimOpacity(clamped));
+                            if let Some(cursor) = HoverOpacityAnimator::get_cursor_screen_pos() {
+                                let d3d_ref = &self.d3d_filters;
+                                let borders_ref = &self.borders;
+                                self.spotlight.on_high_freq_cursor_tick(
+                                    &mut self.d2d,
+                                    now_ms,
+                                    cursor,
+                                    config,
+                                    registry,
+                                    |h| filter_overlay_hwnd_from(d3d_ref, h),
+                                    |h| borders_ref.border_hwnd_for(h),
+                                );
                             }
                         }
                     }
@@ -846,19 +1176,24 @@ impl OverlayController for OverlayManager {
         snapshots: &mut HashMap<HwndId, ManagedWindowProfileSnapshot>,
     ) {
         if let Some((_, ref filters)) = self.d3d_filters {
-            for (hwnd, kind) in filters.active_filters() {
-                let entry = snapshots.entry(hwnd).or_default();
-                match kind {
-                    FilterKind::Dark => {
-                        entry.dark_mode = true;
-                        entry.glass_mode = false;
-                    }
-                    FilterKind::Glass => {
-                        entry.glass_mode = true;
-                        entry.dark_mode = false;
-                    }
+            for (hwnd, effects) in filters.active_targets() {
+                if effects.is_any_active() {
+                    let entry = snapshots.entry(hwnd).or_default();
+                    entry.shader_effects = effects;
+                    entry.acrylic_mode = false;
                 }
             }
+        }
+
+        for hwnd in self.acrylic.active_target_hwnds() {
+            let entry = snapshots.entry(hwnd).or_default();
+            entry.acrylic_mode = true;
+            entry.shader_effects = WindowShaderEffects::default();
+        }
+
+        for hwnd in self.spotlight.active_window_hwnds() {
+            let entry = snapshots.entry(hwnd).or_default();
+            entry.spotlight_enabled = true;
         }
 
         for target_hwnd in self.pip.active_target_hwnds() {
@@ -892,8 +1227,12 @@ impl OverlayController for OverlayManager {
                     self.auto_move.cancel_item(AutoMoveItemKey::Pip(hwnd));
                 }
                 self.sync_border_for_managed_window(hwnd, config, registry);
+                if self.acrylic.is_active(hwnd) {
+                    let _ = self.acrylic.sync_window(&mut self.d2d, hwnd, config, registry);
+                    self.acrylic.sync_z_order_behind_target(hwnd);
+                }
                 if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
-                    if filters.active_filter_for(hwnd).is_some() {
+                    if filters.active_effects_for(hwnd).is_any_active() {
                         let _ = filters.sync_window(d3d_ctx, hwnd, config, registry);
                     }
                 }
@@ -925,8 +1264,12 @@ impl OverlayController for OverlayManager {
                 self.interact.on_target_destroyed(hwnd);
                 self.auto_move.cancel_item(AutoMoveItemKey::Pip(hwnd));
                 self.sync_border_for_managed_window(hwnd, config, registry);
+                if self.acrylic.is_active(hwnd) {
+                    let _ = self.acrylic.sync_window(&mut self.d2d, hwnd, config, registry);
+                    self.acrylic.sync_z_order_behind_target(hwnd);
+                }
                 if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
-                    if filters.active_filter_for(hwnd).is_some() {
+                    if filters.active_effects_for(hwnd).is_any_active() {
                         let _ = filters.sync_window(d3d_ctx, hwnd, config, registry);
                     }
                 }
@@ -935,26 +1278,221 @@ impl OverlayController for OverlayManager {
         }
     }
 
-    fn handle_filter_action(
+    fn handle_wheel_adjust_trigger(
+        &mut self,
+        hwnd: Option<HwndId>,
+        target: WheelAdjustTarget,
+        precision: WheelPrecision,
+        hold_keys: WheelHoldKeySpec,
+        cursor: (i32, i32),
+        config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) -> Win32Result<()> {
+        self.wheel_adjust.trigger_session(
+            &mut self.d2d,
+            self.last_tick_ms,
+            hwnd,
+            target,
+            precision,
+            hold_keys,
+            cursor,
+            config,
+            registry,
+        )
+    }
+
+    fn handle_window_filter_action(
         &mut self,
         hwnd: HwndId,
-        kind: FilterKind,
+        kind: WindowFilterToggleKind,
         mode: ToggleOrSet,
         config: &AppConfig,
         registry: &mut WindowStateRegistry,
     ) -> Win32Result<()> {
-        if matches!(mode, ToggleOrSet::Set(false)) && self.d3d_filters.is_none() {
+        match kind {
+            WindowFilterToggleKind::Acrylic => {
+                let current = self.acrylic.is_active(hwnd) || registry.is_acrylic_mode(hwnd);
+                let next = mode.resolve(current);
+                if !next && !self.acrylic.is_active(hwnd) && !registry.is_acrylic_mode(hwnd) {
+                    return Ok(());
+                }
+                if next {
+                    if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
+                        if filters.active_effects_for(hwnd).is_any_active() {
+                            filters.set_shader_effects(
+                                d3d_ctx,
+                                hwnd,
+                                WindowShaderEffects::default(),
+                                config,
+                                registry,
+                            )?;
+                        }
+                    }
+                }
+                self.acrylic
+                    .set_acrylic(&mut self.d2d, hwnd, next, config, registry)?;
+                self.sync_border_for_managed_window(hwnd, config, registry);
+                if self.spotlight.is_window_enabled(hwnd) {
+                    let d3d_ref = &self.d3d_filters;
+                    let borders_ref = &self.borders;
+                    let _ = self.spotlight.set_window_spotlight(
+                        &mut self.d2d,
+                        hwnd,
+                        ToggleOrSet::Set(true),
+                        config,
+                        registry,
+                        self.last_tick_ms,
+                        None,
+                        |h| filter_overlay_hwnd_from(d3d_ref, h),
+                        |h| borders_ref.border_hwnd_for(h),
+                    );
+                }
+                Ok(())
+            }
+            WindowFilterToggleKind::SmartDark
+            | WindowFilterToggleKind::Monochrome
+            | WindowFilterToggleKind::PaperTint
+            | WindowFilterToggleKind::Dimmer => {
+                let mut effects = self.active_shader_effects_for(hwnd, registry);
+                let next_flag = mode.resolve(effects.get(kind));
+                effects.set(kind, next_flag);
+                self.handle_set_shader_effects(hwnd, effects, config, registry)
+            }
+        }
+    }
+
+    fn handle_toggle_quick_filter_or_clear(
+        &mut self,
+        hwnd: HwndId,
+        config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) -> Win32Result<()> {
+        let active_shaders = self.active_shader_effects_for(hwnd, registry);
+        let acrylic_active = self.acrylic.is_active(hwnd) || registry.is_acrylic_mode(hwnd);
+        if active_shaders.is_any_active() || acrylic_active {
+            if acrylic_active {
+                self.acrylic
+                    .set_acrylic(&mut self.d2d, hwnd, false, config, registry)?;
+            }
+            if active_shaders.is_any_active() {
+                self.handle_set_shader_effects(
+                    hwnd,
+                    WindowShaderEffects::default(),
+                    config,
+                    registry,
+                )?;
+            }
+            self.sync_border_for_managed_window(hwnd, config, registry);
             return Ok(());
         }
-        let Some((d3d_ctx, filters)) = self.ensure_d3d_filters() else {
-            return Err(CoreError::Validation {
-                field: "filters.d3d11",
-                message: "当前系统未能初始化 Direct3D 11 渲染设备，无法启用着色器滤镜".to_string(),
-            }
-            .into());
-        };
 
-        filters.set_filter(d3d_ctx, hwnd, kind, mode, config, registry)?;
+        let mut target_effects = config.filters.quick_shader_preset;
+        if !target_effects.is_any_active() {
+            target_effects.smart_dark = true;
+        }
+        self.handle_set_shader_effects(hwnd, target_effects, config, registry)
+    }
+
+    fn handle_set_shader_effects(
+        &mut self,
+        hwnd: HwndId,
+        effects: WindowShaderEffects,
+        config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) -> Win32Result<()> {
+        if !effects.is_any_active() {
+            if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
+                filters.set_shader_effects(
+                    d3d_ctx,
+                    hwnd,
+                    WindowShaderEffects::default(),
+                    config,
+                    registry,
+                )?;
+            } else if registry.shader_effects(hwnd).is_any_active() {
+                registry.set_shader_effects(hwnd, WindowShaderEffects::default())?;
+            }
+        } else {
+            if self.acrylic.is_active(hwnd) || registry.is_acrylic_mode(hwnd) {
+                self.acrylic
+                    .set_acrylic(&mut self.d2d, hwnd, false, config, registry)?;
+            }
+
+            let Some((d3d_ctx, filters)) = self.ensure_d3d_filters() else {
+                return Err(CoreError::Validation {
+                    field: "filters.d3d11",
+                    message: "当前系统未能初始化 Direct3D 11 渲染设备，无法启用着色器滤镜"
+                        .to_string(),
+                }
+                .into());
+            };
+
+            filters.set_shader_effects(d3d_ctx, hwnd, effects, config, registry)?;
+        }
+
+        if self.spotlight.is_window_enabled(hwnd) {
+            let d3d_ref = &self.d3d_filters;
+            let borders_ref = &self.borders;
+            let _ = self.spotlight.set_window_spotlight(
+                &mut self.d2d,
+                hwnd,
+                ToggleOrSet::Set(true),
+                config,
+                registry,
+                self.last_tick_ms,
+                None,
+                |h| filter_overlay_hwnd_from(d3d_ref, h),
+                |h| borders_ref.border_hwnd_for(h),
+            );
+        }
+
+        Ok(())
+    }
+
+    fn handle_spotlight_action(
+        &mut self,
+        hwnd: HwndId,
+        mode: ToggleOrSet,
+        config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) -> Win32Result<()> {
+        let cursor = HoverOpacityAnimator::get_cursor_screen_pos();
+        let d3d_ref = &self.d3d_filters;
+        let borders_ref = &self.borders;
+        self.spotlight.handle_spotlight_command(
+            &mut self.d2d,
+            Some(hwnd),
+            mode,
+            config,
+            registry,
+            self.last_tick_ms,
+            cursor,
+            |h| filter_overlay_hwnd_from(d3d_ref, h),
+            |h| borders_ref.border_hwnd_for(h),
+        )?;
+        Ok(())
+    }
+
+    fn handle_foreground_toggle_spotlight(
+        &mut self,
+        fg_hwnd: Option<HwndId>,
+        config: &AppConfig,
+        registry: &mut WindowStateRegistry,
+    ) -> Win32Result<()> {
+        let cursor = HoverOpacityAnimator::get_cursor_screen_pos();
+        let d3d_ref = &self.d3d_filters;
+        let borders_ref = &self.borders;
+        self.spotlight.handle_spotlight_command(
+            &mut self.d2d,
+            fg_hwnd,
+            ToggleOrSet::Toggle,
+            config,
+            registry,
+            self.last_tick_ms,
+            cursor,
+            |h| filter_overlay_hwnd_from(d3d_ref, h),
+            |h| borders_ref.border_hwnd_for(h),
+        )?;
         Ok(())
     }
 
@@ -982,6 +1520,7 @@ impl OverlayController for OverlayManager {
         config: &AppConfig,
         registry: &mut WindowStateRegistry,
     ) -> Win32Result<()> {
+        self.last_config = config.clone();
         match action {
             BatchMacroAction::ShrinkAll => {
                 self.pip.shrink_all_non_minimized(
@@ -1041,6 +1580,9 @@ impl OverlayController for OverlayManager {
             }
             BatchMacroAction::UntopAll => {
                 self.borders.shutdown_all();
+                for hwnd in self.acrylic.active_target_hwnds() {
+                    self.acrylic.sync_z_order_behind_target(hwnd);
+                }
             }
             BatchMacroAction::ToggleAnchors => {
                 let resumed = self.anchors.toggle_global_anchors_macro();
@@ -1056,6 +1598,46 @@ impl OverlayController for OverlayManager {
                     self.auto_move.cancel_all_anchors();
                 }
             }
+            BatchMacroAction::ToggleDesktopSpotlight => {
+                let cursor = HoverOpacityAnimator::get_cursor_screen_pos();
+                let d3d_ref = &self.d3d_filters;
+                let borders_ref = &self.borders;
+                self.spotlight.toggle_desktop_spotlight(
+                    &mut self.d2d,
+                    self.last_tick_ms,
+                    cursor,
+                    config,
+                    registry,
+                    |h| filter_overlay_hwnd_from(d3d_ref, h),
+                    |h| borders_ref.border_hwnd_for(h),
+                )?;
+            }
+            BatchMacroAction::TriggerSpotlightPulse => {
+                let cursor = HoverOpacityAnimator::get_cursor_screen_pos();
+                let d3d_ref = &self.d3d_filters;
+                let borders_ref = &self.borders;
+                self.spotlight.trigger_pulse(
+                    &mut self.d2d,
+                    self.last_tick_ms,
+                    cursor,
+                    config,
+                    registry,
+                    |h| filter_overlay_hwnd_from(d3d_ref, h),
+                    |h| borders_ref.border_hwnd_for(h),
+                )?;
+            }
+            BatchMacroAction::ToggleAutoDimInactive => {
+                let d3d_ref = &self.d3d_filters;
+                let borders_ref = &self.borders;
+                self.spotlight.on_config_updated(
+                    &mut self.d2d,
+                    self.last_tick_ms,
+                    config,
+                    registry,
+                    |h| filter_overlay_hwnd_from(d3d_ref, h),
+                    |h| borders_ref.border_hwnd_for(h),
+                );
+            }
         }
         Ok(())
     }
@@ -1063,10 +1645,13 @@ impl OverlayController for OverlayManager {
     fn fill_overlay_stats(&self, stats: &mut KernelStats) {
         stats.pip_window_count = self.pip.active_pip_count();
         stats.anchor_count = self.anchors.active_anchor_count().max(stats.anchor_count);
-        stats.filter_overlay_count = self
+        let shader_count = self
             .d3d_filters
             .as_ref()
             .map_or(0, |(_, filters)| filters.active_filter_count());
+        stats.filter_overlay_count = shader_count + self.acrylic.active_count();
+        stats.spotlight_active = self.spotlight.is_any_active();
+        stats.spotlight_count = self.spotlight.active_surface_count();
     }
 
     fn query_gpu_adapter(&self) -> Option<GpuAdapterInfo> {
@@ -1085,16 +1670,21 @@ impl OverlayController for OverlayManager {
 
     fn shutdown_all(&mut self, registry: &mut WindowStateRegistry) {
         self.auto_move.clear();
+        self.wheel_adjust.shutdown_all();
+        self.pending_window_actions.clear();
         self.toolbar.shutdown_all();
         self.crop.shutdown_all(registry);
         self.interact.shutdown_all();
         self.pip.shutdown_all(registry);
         self.anchors.shutdown_all();
+        self.spotlight.shutdown_all(registry);
+        self.acrylic.shutdown_all(registry);
         if let Some((_, ref mut filters)) = self.d3d_filters {
             filters.shutdown_all(registry);
         }
         self.d3d_filters = None;
         self.d3d_init_attempted = false;
+        self.pending_paper_warmth_override = None;
         self.borders.shutdown_all();
     }
 }
