@@ -88,6 +88,26 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   // 2. 顶部工具栏（Hover Toolbar）
   await page.getByTestId('nav-hover-toolbar').click();
   await expect(page.getByTestId('page-hover-toolbar')).toBeVisible();
+  await expect(page.getByTestId('toolbar-trigger-topEdgeClick')).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await expect(page.getByTestId('toolbar-preview-mock-stage')).toHaveAttribute(
+    'data-trigger-mode',
+    'topEdgeClick',
+  );
+  await expect(page.getByTestId('toolbar-preview-mock-top-edge-trigger')).toBeVisible();
+
+  const triggerCenter = page.getByTestId('toolbar-trigger-centerArrow');
+  await triggerCenter.click();
+  await expect(triggerCenter).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('toolbar-preview-mock-stage')).toHaveAttribute(
+    'data-trigger-mode',
+    'centerArrow',
+  );
+  await expect(page.getByTestId('toolbar-preview-mock-center-trigger')).toBeVisible();
+  await expect(page.getByTestId('toolbar-preview-mock-top-edge-trigger')).toBeHidden();
+  await evidence.screenshot('02a-hover-toolbar-center-arrow');
 
   const triggerMinimize = page.getByTestId('toolbar-trigger-minimizeButton');
   await triggerMinimize.click();
@@ -96,6 +116,7 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
     'data-trigger-mode',
     'minimizeButton',
   );
+  await expect(page.getByTestId('toolbar-preview-mock-center-trigger')).toBeHidden();
 
   const themeAccent = page.getByTestId('toolbar-theme-accent');
   await themeAccent.click();
@@ -287,12 +308,21 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   const toast = page.getByTestId('app-toast');
   await expect(toast).toBeVisible();
   await expect(toast).toContainText('一键解除全部置顶');
+  // UX-11: 验证 Toast 容器采用右上角 fixed 悬浮定位不占位
+  const toastPosition = await page
+    .getByTestId('app-toast-container')
+    .evaluate((el) => window.getComputedStyle(el).position);
+  expect(toastPosition).toBe('fixed');
 
   await evidence.screenshot('07-hotkeys-macros-page');
 
-  // 8. 应用规则与黑白名单（App Rules）
+  // 8. 应用规则与黑白名单（App Rules）+ UX-12 切页自动滚回顶部
   await page.getByTestId('nav-app-rules').click();
   await expect(page.getByTestId('page-app-rules')).toBeVisible();
+  const scrollTopAfterNav = await page
+    .getByTestId('settings-content-scroll')
+    .evaluate((el) => el.scrollTop);
+  expect(scrollTopAfterNav).toBe(0);
 
   await page.getByTestId('app-rules-add-profile-btn').click();
   const profileDialog = page.getByTestId('app-profile-dialog');

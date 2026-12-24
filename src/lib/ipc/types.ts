@@ -1,6 +1,6 @@
 export const CURRENT_SCHEMA_VERSION = 1;
 
-export type ToolbarTriggerMode = 'centerArrow' | 'minimizeButton';
+export type ToolbarTriggerMode = 'topEdgeClick' | 'centerArrow' | 'minimizeButton';
 
 export type ToolbarTheme = 'dark' | 'light' | 'accent';
 
@@ -217,6 +217,15 @@ export interface GpuAdapterInfo {
   d3d11Supported: boolean;
 }
 
+export interface ManagedWindowProfileSnapshot {
+  topmost: boolean;
+  opacityPercent: number | null;
+  clickThrough: boolean;
+  darkMode: boolean;
+  glassMode: boolean;
+  pipCropNorm: NormalizedCropRect | null;
+}
+
 export interface RunningAppInfo {
   hwnd: number;
   pid: number;
@@ -224,6 +233,7 @@ export interface RunningAppInfo {
   className: string;
   title: string;
   iconDataUrl: string | null;
+  activeProfileSnapshot?: ManagedWindowProfileSnapshot | null;
 }
 
 export interface RuntimeStatus {
@@ -241,6 +251,35 @@ export interface RuntimeStatus {
 export interface PatchConfigResult {
   config: AppConfig;
   hotkeyStatuses: Record<HotkeyAction, HotkeyBindState>;
+  warnings?: string[];
+}
+
+export interface HotkeyConflictCandidate {
+  displayName: string;
+  displayNameEn: string;
+  exeName?: string;
+  guidance: string;
+  guidanceEn: string;
+  isSystemReserved: boolean;
+}
+
+export interface HotkeyProbeResult {
+  canonical: string;
+  available: boolean;
+  reason?: string;
+  suggestedAlternative?: string;
+  likelyOwners?: HotkeyConflictCandidate[];
+}
+
+export interface HotkeyOwnerCaptureResult {
+  detected: boolean;
+  exeName?: string;
+  windowTitle?: string;
+  className?: string;
+  pid?: number;
+  iconDataUrl?: string;
+  signal?: 'foreground' | 'popup' | string;
+  message?: string;
 }
 
 export interface RestoreWindowsResult {
@@ -281,7 +320,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   },
   hoverToolbar: {
     enabled: true,
-    triggerMode: 'centerArrow',
+    triggerMode: 'topEdgeClick',
     hoverDelayMs: 180,
     theme: 'dark',
     buttons: TOOLBAR_BUTTON_IDS.map((id) => ({ id, visible: true })),
@@ -372,6 +411,9 @@ export interface MockIpcWindowState {
   config: AppConfig;
   runtimeStatus: RuntimeStatus;
   reset: () => void;
+  setSystemOccupiedHotkeys?: (combos: string[]) => void;
+  setSimulatedRunningExes?: (exes: string[]) => void;
+  setSimulatedCapturedOwner?: (result: HotkeyOwnerCaptureResult | null) => void;
 }
 
 declare global {

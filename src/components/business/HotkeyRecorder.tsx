@@ -3,7 +3,9 @@ import { AlertCircle, Keyboard, X } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
 import {
+  ipcClient,
   parseAndNormalizeHotkey,
   type HotkeyAction,
   type HotkeyBindState,
@@ -189,10 +191,12 @@ export function HotkeyRecorder({
   className,
   testId,
 }: HotkeyRecorderProps) {
+  const { t } = useI18n();
   const resolvedTestId = testId ?? `hotkey-${action}`;
   const [recording, setRecording] = React.useState(false);
   const [hint, setHint] = React.useState<string | null>(null);
   const buttonRef = React.useRef<HTMLButtonElement>(null);
+  const didSuspendRef = React.useRef(false);
   const isRecording = recording && !disabled;
 
   React.useEffect(() => {
@@ -201,6 +205,27 @@ export function HotkeyRecorder({
       setHint(null);
     }
   }, [disabled, recording]);
+
+  React.useEffect(() => {
+    if (isRecording) {
+      if (!didSuspendRef.current) {
+        didSuspendRef.current = true;
+        void ipcClient.setHotkeysSuspended(true).catch(() => {});
+      }
+      return () => {
+        if (didSuspendRef.current) {
+          didSuspendRef.current = false;
+          void ipcClient.setHotkeysSuspended(false).catch(() => {});
+        }
+      };
+    }
+
+    if (didSuspendRef.current) {
+      didSuspendRef.current = false;
+      void ipcClient.setHotkeysSuspended(false).catch(() => {});
+    }
+    return undefined;
+  }, [isRecording]);
 
   const conflictMessage =
     bindState &&
@@ -273,12 +298,12 @@ export function HotkeyRecorder({
             <span className="text-sm font-medium text-[var(--text-primary)]">{label}</span>
             {bindState?.status === 'bound' && !isRecording && (
               <Badge variant="success" className="text-[11px]">
-                已生效
+                {t('hotkeys.badgeBound')}
               </Badge>
             )}
             {isDisabledBinding && !isRecording && (
               <Badge variant="secondary" className="text-[11px]">
-                未绑定
+                {t('hotkeys.badgeUnbound')}
               </Badge>
             )}
           </div>
@@ -311,9 +336,9 @@ export function HotkeyRecorder({
             <Keyboard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
               {isRecording
-                ? '请按下组合键... (Esc 取消)'
+                ? t('hotkeys.pressCombo')
                 : isDisabledBinding
-                  ? '点击录制快捷键'
+                  ? t('hotkeys.clickToRecord')
                   : value}
             </span>
           </Button>
@@ -326,7 +351,7 @@ export function HotkeyRecorder({
             onClick={handleClear}
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>清空</span>
+            <span>{t('hotkeys.clear')}</span>
           </Button>
         </div>
       </div>

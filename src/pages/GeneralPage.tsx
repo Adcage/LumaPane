@@ -37,9 +37,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { useI18n } from '@/lib/i18n';
 import { useConfigStore } from '@/stores/useConfigStore';
 
 export function GeneralPage() {
+  const { t } = useI18n();
   const general = useConfigStore((s) => s.config.general);
   const runtimeStatus = useConfigStore((s) => s.runtimeStatus);
   const updateGeneral = useConfigStore((s) => s.updateGeneral);
@@ -250,26 +252,24 @@ export function GeneralPage() {
     <div data-testid="page-general" className="space-y-7">
       <header className="space-y-1">
         <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-          常规与系统
+          {t('general.title')}
         </h2>
-        <p className="text-sm text-[var(--text-secondary)]">
-          管理开机静默自启、管理员 UIPI 权限、全屏免打扰与窗口应急恢复。
-        </p>
+        <p className="text-sm text-[var(--text-secondary)]">{t('general.subtitle')}</p>
       </header>
 
       <SettingSection
-        title="系统启动与运行权限"
-        subtitle="所有变更即时驱动后台常驻内核生效，无需额外点击保存"
+        title={t('general.secStartupTitle')}
+        subtitle={t('general.secStartupSub')}
         icon={<Shield className="h-4 w-4" />}
       >
         <SettingCard
-          title="开机自动启动"
-          description="随 Windows 登录在后台静默启动。开启管理员常驻时自动通过系统计划任务实现零 UAC 弹窗静默自启。"
+          title={t('general.launchAtStartupTitle')}
+          description={t('general.launchAtStartupDesc')}
           icon={<Power className="h-4 w-4" />}
           control={
             <Switch
               checked={general.launchAtStartup}
-              aria-label="开机自动启动"
+              aria-label={t('general.launchAtStartupTitle')}
               data-testid="general-launch-at-startup"
               onCheckedChange={(launchAtStartup) => updateGeneral({ launchAtStartup })}
             />
@@ -277,13 +277,13 @@ export function GeneralPage() {
         />
 
         <SettingCard
-          title="以管理员权限常驻"
-          description="启用后可跨 UIPI 边界操控任务管理器、管理员终端与游戏启动器等高权限窗口。"
+          title={t('general.runAsAdminTitle')}
+          description={t('general.runAsAdminDesc')}
           icon={<Shield className="h-4 w-4" />}
           control={
             <Switch
               checked={general.runAsAdmin}
-              aria-label="以管理员权限常驻"
+              aria-label={t('general.runAsAdminTitle')}
               data-testid="general-run-as-admin"
               onCheckedChange={(runAsAdmin) => updateGeneral({ runAsAdmin })}
             />
@@ -305,22 +305,33 @@ export function GeneralPage() {
               }}
             >
               {isElevated
-                ? '已是管理员权限'
+                ? t('general.alreadyAdmin')
                 : requestingAdmin
-                  ? '正在请求提权...'
-                  : '立即提权重启'}
+                  ? t('admin.requesting')
+                  : t('general.requestAdminBtn')}
             </Button>
           </div>
+          {general.runAsAdmin && !isElevated && (
+            <div
+              role="status"
+              data-testid="general-admin-pending-banner"
+              className="mt-2.5 rounded-[var(--radius-control)] border border-[var(--status-warning)] bg-[var(--status-warning-subtle)] px-3 py-2 text-xs leading-relaxed text-[var(--status-warning)]"
+            >
+              {general.launchAtStartup
+                ? t('general.adminPendingBoth')
+                : t('general.adminPendingOnly')}
+            </div>
+          )}
         </SettingCard>
 
         <SettingCard
-          title="全屏游戏 / 视频自动免打扰"
-          description="检测到独占全屏游戏或全屏播放器时，自动暂停顶部工具栏感应与悬浮锚点弹出。"
+          title={t('general.pauseFullscreenTitle')}
+          description={t('general.pauseFullscreenDesc')}
           icon={<Gamepad2 className="h-4 w-4" />}
           control={
             <Switch
               checked={general.pauseInFullscreen}
-              aria-label="全屏游戏或视频自动免打扰"
+              aria-label={t('general.pauseFullscreenTitle')}
               data-testid="general-pause-fullscreen"
               onCheckedChange={(pauseInFullscreen) => updateGeneral({ pauseInFullscreen })}
             />
@@ -328,22 +339,22 @@ export function GeneralPage() {
         />
 
         <SettingCard
-          title="配置存储运行模式"
-          description="在程序根目录放置 portable.flag 文件即可切换为绿色便携模式，所有配置与账本随目录携带。"
+          title={t('general.storageModeTitle')}
+          description={t('general.storageModeDesc')}
           icon={<FolderArchive className="h-4 w-4" />}
           control={
             <Badge
               variant={isPortable ? 'default' : 'secondary'}
               data-testid="general-portable-badge"
             >
-              {isPortable ? '绿色便携模式 (portable.flag)' : '标准 AppData 模式'}
+              {isPortable ? t('sidebar.portableBadge') : t('general.standardModeBadge')}
             </Badge>
           }
         />
 
         <SettingCard
-          title="界面显示语言"
-          description="切换设置中心与托盘菜单的界面显示语言。"
+          title={t('general.languageTitle')}
+          description={t('general.languageDesc')}
           icon={<Globe className="h-4 w-4" />}
           control={
             <Select
@@ -352,10 +363,10 @@ export function GeneralPage() {
             >
               <SelectTrigger
                 className="w-40"
-                aria-label="界面显示语言"
+                aria-label={t('general.languageTitle')}
                 data-testid="general-language-select"
               >
-                <SelectValue placeholder="选择语言" />
+                <SelectValue placeholder={t('general.languagePlaceholder')} />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="zh-CN">简体中文</SelectItem>
@@ -367,8 +378,8 @@ export function GeneralPage() {
       </SettingSection>
 
       <SettingSection
-        title="窗口应急恢复与配置备份"
-        subtitle="实时查看当前内核托管窗口数量，支持一键清场与 JSON 配置迁移"
+        title={t('general.secRecoveryTitle')}
+        subtitle={t('general.secRecoverySub')}
         icon={<RotateCcw className="h-4 w-4" />}
         action={
           <Button
@@ -384,13 +395,13 @@ export function GeneralPage() {
               className={refreshingStatus ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'}
               aria-hidden="true"
             />
-            <span>刷新运行状态</span>
+            <span>{t('general.refreshStatusBtn')}</span>
           </Button>
         }
       >
         <SettingCard
-          title="一键还原全部受管窗口"
-          description="安全撤销所有窗口的置顶、半透明、点击穿透、画中画与着色器滤镜，恢复窗口原始样式与位置。"
+          title={t('general.restoreAllTitle')}
+          description={t('general.restoreAllDesc')}
           icon={<RotateCcw className="h-4 w-4" />}
           control={
             <Button
@@ -402,17 +413,17 @@ export function GeneralPage() {
                 void handleRestoreAll();
               }}
             >
-              {restoringWindows ? '正在还原...' : '立即还原全部窗口'}
+              {restoringWindows ? t('general.restoringBtn') : t('general.restoreAllBtn')}
             </Button>
           }
         >
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             {[
-              { label: '受管窗口', value: runtimeStatus?.managedWindowCount ?? 0 },
-              { label: '已置顶', value: runtimeStatus?.topmostWindowCount ?? 0 },
-              { label: '画中画 PiP', value: runtimeStatus?.pipWindowCount ?? 0 },
-              { label: '悬浮锚点', value: runtimeStatus?.anchorCount ?? 0 },
-              { label: '滤镜叠层', value: runtimeStatus?.filterOverlayCount ?? 0 },
+              { label: t('general.metricManaged'), value: runtimeStatus?.managedWindowCount ?? 0 },
+              { label: t('general.metricTopmost'), value: runtimeStatus?.topmostWindowCount ?? 0 },
+              { label: t('general.metricPip'), value: runtimeStatus?.pipWindowCount ?? 0 },
+              { label: t('general.metricAnchors'), value: runtimeStatus?.anchorCount ?? 0 },
+              { label: t('general.metricFilters'), value: runtimeStatus?.filterOverlayCount ?? 0 },
             ].map((metric) => (
               <div
                 key={metric.label}
@@ -428,8 +439,8 @@ export function GeneralPage() {
         </SettingCard>
 
         <SettingCard
-          title="JSON 配置文件导出与导入"
-          description="导出格式化配置用于多台设备迁移，或导入已有 JSON 配置（导入前自动进行字段边界与正则校验）。"
+          title={t('general.jsonCardTitle')}
+          description={t('general.jsonCardDesc')}
           icon={<FileJson className="h-4 w-4" />}
           control={
             <div className="flex items-center gap-2">
@@ -442,7 +453,7 @@ export function GeneralPage() {
                 }}
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>导出 JSON 配置</span>
+                <span>{t('general.exportJsonBtn')}</span>
               </Button>
               <Button
                 size="sm"
@@ -451,15 +462,15 @@ export function GeneralPage() {
                 onClick={() => handleImportDialogOpenChange(true)}
               >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>导入 JSON 配置</span>
+                <span>{t('general.importJsonBtn')}</span>
               </Button>
             </div>
           }
         />
 
         <SettingCard
-          title="恢复出厂默认配置"
-          description="将所有外观、热键、画中画、锚点与应用规则还原为初始默认值。此操作不可撤销。"
+          title={t('general.resetCardTitle')}
+          description={t('general.resetCardDesc')}
           icon={<Trash2 className="h-4 w-4" />}
           control={
             <Button
@@ -468,7 +479,7 @@ export function GeneralPage() {
               data-testid="general-reset-config-btn"
               onClick={() => setResetConfirmOpen(true)}
             >
-              恢复默认配置
+              {t('general.resetBtn')}
             </Button>
           }
         />
@@ -478,16 +489,14 @@ export function GeneralPage() {
       <Dialog open={exportOpen} onOpenChange={setExportOpen}>
         <DialogContent data-testid="json-config-dialog" className="max-w-xl">
           <DialogHeader>
-            <DialogTitle>导出 JSON 配置</DialogTitle>
-            <DialogDescription>
-              可直接复制下方格式化 JSON，或保存为 `.json` 文件用于备份和迁移。
-            </DialogDescription>
+            <DialogTitle>{t('general.exportDialogTitle')}</DialogTitle>
+            <DialogDescription>{t('general.exportDialogDesc')}</DialogDescription>
           </DialogHeader>
           <textarea
             readOnly
             value={exportedJson}
             rows={12}
-            aria-label="导出的 JSON 配置内容"
+            aria-label={t('general.exportDialogTitle')}
             data-testid="json-export-textarea"
             className="w-full rounded-[var(--radius-control)] border border-[var(--border-strong)] bg-[var(--surface-control)] p-3 font-mono text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
           />
@@ -503,12 +512,12 @@ export function GeneralPage() {
               {copied ? (
                 <>
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>已复制</span>
+                  <span>{t('general.copiedBtn')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>复制到剪贴板</span>
+                  <span>{t('general.copyBtn')}</span>
                 </>
               )}
             </Button>
@@ -518,7 +527,7 @@ export function GeneralPage() {
               onClick={handleDownloadJson}
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>下载 .json 文件</span>
+              <span>{t('general.downloadBtn')}</span>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -528,15 +537,15 @@ export function GeneralPage() {
       <Dialog open={importOpen} onOpenChange={handleImportDialogOpenChange}>
         <DialogContent data-testid="json-import-dialog" className="max-w-xl">
           <DialogHeader>
-            <DialogTitle>导入 JSON 配置</DialogTitle>
-            <DialogDescription>
-              粘贴配置 JSON 或从本地选择 `.json` 文件，校验通过后将立即覆盖当前配置并同步内核。
-            </DialogDescription>
+            <DialogTitle>{t('general.importDialogTitle')}</DialogTitle>
+            <DialogDescription>{t('general.importDialogDesc')}</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-[var(--text-muted)]">支持 UTF-8 编码 JSON 文件</span>
+              <span className="text-xs text-[var(--text-muted)]">
+                {t('general.importUtf8Hint')}
+              </span>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -553,7 +562,7 @@ export function GeneralPage() {
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>选择 .json 文件</span>
+                <span>{t('general.chooseFileBtn')}</span>
               </Button>
             </div>
             <textarea
@@ -564,8 +573,8 @@ export function GeneralPage() {
                 if (importError) setImportError(null);
               }}
               rows={10}
-              placeholder='在此粘贴导出的 JSON 配置，例如 {"schemaVersion": 1, ...}'
-              aria-label="待导入的 JSON 配置内容"
+              placeholder='{"schemaVersion": 1, ...}'
+              aria-label={t('general.importDialogTitle')}
               aria-invalid={importError !== null ? true : undefined}
               data-testid="json-import-textarea"
               className="w-full rounded-[var(--radius-control)] border border-[var(--border-strong)] bg-[var(--surface-control)] p-3 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] disabled:opacity-60"
@@ -589,7 +598,7 @@ export function GeneralPage() {
               data-testid="json-import-cancel-btn"
               onClick={() => handleImportDialogOpenChange(false)}
             >
-              取消
+              {t('general.cancelBtn')}
             </Button>
             <Button
               size="sm"
@@ -599,7 +608,7 @@ export function GeneralPage() {
                 void handleConfirmImport();
               }}
             >
-              {importing ? '正在校验导入...' : '确认导入'}
+              {importing ? t('general.importingBtn') : t('general.confirmImportBtn')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -612,10 +621,10 @@ export function GeneralPage() {
           if (!open && resetting) return;
           setResetConfirmOpen(open);
         }}
-        title="确认恢复出厂默认配置？"
-        description="所有常规选项、置顶边框、快捷键绑定、画中画参数以及已保存的单应用规则与黑白名单都将重置为初始值，且无法撤销。"
-        confirmLabel="确认恢复默认"
-        cancelLabel="取消"
+        title={t('general.resetConfirmTitle')}
+        description={t('general.resetConfirmDesc')}
+        confirmLabel={t('general.resetConfirmBtn')}
+        cancelLabel={t('general.cancelBtn')}
         variant="destructive"
         busy={resetting}
         onConfirm={handleConfirmReset}

@@ -2,11 +2,13 @@ import * as React from 'react';
 import {
   DndContext,
   KeyboardSensor,
-  PointerSensor,
   closestCenter,
   useSensor,
   useSensors,
+  type Activators,
   type DragEndEvent,
+  type SensorInstance,
+  type SensorProps,
 } from '@dnd-kit/core';
 import {
   SortableContext,
@@ -35,6 +37,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import type {
   ToolbarButtonId,
   ToolbarButtonItem,
@@ -43,48 +46,174 @@ import type {
 } from '@/lib/ipc';
 import { cn } from '@/lib/utils';
 
+interface NonBlockingPointerSensorOptions {
+  activationConstraint?: {
+    distance?: number;
+  };
+}
+
+/**
+ * Custom pointer sensor for toolbar sorting that tears down listeners immediately on `pointerup`
+ * without @dnd-kit's default 50ms capture-phase `document` click blocker, ensuring adjacent
+ * switches (e.g. `toolbar-switch-glass`) respond on the very first click right after a drag.
+ */
+class NonBlockingPointerSensor implements SensorInstance {
+  public autoScrollEnabled = true;
+
+  private readonly props: SensorProps<NonBlockingPointerSensorOptions>;
+  private readonly ownerDocument: Document;
+  private readonly ownerWindow: Window;
+  private readonly initialCoordinates: { x: number; y: number };
+  private activated = false;
+
+  public static activators: Activators<NonBlockingPointerSensorOptions> = [
+    {
+      eventName: 'onPointerDown',
+      handler: (event: React.PointerEvent) => {
+        if (!event.isPrimary || event.button !== 0) {
+          return false;
+        }
+        return true;
+      },
+    },
+  ];
+
+  constructor(props: SensorProps<NonBlockingPointerSensorOptions>) {
+    this.props = props;
+    const target = props.event.target as Node | null;
+    this.ownerDocument = target?.ownerDocument ?? document;
+    this.ownerWindow = this.ownerDocument.defaultView ?? window;
+    const pointerEvent = props.event as PointerEvent;
+    this.initialCoordinates = {
+      x: pointerEvent.clientX ?? 0,
+      y: pointerEvent.clientY ?? 0,
+    };
+
+    this.ownerDocument.addEventListener('pointermove', this.handleMove, { passive: false });
+    this.ownerDocument.addEventListener('pointerup', this.handleEnd);
+    this.ownerDocument.addEventListener('pointercancel', this.handleCancel);
+    this.ownerDocument.addEventListener('keydown', this.handleKeyDown);
+    this.ownerWindow.addEventListener('resize', this.handleCancel);
+    this.ownerWindow.addEventListener('visibilitychange', this.handleCancel);
+
+    const minDistance = props.options.activationConstraint?.distance ?? 0;
+    if (minDistance <= 0) {
+      this.start();
+    } else {
+      props.onPending(
+        props.active,
+        { distance: minDistance },
+        this.initialCoordinates,
+        { x: 0, y: 0 },
+      );
+    }
+  }
+
+  private start() {
+    if (this.activated) return;
+    this.activated = true;
+    this.ownerDocument.getSelection()?.removeAllRanges();
+    this.props.onStart(this.initialCoordinates);
+  }
+
+  private detach() {
+    this.ownerDocument.removeEventListener('pointermove', this.handleMove);
+    this.ownerDocument.removeEventListener('pointerup', this.handleEnd);
+    this.ownerDocument.removeEventListener('pointercancel', this.handleCancel);
+    this.ownerDocument.removeEventListener('keydown', this.handleKeyDown);
+    this.ownerWindow.removeEventListener('resize', this.handleCancel);
+    this.ownerWindow.removeEventListener('visibilitychange', this.handleCancel);
+  }
+
+  private readonly handleMove = (event: PointerEvent) => {
+    const coordinates = { x: event.clientX, y: event.clientY };
+    if (!this.activated) {
+      const dx = coordinates.x - this.initialCoordinates.x;
+      const dy = coordinates.y - this.initialCoordinates.y;
+      const minDistance = this.props.options.activationConstraint?.distance ?? 0;
+      if (Math.hypot(dx, dy) >= minDistance) {
+        this.start();
+      } else {
+        this.props.onPending(
+          this.props.active,
+          { distance: minDistance },
+          this.initialCoordinates,
+          { x: dx, y: dy },
+        );
+        return;
+      }
+    }
+    if (event.cancelable) {
+      event.preventDefault();
+    }
+    this.props.onMove(coordinates);
+  };
+
+  private readonly handleEnd = () => {
+    this.detach();
+    if (!this.activated) {
+      this.props.onAbort(this.props.active);
+    }
+    this.props.onEnd();
+  };
+
+  private readonly handleCancel = () => {
+    this.detach();
+    if (!this.activated) {
+      this.props.onAbort(this.props.active);
+    }
+    this.props.onCancel();
+  };
+
+  private readonly handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      this.handleCancel();
+    }
+  };
+}
+
 interface ToolbarButtonMeta {
-  label: string;
-  shortLabel: string;
-  description: string;
+  labelKey: I18nKey;
+  shortLabelKey: I18nKey;
+  descriptionKey: I18nKey;
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
 }
 
 const TOOLBAR_BUTTON_META: Record<ToolbarButtonId, ToolbarButtonMeta> = {
   pip: {
-    label: '画中画 (PiP)',
-    shortLabel: '画中画',
-    description: '将窗口缩略图浮置于顶层或执行区域裁剪',
+    labelKey: 'toolbarMock.btn.pip.label',
+    shortLabelKey: 'toolbarMock.btn.pip.short',
+    descriptionKey: 'toolbarMock.btn.pip.desc',
     icon: PictureInPicture2,
   },
   dark: {
-    label: '智能暗黑',
-    shortLabel: '暗黑',
-    description: '为浅色旧版应用实时叠加智能反转护眼滤镜',
+    labelKey: 'toolbarMock.btn.dark.label',
+    shortLabelKey: 'toolbarMock.btn.dark.short',
+    descriptionKey: 'toolbarMock.btn.dark.desc',
     icon: Moon,
   },
   topmost: {
-    label: '窗口置顶',
-    shortLabel: '置顶',
-    description: '固定当前窗口在最前端并绘制外扩描边',
+    labelKey: 'toolbarMock.btn.topmost.label',
+    shortLabelKey: 'toolbarMock.btn.topmost.short',
+    descriptionKey: 'toolbarMock.btn.topmost.desc',
     icon: Pin,
   },
   anchor: {
-    label: '悬浮锚点',
-    shortLabel: '锚点',
-    description: '在桌面侧边生成窗口快速切换与拖放唤醒气泡',
+    labelKey: 'toolbarMock.btn.anchor.label',
+    shortLabelKey: 'toolbarMock.btn.anchor.short',
+    descriptionKey: 'toolbarMock.btn.anchor.desc',
     icon: Anchor,
   },
   glass: {
-    label: '毛玻璃滤镜',
-    shortLabel: '毛玻璃',
-    description: '对窗口启用实时 D3D11 高斯模糊透视效果',
+    labelKey: 'toolbarMock.btn.glass.label',
+    shortLabelKey: 'toolbarMock.btn.glass.short',
+    descriptionKey: 'toolbarMock.btn.glass.desc',
     icon: Sparkles,
   },
   opacity: {
-    label: '透明度与穿透',
-    shortLabel: '透明度',
-    description: '无级调节窗口不透明度与鼠标点击穿透状态',
+    labelKey: 'toolbarMock.btn.opacity.label',
+    shortLabelKey: 'toolbarMock.btn.opacity.short',
+    descriptionKey: 'toolbarMock.btn.opacity.desc',
     icon: Droplets,
   },
 };
@@ -118,7 +247,10 @@ function SortableToolbarRow({
   onToggleVisible,
   onMove,
 }: SortableToolbarRowProps) {
+  const { t } = useI18n();
   const meta = TOOLBAR_BUTTON_META[item.id];
+  const label = t(meta.labelKey);
+  const description = t(meta.descriptionKey);
   const Icon = meta.icon;
   const {
     attributes,
@@ -130,8 +262,8 @@ function SortableToolbarRow({
   } = useSortable({ id: item.id, disabled });
 
   const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
+    transform: transform ? CSS.Transform.toString(transform) : undefined,
+    transition: transform && !isDragging ? transition : undefined,
   };
 
   return (
@@ -151,7 +283,7 @@ function SortableToolbarRow({
           type="button"
           disabled={disabled}
           data-testid={`toolbar-drag-${item.id}`}
-          aria-label={`拖拽排序 ${meta.label}`}
+          aria-label={t('toolbarMock.dragAria', { label })}
           className={cn(
             'inline-flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded-[var(--radius-control)]',
             'text-[var(--text-muted)] hover:bg-[var(--surface-control)] hover:text-[var(--text-primary)] active:cursor-grabbing',
@@ -173,9 +305,9 @@ function SortableToolbarRow({
 
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium text-[var(--text-primary)]">
-            {meta.label}
+            {label}
           </div>
-          <div className="truncate text-xs text-[var(--text-muted)]">{meta.description}</div>
+          <div className="truncate text-xs text-[var(--text-muted)]">{description}</div>
         </div>
       </div>
 
@@ -184,7 +316,7 @@ function SortableToolbarRow({
           variant="ghost"
           size="icon"
           disabled={disabled || index === 0}
-          aria-label={`上移${meta.label}`}
+          aria-label={t('toolbarMock.moveUpAria', { label })}
           data-testid={`toolbar-move-up-${item.id}`}
           onClick={() => onMove(index, -1)}
         >
@@ -194,7 +326,7 @@ function SortableToolbarRow({
           variant="ghost"
           size="icon"
           disabled={disabled || index === total - 1}
-          aria-label={`下移${meta.label}`}
+          aria-label={t('toolbarMock.moveDownAria', { label })}
           data-testid={`toolbar-move-down-${item.id}`}
           onClick={() => onMove(index, 1)}
         >
@@ -203,7 +335,7 @@ function SortableToolbarRow({
         <Switch
           checked={item.visible}
           disabled={disabled}
-          aria-label={`显示${meta.label}按钮`}
+          aria-label={t('toolbarMock.showSwitchAria', { label })}
           data-testid={`toolbar-switch-${item.id}`}
           onCheckedChange={(checked) => onToggleVisible(item.id, checked)}
         />
@@ -231,8 +363,9 @@ export function ToolbarPreviewMock({
   className,
   testId = 'toolbar-preview-mock',
 }: ToolbarPreviewMockProps) {
+  const { t } = useI18n();
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(NonBlockingPointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
@@ -279,17 +412,38 @@ export function ToolbarPreviewMock({
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent-primary)]" aria-hidden="true" />
             <span className="text-xs font-medium text-[var(--text-secondary)]">
-              LumaPane 预览窗口
+              {t('toolbarMock.previewWindowTitle')}
             </span>
           </div>
 
+          {triggerMode === 'topEdgeClick' && (
+            <>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 right-24 left-2 h-[3px] rounded-full bg-[var(--accent-primary)]/45"
+              />
+              <div
+                data-testid={`${testId}-top-edge-trigger`}
+                className="pointer-events-none absolute top-0 left-[32%] -translate-x-1/2 rounded-b-md border border-t-0 border-[var(--accent-primary)] bg-[var(--accent-subtle)] px-3 py-0.5 text-[var(--accent-primary)] shadow-xs"
+              >
+                <ChevronDown className="h-3 w-3" aria-hidden="true" />
+              </div>
+            </>
+          )}
+
           {triggerMode === 'centerArrow' && (
-            <div
-              data-testid={`${testId}-center-trigger`}
-              className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border border-t-0 border-[var(--accent-primary)] bg-[var(--accent-subtle)] px-2.5 py-0.5 text-[var(--accent-primary)]"
-            >
-              <ChevronDown className="h-3 w-3" aria-hidden="true" />
-            </div>
+            <>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 right-[30%] left-[30%] h-[3px] rounded-full bg-[var(--accent-primary)]/50"
+              />
+              <div
+                data-testid={`${testId}-center-trigger`}
+                className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border border-t-0 border-[var(--accent-primary)] bg-[var(--accent-subtle)] px-3 py-0.5 text-[var(--accent-primary)] shadow-xs"
+              >
+                <ChevronDown className="h-3 w-3" aria-hidden="true" />
+              </div>
+            </>
           )}
 
           <div className="flex items-center gap-1 text-[var(--text-muted)]">
@@ -317,7 +471,11 @@ export function ToolbarPreviewMock({
           <div
             className={cn(
               'flex w-full',
-              triggerMode === 'minimizeButton' ? 'justify-end' : 'justify-center',
+              triggerMode === 'minimizeButton'
+                ? 'justify-end'
+                : triggerMode === 'topEdgeClick'
+                  ? 'justify-start pl-4'
+                  : 'justify-center',
             )}
           >
             <div
@@ -328,7 +486,7 @@ export function ToolbarPreviewMock({
               )}
             >
               {visibleButtons.length === 0 ? (
-                <span className="px-2 py-0.5 text-xs opacity-75">已隐藏全部按钮</span>
+                <span className="px-2 py-0.5 text-xs opacity-75">{t('toolbarMock.allHidden')}</span>
               ) : (
                 visibleButtons.map((item) => {
                   const meta = TOOLBAR_BUTTON_META[item.id];
@@ -336,12 +494,12 @@ export function ToolbarPreviewMock({
                   return (
                     <span
                       key={item.id}
-                      title={meta.label}
+                      title={t(meta.labelKey)}
                       data-testid={`${testId}-capsule-${item.id}`}
                       className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium opacity-95"
                     >
                       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                      <span className="hidden sm:inline">{meta.shortLabel}</span>
+                      <span className="hidden sm:inline">{t(meta.shortLabelKey)}</span>
                     </span>
                   );
                 })
@@ -351,11 +509,18 @@ export function ToolbarPreviewMock({
 
           <div className="mt-3 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
             <span>
-              触发模式：
-              {triggerMode === 'centerArrow' ? '顶边居中下拉感应' : '最小化按钮融合触发'}
+              {t('toolbarMock.triggerPrefix')}
+              {triggerMode === 'topEdgeClick'
+                ? t('toolbarMock.triggerTopEdgeClick')
+                : triggerMode === 'centerArrow'
+                  ? t('toolbarMock.triggerCenter')
+                  : t('toolbarMock.triggerMinimize')}
             </span>
             <Badge variant="secondary" className="text-[10px]">
-              已显示 {visibleButtons.length} / {buttons.length}
+              {t('toolbarMock.visibleCount', {
+                visible: visibleButtons.length,
+                total: buttons.length,
+              })}
             </Badge>
           </div>
         </div>
@@ -365,7 +530,7 @@ export function ToolbarPreviewMock({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between px-0.5">
           <span className="text-xs font-medium text-[var(--text-secondary)]">
-            拖拽手柄或点击上下箭头调整悬浮栏按钮顺序与显隐
+            {t('toolbarMock.reorderHint')}
           </span>
         </div>
         <DndContext

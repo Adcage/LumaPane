@@ -2,6 +2,7 @@ import { ShieldAlert, ShieldCheck } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 export interface AdminStatusBadgeProps {
@@ -21,12 +22,14 @@ export function AdminStatusBadge({
   className,
   testId = 'admin-status-badge',
 }: AdminStatusBadgeProps) {
+  const { t } = useI18n();
+
   if (isElevated) {
     return (
       <div data-testid={testId} className={cn('inline-flex flex-wrap items-center gap-2', className)}>
         <Badge variant="success" className="gap-1.5 px-2.5 py-1">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>管理员权限运行中（可操控全部高权限窗口）</span>
+          <span>{t('admin.elevatedBadge')}</span>
         </Badge>
       </div>
     );
@@ -36,7 +39,7 @@ export function AdminStatusBadge({
     <div data-testid={testId} className={cn('inline-flex flex-wrap items-center gap-2', className)}>
       <Badge variant="warning" className="gap-1.5 px-2.5 py-1">
         <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>标准用户权限（高权限窗口受 UIPI 保护）</span>
+        <span>{t('admin.standardBadge')}</span>
       </Badge>
       {showAction && onRequestAdminRestart && (
         <Button
@@ -46,7 +49,7 @@ export function AdminStatusBadge({
           data-testid={`${testId}-restart`}
           onClick={onRequestAdminRestart}
         >
-          {restarting ? '正在请求提权...' : '立即以管理员重启'}
+          {restarting ? t('admin.requesting') : t('admin.restartAsAdmin')}
         </Button>
       )}
     </div>

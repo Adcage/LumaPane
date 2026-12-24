@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   TOOLBAR_BUTTON_IDS,
+  ipcClient,
   type RunningAppInfo,
   type ToolbarButtonItem,
 } from '@/lib/ipc';
@@ -142,6 +143,51 @@ describe('HotkeyRecorder', () => {
 
     expect(screen.getByTestId('hotkey-toggleOpacity-conflict').textContent).toContain('已被系统占用');
   });
+
+  it('suspends global hotkeys while recording and resumes on cancel, capture, blur, and unmount', () => {
+    const spy = vi.spyOn(ipcClient, 'setHotkeysSuspended').mockResolvedValue();
+    const onChange = vi.fn();
+
+    const { unmount } = render(
+      <HotkeyRecorder
+        action="toggleTopmost"
+        label="切换窗口置顶"
+        value="Alt+Z"
+        onChange={onChange}
+        testId="hotkey-suspend-test"
+      />,
+    );
+
+    const recordBtn = screen.getByTestId('hotkey-suspend-test-button');
+    expect(spy).not.toHaveBeenCalled();
+
+    // Start recording -> suspend(true), press Esc -> suspend(false)
+    fireEvent.click(recordBtn);
+    expect(spy).toHaveBeenLastCalledWith(true);
+    fireEvent.keyDown(recordBtn, { key: 'Escape', code: 'Escape' });
+    expect(spy).toHaveBeenLastCalledWith(false);
+
+    // Start recording -> capture combo -> suspend(false)
+    fireEvent.click(recordBtn);
+    expect(spy).toHaveBeenLastCalledWith(true);
+    fireEvent.keyDown(recordBtn, { key: 'K', code: 'KeyK', ctrlKey: true, altKey: true });
+    expect(onChange).toHaveBeenCalledWith('Ctrl+Alt+K');
+    expect(spy).toHaveBeenLastCalledWith(false);
+
+    // Start recording -> blur -> suspend(false)
+    fireEvent.click(recordBtn);
+    expect(spy).toHaveBeenLastCalledWith(true);
+    fireEvent.blur(recordBtn);
+    expect(spy).toHaveBeenLastCalledWith(false);
+
+    // Start recording -> unmount -> suspend(false)
+    fireEvent.click(recordBtn);
+    expect(spy).toHaveBeenLastCalledWith(true);
+    unmount();
+    expect(spy).toHaveBeenLastCalledWith(false);
+
+    spy.mockRestore();
+  });
 });
 
 describe('ConfirmDialog', () => {
@@ -199,13 +245,14 @@ describe('ToolbarPreviewMock', () => {
 
     render(
       <ToolbarPreviewMock
-        triggerMode="centerArrow"
+        triggerMode="topEdgeClick"
         theme="dark"
         buttons={buttons}
         onButtonsChange={onButtonsChange}
       />,
     );
 
+    expect(screen.getByTestId('toolbar-preview-mock-top-edge-trigger')).toBeTruthy();
     expect(screen.getByTestId('toolbar-drag-pip')).toBeTruthy();
     fireEvent.click(screen.getByTestId('toolbar-switch-pip'));
     expect(onButtonsChange).toHaveBeenCalledWith(

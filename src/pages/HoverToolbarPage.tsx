@@ -1,4 +1,4 @@
-import { ChevronDown, Minus, Palette, PanelTop, Timer } from 'lucide-react';
+import { ChevronDown, Minus, MousePointerClick, Palette, PanelTop, Timer } from 'lucide-react';
 
 import { SettingCard } from '@/components/business/SettingCard';
 import { SettingSection } from '@/components/business/SettingSection';
@@ -6,57 +6,64 @@ import { ToolbarPreviewMock } from '@/components/business/ToolbarPreviewMock';
 import { Badge } from '@/components/ui/badge';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import type { ToolbarTheme, ToolbarTriggerMode } from '@/lib/ipc';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 
 const TRIGGER_MODE_OPTIONS: ReadonlyArray<{
   value: ToolbarTriggerMode;
-  title: string;
-  description: string;
+  titleKey: I18nKey;
+  descriptionKey: I18nKey;
 }> = [
   {
+    value: 'topEdgeClick',
+    titleKey: 'toolbar.modeTopEdgeClickTitle',
+    descriptionKey: 'toolbar.modeTopEdgeClickDesc',
+  },
+  {
     value: 'centerArrow',
-    title: '顶部居中下拉箭头',
-    description: '在窗口标题栏顶边居中显示轻盈下拉感应翼，悬停即展开胶囊操作条。',
+    titleKey: 'toolbar.modeCenterTitle',
+    descriptionKey: 'toolbar.modeCenterDesc',
   },
   {
     value: 'minimizeButton',
-    title: '融合最小化按钮悬停',
-    description: '将感应区自然融合至窗口右上角最小化按钮，不占用标题栏额外视觉空间。',
+    titleKey: 'toolbar.modeMinimizeTitle',
+    descriptionKey: 'toolbar.modeMinimizeDesc',
   },
 ];
 
 const THEME_OPTIONS: ReadonlyArray<{
   value: ToolbarTheme;
-  title: string;
-  description: string;
+  titleKey: I18nKey;
+  descriptionKey: I18nKey;
   previewClass: string;
 }> = [
   {
     value: 'dark',
-    title: '深邃暗黑',
-    description: '高对比磨砂黑胶囊，适配各类浅色与深色应用标题栏',
+    titleKey: 'toolbar.themeDarkTitle',
+    descriptionKey: 'toolbar.themeDarkDesc',
     previewClass:
       'bg-[var(--surface-toolbar-dark)] text-[var(--text-toolbar-dark)] border-[var(--border-strong)]',
   },
   {
     value: 'light',
-    title: '清透浅色',
-    description: '明亮通透的浅色胶囊，自然融入浅色 Fluent 桌面',
+    titleKey: 'toolbar.themeLightTitle',
+    descriptionKey: 'toolbar.themeLightDesc',
     previewClass:
       'bg-[var(--surface-toolbar-light)] text-[var(--text-toolbar-light)] border-[var(--border-strong)]',
   },
   {
     value: 'accent',
-    title: '系统强调色',
-    description: '采用 Windows 主题强调色，醒目直观便于快速定位',
+    titleKey: 'toolbar.themeAccentTitle',
+    descriptionKey: 'toolbar.themeAccentDesc',
     previewClass:
       'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-transparent',
   },
 ];
 
 export function HoverToolbarPage() {
+  const { t } = useI18n();
   const hoverToolbar = useConfigStore((s) => s.config.hoverToolbar);
   const updateHoverToolbar = useConfigStore((s) => s.updateHoverToolbar);
 
@@ -64,26 +71,24 @@ export function HoverToolbarPage() {
     <div data-testid="page-hover-toolbar" className="space-y-7">
       <header className="space-y-1">
         <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-          顶部工具栏
+          {t('toolbar.title')}
         </h2>
-        <p className="text-sm text-[var(--text-secondary)]">
-          定制原生零焦点抢占悬浮工具栏的触发位置、按钮排序显隐与胶囊配色主题。
-        </p>
+        <p className="text-sm text-[var(--text-secondary)]">{t('toolbar.subtitle')}</p>
       </header>
 
       <SettingSection
-        title="全局开关与实时交互预览"
-        subtitle="所调即所得：拖拽下方排序手柄或开关按钮，预览窗口与桌面悬浮栏将同步更新"
+        title={t('toolbar.secPreviewTitle')}
+        subtitle={t('toolbar.secPreviewSub')}
         icon={<PanelTop className="h-4 w-4" />}
       >
         <SettingCard
-          title="启用窗口顶部悬浮工具栏"
-          description="鼠标悬停于窗口顶边触发区时浮出快捷胶囊栏，全程采用 WS_EX_NOACTIVATE 绝不抢占输入焦点。"
+          title={t('toolbar.enableTitle')}
+          description={t('toolbar.enableDesc')}
           icon={<PanelTop className="h-4 w-4" />}
           control={
             <Switch
               checked={hoverToolbar.enabled}
-              aria-label="启用窗口顶部悬浮工具栏"
+              aria-label={t('toolbar.enableTitle')}
               data-testid="toolbar-enabled-switch"
               onCheckedChange={(enabled) => updateHoverToolbar({ enabled })}
             />
@@ -102,16 +107,20 @@ export function HoverToolbarPage() {
       </SettingSection>
 
       <SettingSection
-        title="唤出形态与视觉主题"
-        subtitle="调整触发入口、胶囊主题外观及防误触悬停延迟"
+        title={t('toolbar.secAppearanceTitle')}
+        subtitle={t('toolbar.secAppearanceSub')}
         icon={<Palette className="h-4 w-4" />}
       >
         <SettingCard
-          title="触发入口形态"
-          description="选择悬浮工具栏在目标窗口标题栏上的感应触发方式。"
+          title={t('toolbar.triggerModeTitle')}
+          description={t('toolbar.triggerModeDesc')}
           disabled={!hoverToolbar.enabled}
         >
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="触发入口形态">
+          <div
+            className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+            role="radiogroup"
+            aria-label={t('toolbar.triggerModeTitle')}
+          >
             {TRIGGER_MODE_OPTIONS.map((option) => {
               const selected = hoverToolbar.triggerMode === option.value;
               return (
@@ -134,17 +143,28 @@ export function HoverToolbarPage() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
-                      {option.value === 'centerArrow' ? (
-                        <ChevronDown className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
+                      {option.value === 'topEdgeClick' ? (
+                        <MousePointerClick
+                          className="h-4 w-4 shrink-0 text-[var(--accent-primary)]"
+                          aria-hidden="true"
+                        />
+                      ) : option.value === 'centerArrow' ? (
+                        <ChevronDown
+                          className="h-4 w-4 shrink-0 text-[var(--accent-primary)]"
+                          aria-hidden="true"
+                        />
                       ) : (
-                        <Minus className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
+                        <Minus
+                          className="h-4 w-4 shrink-0 text-[var(--accent-primary)]"
+                          aria-hidden="true"
+                        />
                       )}
-                      <span>{option.title}</span>
+                      <span>{t(option.titleKey)}</span>
                     </span>
-                    {selected && <Badge variant="default">当前</Badge>}
+                    {selected && <Badge variant="default">{t('toolbar.currentBadge')}</Badge>}
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {option.description}
+                    {t(option.descriptionKey)}
                   </p>
                 </button>
               );
@@ -153,11 +173,15 @@ export function HoverToolbarPage() {
         </SettingCard>
 
         <SettingCard
-          title="胶囊外观主题"
-          description="选择悬浮操作条胶囊的背景与文字配色方案。"
+          title={t('toolbar.themeTitle')}
+          description={t('toolbar.themeDesc')}
           disabled={!hoverToolbar.enabled}
         >
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="胶囊外观主题">
+          <div
+            className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+            role="radiogroup"
+            aria-label={t('toolbar.themeTitle')}
+          >
             {THEME_OPTIONS.map((option) => {
               const selected = hoverToolbar.theme === option.value;
               return (
@@ -184,21 +208,21 @@ export function HoverToolbarPage() {
                       option.previewClass,
                     )}
                   >
-                    <span>置顶</span>
+                    <span>{t('toolbar.previewTopmost')}</span>
                     <span>·</span>
                     <span>PiP</span>
                     <span>·</span>
-                    <span>暗黑</span>
+                    <span>{t('toolbar.previewDark')}</span>
                   </div>
                   <div className="space-y-0.5">
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-sm font-medium text-[var(--text-primary)]">
-                        {option.title}
+                        {t(option.titleKey)}
                       </span>
-                      {selected && <Badge variant="default">已选</Badge>}
+                      {selected && <Badge variant="default">{t('toolbar.selectedBadge')}</Badge>}
                     </div>
                     <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                      {option.description}
+                      {t(option.descriptionKey)}
                     </p>
                   </div>
                 </button>
@@ -208,8 +232,8 @@ export function HoverToolbarPage() {
         </SettingCard>
 
         <SettingCard
-          title="悬停唤出延迟"
-          description="鼠标停留在触发区超过该时长后才弹出悬浮条，避免光标快速划过窗口顶边时误触发。"
+          title={t('toolbar.delayTitle')}
+          description={t('toolbar.delayDesc')}
           icon={<Timer className="h-4 w-4" />}
           badge={<Badge variant="secondary">{hoverToolbar.hoverDelayMs} ms</Badge>}
           disabled={!hoverToolbar.enabled}
@@ -221,7 +245,7 @@ export function HoverToolbarPage() {
                 step={10}
                 disabled={!hoverToolbar.enabled}
                 value={[hoverToolbar.hoverDelayMs]}
-                aria-label="悬停唤出延迟"
+                aria-label={t('toolbar.delayTitle')}
                 data-testid="toolbar-hover-delay-slider"
                 onValueChange={([hoverDelayMs]) => {
                   if (typeof hoverDelayMs === 'number') {

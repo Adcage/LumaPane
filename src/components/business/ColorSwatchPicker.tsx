@@ -4,6 +4,7 @@ import { Check, Palette } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 export interface ColorSwatchPreset {
@@ -41,6 +42,7 @@ export function ColorSwatchPicker({
   className,
   testId = 'color-swatch-picker',
 }: ColorSwatchPickerProps) {
+  const { t } = useI18n();
   const normalizedValue = value.toUpperCase();
   const [draftHex, setDraftHex] = React.useState(normalizedValue);
   const [hexError, setHexError] = React.useState<string | null>(null);
@@ -69,7 +71,7 @@ export function ColorSwatchPicker({
       setHexError(null);
       onChange(upper);
     } else {
-      setHexError('颜色格式无效，请输入 #RRGGBB 六位十六进制值');
+      setHexError(t('colorPicker.invalidHex'));
     }
   };
 
@@ -78,7 +80,7 @@ export function ColorSwatchPicker({
   return (
     <div data-testid={testId} className={cn('space-y-2', className)}>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="预设边框颜色">
+        <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={t('colorPicker.presetsAria')}>
           {presets.map((swatch) => {
             const swatchUpper = swatch.hex.toUpperCase();
             const isSelected = normalizedValue === swatchUpper;
@@ -125,7 +127,7 @@ export function ColorSwatchPicker({
             invalid={hexError !== null}
             maxLength={7}
             spellCheck={false}
-            aria-label="自定义十六进制颜色"
+            aria-label={t('colorPicker.hexInputAria')}
             data-testid={`${testId}-hex-input`}
             onChange={(event) => handleHexInputChange(event.target.value)}
             className="h-8 w-24 font-mono text-xs uppercase"
@@ -136,7 +138,7 @@ export function ColorSwatchPicker({
                 variant="secondary"
                 size="icon"
                 disabled={disabled}
-                aria-label="打开色板详情"
+                aria-label={t('colorPicker.openPaletteAria')}
                 data-testid={`${testId}-popover-trigger`}
               >
                 <Palette className="h-3.5 w-3.5" aria-hidden="true" />
@@ -145,7 +147,7 @@ export function ColorSwatchPicker({
             <PopoverContent align="end" className="w-64 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Win11 主题色板
+                  {t('colorPicker.paletteTitle')}
                 </span>
                 <span className="font-mono text-xs text-[var(--text-muted)]">
                   {previewColor}

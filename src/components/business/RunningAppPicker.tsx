@@ -4,6 +4,7 @@ import { AppWindow, Check, Plus, RefreshCw, Search } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useI18n } from '@/lib/i18n';
 import type { RuleFilterMode, RunningAppInfo } from '@/lib/ipc';
 import { cn } from '@/lib/utils';
 
@@ -28,6 +29,7 @@ export function RunningAppPicker({
   className,
   testId = 'running-app-picker',
 }: RunningAppPickerProps) {
+  const { t } = useI18n();
   const [query, setQuery] = React.useState('');
 
   const existingSet = React.useMemo(
@@ -66,7 +68,8 @@ export function RunningAppPicker({
     );
   }, [deduplicatedApps, query]);
 
-  const listLabel = filterMode === 'whitelist' ? '白名单' : '黑名单';
+  const listLabel =
+    filterMode === 'whitelist' ? t('runningPicker.whitelist') : t('runningPicker.blacklist');
 
   return (
     <div data-testid={testId} className={cn('space-y-3', className)}>
@@ -78,8 +81,8 @@ export function RunningAppPicker({
           />
           <Input
             value={query}
-            placeholder="搜索窗口标题、进程名（如 Code.exe）或 PID..."
-            aria-label="筛选运行中的应用"
+            placeholder={t('runningPicker.searchPlaceholder')}
+            aria-label={t('runningPicker.searchAria')}
             data-testid={`${testId}-search`}
             onChange={(event) => setQuery(event.target.value)}
             className="pl-8"
@@ -96,15 +99,13 @@ export function RunningAppPicker({
             className={cn('h-3.5 w-3.5', loading && 'animate-spin')}
             aria-hidden="true"
           />
-          <span>{loading ? '刷新中...' : '刷新列表'}</span>
+          <span>{loading ? t('runningPicker.refreshing') : t('runningPicker.refresh')}</span>
         </Button>
       </div>
 
       {filteredApps.length === 0 ? (
         <div className="rounded-[var(--radius-control)] border border-dashed border-[var(--border-strong)] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
-          {apps.length === 0
-            ? '当前未检测到可管理的桌面窗口，请点击“刷新列表”重试'
-            : '未匹配到符合条件的应用窗口'}
+          {apps.length === 0 ? t('runningPicker.emptyNone') : t('runningPicker.emptyFiltered')}
         </div>
       ) : (
         <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
@@ -149,7 +150,7 @@ export function RunningAppPicker({
                 <div className="flex shrink-0 items-center gap-2">
                   {alreadyAdded && (
                     <Badge variant="secondary" className="text-[11px]">
-                      已在{listLabel}
+                      {t('runningPicker.inList', { list: listLabel })}
                     </Badge>
                   )}
                   <Button
@@ -162,12 +163,12 @@ export function RunningAppPicker({
                     {alreadyAdded ? (
                       <>
                         <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>已加入</span>
+                        <span>{t('runningPicker.added')}</span>
                       </>
                     ) : (
                       <>
                         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>加入名录</span>
+                        <span>{t('runningPicker.add')}</span>
                       </>
                     )}
                   </Button>

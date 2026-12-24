@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { resetBrowserMockBackend } from '@/lib/ipc';
+import { ipcClient, resetBrowserMockBackend } from '@/lib/ipc';
 import { resetStoreForTests, useConfigStore } from '@/stores/useConfigStore';
 import { App } from './App';
 
@@ -111,6 +111,12 @@ describe('LumaPane Settings Center', () => {
 
     // HoverToolbarPage
     fireEvent.click(screen.getByTestId('nav-hover-toolbar'));
+    expect(useConfigStore.getState().config.hoverToolbar.triggerMode).toBe('topEdgeClick');
+    expect(screen.getByTestId('toolbar-trigger-topEdgeClick').getAttribute('aria-checked')).toBe(
+      'true',
+    );
+    fireEvent.click(screen.getByTestId('toolbar-trigger-centerArrow'));
+    expect(useConfigStore.getState().config.hoverToolbar.triggerMode).toBe('centerArrow');
     fireEvent.click(screen.getByTestId('toolbar-trigger-minimizeButton'));
     expect(useConfigStore.getState().config.hoverToolbar.triggerMode).toBe('minimizeButton');
     fireEvent.click(screen.getByTestId('toolbar-theme-accent'));
@@ -151,7 +157,7 @@ describe('LumaPane Settings Center', () => {
     expect(useConfigStore.getState().config.filters.darkAutoExemptNativeDark).toBe(false);
   });
 
-  it('detects duplicate hotkey conflict in HotkeysMacrosPage and runs batch macro', async () => {
+  it('handles internal hotkey conflict dialog (cancel, swap, force overwrite), external conflict probe dialog (keep, recheck, suggested), and batch macro', async () => {
     render(<App />);
 
     await waitFor(() => {
@@ -161,13 +167,86 @@ describe('LumaPane Settings Center', () => {
     fireEvent.click(screen.getByTestId('nav-hotkeys-macros'));
     expect(screen.queryByTestId('hotkeys-conflict-banner')).toBeNull();
 
-    // Record Alt+Z on toggleOpacity -> duplicates toggleTopmost (Alt+Z)
+    // 1. Internal conflict: record Alt+Z on toggleOpacity -> duplicates toggleTopmost (Alt+Z)
     const opacityBtn = screen.getByTestId('hotkey-toggleOpacity-button');
     fireEvent.click(opacityBtn);
     fireEvent.keyDown(opacityBtn, { key: 'z', code: 'KeyZ', altKey: true });
 
-    expect(screen.getByTestId('hotkeys-conflict-banner')).toBeTruthy();
-    expect(screen.getByTestId('hotkey-toggleOpacity-conflict')).toBeTruthy();
+    expect(screen.getByTestId('hotkey-internal-conflict-dialog')).toBeTruthy();
+    // Cancel leaves original bindings untouched
+    fireEvent.click(screen.getByTestId('hotkey-conflict-cancel'));
+    expect(screen.queryByTestId('hotkey-internal-conflict-dialog')).toBeNull();
+    expect(useConfigStore.getState().config.hotkeys.toggleTopmost).toBe('Alt+Z');
+    expect(useConfigStore.getState().config.hotkeys.toggleOpacity).toBe('Alt+A');
+
+    // Swap atomically exchanges toggleOpacity and toggleTopmost
+    fireEvent.click(opacityBtn);
+    fireEvent.keyDown(opacityBtn, { key: 'z', code: 'KeyZ', altKey: true });
+    fireEvent.click(screen.getByTestId('hotkey-conflict-swap'));
+    await waitFor(() => {
+      expect(useConfigStore.getState().config.hotkeys.toggleOpacity).toBe('Alt+Z');
+      expect(useConfigStore.getState().config.hotkeys.toggleTopmost).toBe('Alt+A');
+    });
+    expect(screen.queryByTestId('hotkeys-conflict-banner')).toBeNull();
+
+    // Force overwrite clears previous owner and takes the shortcut
+    const topmostBtn = screen.getByTestId('hotkey-toggleTopmost-button');
+    fireEvent.click(topmostBtn);
+    fireEvent.keyDown(topmostBtn, { key: 'z', code: 'KeyZ', altKey: true });
+    expect(screen.getByTestId('hotkey-internal-conflict-dialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('hotkey-conflict-overwrite'));
+    await waitFor(() => {
+      expect(useConfigStore.getState().config.hotkeys.toggleTopmost).toBe('Alt+Z');
+      expect(useConfigStore.getState().config.hotkeys.toggleOpacity).toBe('');
+    });
+    expect(screen.queryByTestId('hotkeys-conflict-banner')).toBeNull();
+
+    // 2. External OS/app conflict: simulate WeChat.exe running & holding Alt+A (Scheme 1 + Scheme 2)
+    window.__LUMAPANE_MOCK_STATE__?.setSimulatedRunningExes?.(['WeChat.exe', 'notepad.exe']);
+    window.__LUMAPANE_MOCK_STATE__?.setSystemOccupiedHotkeys?.(['Alt+A']);
+    window.__LUMAPANE_MOCK_STATE__?.setSimulatedCapturedOwner?.({
+      detected: true,
+      exeName: 'WeChat.exe',
+      windowTitle: '微信截图',
+      className: 'WeChatScreenShotWnd',
+      pid: 4321,
+      signal: 'popup',
+    });
+    fireEvent.click(opacityBtn);
+    fireEvent.keyDown(opacityBtn, { key: 'a', code: 'KeyA', altKey: true });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('hotkey-external-conflict-dialog')).toBeTruthy();
+    });
+    // Scheme 1: live running process fingerprint shows WeChat.exe directly
+    expect(screen.getByTestId('hotkey-ext-likely-owners').textContent).toContain('WeChat.exe');
+    expect(screen.getByTestId('hotkey-ext-likely-owners').textContent).toContain('微信');
+    expect(screen.getByTestId('hotkey-ext-conflict-use-suggested').textContent).toContain(
+      'Ctrl+Alt+A',
+    );
+
+    // Scheme 2: user-initiated one-key-press owner locator identifies reacting app
+    fireEvent.click(screen.getByTestId('hotkey-ext-locate-owner-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('hotkey-ext-captured-owner')).toBeTruthy();
+    });
+    expect(screen.getByTestId('hotkey-ext-captured-owner').textContent).toContain('WeChat.exe');
+    expect(screen.getByTestId('hotkey-ext-captured-owner').textContent).toContain('微信截图');
+
+    // Keep anyway -> commits binding and surfaces systemConflict banner + recheck button
+    fireEvent.click(screen.getByTestId('hotkey-ext-conflict-keep'));
+    await waitFor(() => {
+      expect(screen.getByTestId('hotkeys-conflict-banner')).toBeTruthy();
+      expect(screen.getByTestId('hotkey-toggleOpacity-conflict')).toBeTruthy();
+      expect(screen.getByTestId('hotkeys-recheck-bindings')).toBeTruthy();
+    });
+
+    // External app releases Alt+A -> clicking Recheck clears the conflict banner
+    window.__LUMAPANE_MOCK_STATE__?.setSystemOccupiedHotkeys?.([]);
+    fireEvent.click(screen.getByTestId('hotkeys-recheck-bindings'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('hotkeys-conflict-banner')).toBeNull();
+    });
 
     // Trigger batch macro button
     fireEvent.click(screen.getByTestId('macro-run-untopAll'));
@@ -311,10 +390,11 @@ describe('LumaPane Settings Center', () => {
     fireEvent.click(screen.getByTestId('profile-save-btn'));
     expect(screen.getByTestId('profile-exe-input').getAttribute('aria-invalid')).toBe('true');
 
-    // Normalize "C:\\Windows\\NOTEPAD" -> "notepad.exe"
+    // Normalize "C:\\Windows\\NOTEPAD" -> "notepad.exe" (with at least one action enabled)
     fireEvent.change(screen.getByTestId('profile-exe-input'), {
       target: { value: 'C:\\Windows\\NOTEPAD' },
     });
+    fireEvent.click(screen.getByTestId('profile-topmost-switch'));
     fireEvent.click(screen.getByTestId('profile-save-btn'));
 
     await waitFor(() => {
@@ -379,5 +459,173 @@ describe('LumaPane Settings Center', () => {
     fireEvent.click(screen.getByTestId('exclusion-manual-add-btn'));
     expect(useConfigStore.getState().config.appRules.blacklist).toContain('winword.exe');
     expect(screen.getByTestId('exclusion-item-winword.exe')).toBeTruthy();
+  });
+
+  it('resets main scrollTop to 0 when switching pages and renders Toast in a floating fixed container', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useConfigStore.getState().initialized).toBe(true);
+    });
+
+    const scrollContainer = screen.getByTestId('settings-content-scroll');
+    scrollContainer.scrollTop = 420;
+    expect(scrollContainer.scrollTop).toBe(420);
+
+    // Switching navigation page resets scrollTop back to 0.
+    fireEvent.click(screen.getByTestId('nav-hover-toolbar'));
+    expect(scrollContainer.scrollTop).toBe(0);
+
+    // Triggering a toast renders inside a fixed non-blocking floating container.
+    act(() => {
+      useConfigStore.setState({
+        toast: {
+          id: 99,
+          variant: 'success',
+          title: '导出成功',
+          message: '配置已导出',
+        },
+      });
+    });
+
+    const toastContainer = screen.getByTestId('app-toast-container');
+    expect(toastContainer.className).toContain('fixed');
+    expect(toastContainer.className).toContain('pointer-events-none');
+  });
+
+  it('polls runtime status silently every 2000ms while mounted and cleans up interval on unmount', async () => {
+    vi.useFakeTimers();
+    const statusSpy = vi.spyOn(ipcClient, 'getRuntimeStatus');
+    try {
+      const { unmount } = render(<App />);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(useConfigStore.getState().initialized).toBe(true);
+      const callsAfterInit = statusSpy.mock.calls.length;
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(statusSpy.mock.calls.length).toBe(callsAfterInit + 1);
+
+      const callsBeforeUnmount = statusSpy.mock.calls.length;
+      unmount();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      expect(statusSpy.mock.calls.length).toBe(callsBeforeUnmount);
+    } finally {
+      vi.useRealTimers();
+      statusSpy.mockRestore();
+    }
+  });
+
+  it('enforces dark/glass mutual exclusion, blocks empty rules, and captures activeProfileSnapshot with pipCropNorm', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useConfigStore.getState().initialized).toBe(true);
+    });
+
+    fireEvent.click(screen.getByTestId('nav-app-rules'));
+
+    act(() => {
+      useConfigStore.setState({
+        runningApps: [
+          {
+            hwnd: 0x55aa,
+            pid: 7777,
+            exeName: 'obs64.exe',
+            className: 'Qt5QWindowIcon',
+            title: 'OBS Studio',
+            iconDataUrl: null,
+            activeProfileSnapshot: {
+              topmost: true,
+              opacityPercent: 72,
+              clickThrough: false,
+              darkMode: false,
+              glassMode: true,
+              pipCropNorm: { x: 0.1, y: 0.15, width: 0.5, height: 0.4 },
+            },
+          },
+        ],
+      });
+    });
+
+    fireEvent.click(screen.getByTestId('app-rules-add-profile-btn'));
+
+    // 1. Empty action rule is blocked with readable error
+    fireEvent.change(screen.getByTestId('profile-exe-input'), {
+      target: { value: 'calc.exe' },
+    });
+    fireEvent.click(screen.getByTestId('profile-save-btn'));
+    expect(screen.getByRole('alert').textContent).toContain('至少勾选一项');
+
+    // 2. Quick-fill from managed running app captures live state + PiP crop badge
+    fireEvent.click(screen.getByTestId('profile-quick-fill-obs64.exe'));
+    expect(screen.getByTestId('profile-topmost-switch').getAttribute('data-state')).toBe('checked');
+    expect(screen.getByTestId('profile-glass-switch').getAttribute('data-state')).toBe('checked');
+    expect(screen.getByTestId('profile-draft-crop-badge').textContent).toContain('50%×40%');
+
+    // 3. Toggling darkMode ON automatically turns glassMode OFF (mutual exclusion)
+    fireEvent.click(screen.getByTestId('profile-dark-switch'));
+    expect(screen.getByTestId('profile-dark-switch').getAttribute('data-state')).toBe('checked');
+    expect(screen.getByTestId('profile-glass-switch').getAttribute('data-state')).toBe('unchecked');
+
+    // 4. Clearing the captured PiP crop removes the crop row
+    fireEvent.click(screen.getByTestId('profile-clear-crop-btn'));
+    expect(screen.queryByTestId('profile-draft-crop-row')).toBeNull();
+
+    // Re-capture and save with crop intact
+    fireEvent.click(screen.getByTestId('profile-quick-fill-obs64.exe'));
+    fireEvent.click(screen.getByTestId('profile-save-btn'));
+
+    await waitFor(() => {
+      const saved = useConfigStore.getState().config.appRules.savedProfiles.find(
+        (p) => p.exeName === 'obs64.exe',
+      );
+      expect(saved).toBeTruthy();
+      expect(saved?.topmost).toBe(true);
+      expect(saved?.opacityPercent).toBe(72);
+      expect(saved?.glassMode).toBe(true);
+      expect(saved?.darkMode).toBeNull();
+      expect(saved?.pipCropNorm).toEqual({ x: 0.1, y: 0.15, width: 0.5, height: 0.4 });
+    });
+  });
+
+  it('switches UI copy immediately between zh-CN and en-US when general.language changes', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useConfigStore.getState().initialized).toBe(true);
+    });
+
+    expect(screen.getByTestId('nav-general').textContent).toContain('常规与系统');
+    expect(screen.getByTestId('nav-hover-toolbar').textContent).toContain('顶部工具栏');
+
+    await act(async () => {
+      await useConfigStore.getState().updateGeneral({ language: 'en-US' });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('nav-general').textContent).toContain('General & System');
+      expect(screen.getByTestId('nav-hover-toolbar').textContent).toContain('Hover Toolbar');
+      expect(screen.getByTestId('page-general').textContent).toContain('Startup & Privileges');
+    });
+
+    fireEvent.click(screen.getByTestId('nav-dark-glass'));
+    expect(screen.getByTestId('page-dark-glass').textContent).toContain('Dark & Frosted Glass');
+
+    await act(async () => {
+      await useConfigStore.getState().updateGeneral({ language: 'zh-CN' });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('nav-general').textContent).toContain('常规与系统');
+      expect(screen.getByTestId('page-dark-glass').textContent).toContain('暗黑与毛玻璃');
+    });
   });
 });

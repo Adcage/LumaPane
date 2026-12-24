@@ -30,6 +30,8 @@ import {
 import { createLogger } from '@/lib/logger';
 
 const PATCH_DEBOUNCE_MS = 50;
+const TOAST_SUCCESS_INFO_AUTO_DISMISS_MS = 3200;
+const TOAST_WARNING_AUTO_DISMISS_MS = 5500;
 const storeLogger = createLogger('config-store');
 
 export interface StoreErrorState {
@@ -64,7 +66,15 @@ let mutationGeneration = 0;
 let inFlightCount = 0;
 let initSequence = 0;
 let toastSequence = 1;
+let toastAutoDismissTimer: ReturnType<typeof setTimeout> | null = null;
 let unsubscribeConfigUpdated: (() => void) | null = null;
+
+function clearToastAutoDismissTimer(): void {
+  if (toastAutoDismissTimer !== null) {
+    clearTimeout(toastAutoDismissTimer);
+    toastAutoDismissTimer = null;
+  }
+}
 
 function mergeIncomingHotkeyStatuses(
   incomingHotkeys: HotkeysConfig,
@@ -164,7 +174,7 @@ export interface ConfigStoreState {
   resetConfig: () => Promise<boolean>;
   exportConfigJson: () => Promise<string | null>;
   importConfigJson: (rawJson: string) => Promise<boolean>;
-  refreshRuntimeStatus: () => Promise<RuntimeStatus | null>;
+  refreshRuntimeStatus: (options?: { silent?: boolean }) => Promise<RuntimeStatus | null>;
   refreshRunningApps: () => Promise<RunningAppInfo[]>;
   saveAppProfile: (profile: SavedAppProfile) => Promise<boolean>;
   deleteAppProfile: (profileId: string) => Promise<boolean>;
@@ -178,6 +188,7 @@ export interface ConfigStoreState {
 
 export const useConfigStore = create<ConfigStoreState>((set, get) => {
   const recordIpcError = (action: string, title: string, err: unknown): StoreErrorState => {
+    clearToastAutoDismissTimer();
     const normalized = normalizeIpcError(err);
     const errorState: StoreErrorState = {
       code: normalized.code,
@@ -204,14 +215,32 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
   };
 
   const pushToast = (variant: StoreToastVariant, title: string, message: string): void => {
+    clearToastAutoDismissTimer();
+    const nextId = toastSequence++;
     set({
       toast: {
-        id: toastSequence++,
+        id: nextId,
         variant,
         title,
         message,
       },
     });
+
+    const autoDismissMs =
+      variant === 'success' || variant === 'info'
+        ? TOAST_SUCCESS_INFO_AUTO_DISMISS_MS
+        : variant === 'warning'
+          ? TOAST_WARNING_AUTO_DISMISS_MS
+          : null;
+
+    if (autoDismissMs !== null) {
+      toastAutoDismissTimer = setTimeout(() => {
+        toastAutoDismissTimer = null;
+        if (get().toast?.id === nextId) {
+          set({ toast: null });
+        }
+      }, autoDismissMs);
+    }
   };
 
   const flushPendingPatch = async (): Promise<void> => {
@@ -240,6 +269,9 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
             ? { ...state.runtimeStatus, hotkeyStatuses: result.hotkeyStatuses }
             : state.runtimeStatus,
         }));
+      }
+      if (result.warnings && result.warnings.length > 0) {
+        pushToast('warning', '系统权限提示', result.warnings.join(' '));
       }
     } catch (err) {
       recordIpcError('patch_config', '配置同步失败', err);
@@ -422,7 +454,11 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
               : state.runtimeStatus,
           }));
         }
-        pushToast('success', '导入成功', '配置已校验并热重载应用');
+        if (result.warnings && result.warnings.length > 0) {
+          pushToast('warning', '导入成功（含权限提示）', result.warnings.join(' '));
+        } else {
+          pushToast('success', '导入成功', '配置已校验并热重载应用');
+        }
         return true;
       } catch (err) {
         recordIpcError('import_config_json', '导入配置失败', err);
@@ -433,7 +469,7 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
       }
     },
 
-    refreshRuntimeStatus: async () => {
+    refreshRuntimeStatus: async (options?: { silent?: boolean }) => {
       try {
         const status = await ipcClient.getRuntimeStatus();
         set({
@@ -442,7 +478,9 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
         });
         return status;
       } catch (err) {
-        recordIpcError('get_runtime_status', '获取运行状态失败', err);
+        if (!options?.silent) {
+          recordIpcError('get_runtime_status', '获取运行状态失败', err);
+        }
         return null;
       }
     },
@@ -545,13 +583,20 @@ export const useConfigStore = create<ConfigStoreState>((set, get) => {
       }
     },
 
-    clearError: () => set({ lastError: null }),
-    dismissToast: () => set({ toast: null }),
+    clearError: () => {
+      clearToastAutoDismissTimer();
+      set({ lastError: null });
+    },
+    dismissToast: () => {
+      clearToastAutoDismissTimer();
+      set({ toast: null });
+    },
   };
 });
 
 export function resetStoreForTests(): void {
   clearPendingDebounce();
+  clearToastAutoDismissTimer();
   mutationGeneration = 0;
   inFlightCount = 0;
   initSequence = 0;

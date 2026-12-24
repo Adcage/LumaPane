@@ -8,6 +8,8 @@ import {
   type AppConfig,
   type AppConfigPatch,
   type BatchMacroAction,
+  type HotkeyOwnerCaptureResult,
+  type HotkeyProbeResult,
   type IpcErrorPayload,
   type PatchConfigResult,
   type RestoreWindowsResult,
@@ -17,6 +19,7 @@ import {
 } from './types';
 
 const CONFIG_UPDATED_EVENT = 'config-updated';
+const NAVIGATE_SECTION_EVENT = 'navigate-section';
 
 const ipcLogger = createLogger('ipc');
 let clientTraceSeq = 1;
@@ -189,7 +192,11 @@ export interface LumaPaneIpcClient {
   requestAdminRestart(): Promise<void>;
   restoreAllWindows(): Promise<RestoreWindowsResult>;
   triggerBatchMacro(action: BatchMacroAction): Promise<void>;
+  setHotkeysSuspended(suspended: boolean): Promise<void>;
+  probeHotkeyAvailability(combo: string): Promise<HotkeyProbeResult>;
+  captureHotkeyConflictOwner(timeoutMs?: number): Promise<HotkeyOwnerCaptureResult>;
   onConfigUpdated(handler: (config: AppConfig) => void): Promise<() => void>;
+  onNavigateSection(handler: (section: string) => void): Promise<() => void>;
 }
 
 export const ipcClient: LumaPaneIpcClient = {
@@ -263,6 +270,26 @@ export const ipcClient: LumaPaneIpcClient = {
     );
   },
 
+  setHotkeysSuspended(suspended: boolean): Promise<void> {
+    return callCommand('set_hotkeys_suspended', { suspended }, () =>
+      getBrowserMockBackend().setHotkeysSuspended(suspended),
+    );
+  },
+
+  probeHotkeyAvailability(combo: string): Promise<HotkeyProbeResult> {
+    return callCommand('probe_hotkey_availability', { combo }, () =>
+      getBrowserMockBackend().probeHotkeyAvailability(combo),
+    );
+  },
+
+  captureHotkeyConflictOwner(timeoutMs?: number): Promise<HotkeyOwnerCaptureResult> {
+    return callCommand(
+      'capture_hotkey_conflict_owner',
+      timeoutMs === undefined ? undefined : { timeoutMs },
+      () => getBrowserMockBackend().captureHotkeyConflictOwner(timeoutMs),
+    );
+  },
+
   async onConfigUpdated(handler: (config: AppConfig) => void): Promise<() => void> {
     const traceId = generateClientTraceId();
     try {
@@ -281,6 +308,31 @@ export const ipcClient: LumaPaneIpcClient = {
     } catch (err) {
       const normalized = normalizeIpcError(err, traceId);
       ipcLogger.error('on_config_updated', normalized, {
+        traceId: normalized.traceId,
+        code: normalized.code,
+      });
+      throw normalized;
+    }
+  },
+
+  async onNavigateSection(handler: (section: string) => void): Promise<() => void> {
+    const traceId = generateClientTraceId();
+    try {
+      const bridge = getInjectedBridge();
+      if (bridge?.listen) {
+        return await bridge.listen<string>(NAVIGATE_SECTION_EVENT, handler);
+      }
+
+      if (isTauriRuntime()) {
+        return await listen<string>(NAVIGATE_SECTION_EVENT, (event) => {
+          handler(event.payload);
+        });
+      }
+
+      return await getBrowserMockBackend().onNavigateSection(handler);
+    } catch (err) {
+      const normalized = normalizeIpcError(err, traceId);
+      ipcLogger.error('on_navigate_section', normalized, {
         traceId: normalized.traceId,
         code: normalized.code,
       });
@@ -307,5 +359,14 @@ export const restoreAllWindows = (): Promise<RestoreWindowsResult> =>
   ipcClient.restoreAllWindows();
 export const triggerBatchMacro = (action: BatchMacroAction): Promise<void> =>
   ipcClient.triggerBatchMacro(action);
+export const setHotkeysSuspended = (suspended: boolean): Promise<void> =>
+  ipcClient.setHotkeysSuspended(suspended);
+export const probeHotkeyAvailability = (combo: string): Promise<HotkeyProbeResult> =>
+  ipcClient.probeHotkeyAvailability(combo);
+export const captureHotkeyConflictOwner = (
+  timeoutMs?: number,
+): Promise<HotkeyOwnerCaptureResult> => ipcClient.captureHotkeyConflictOwner(timeoutMs);
 export const onConfigUpdated = (handler: (config: AppConfig) => void): Promise<() => void> =>
   ipcClient.onConfigUpdated(handler);
+export const onNavigateSection = (handler: (section: string) => void): Promise<() => void> =>
+  ipcClient.onNavigateSection(handler);

@@ -15,6 +15,7 @@ import { SettingSection } from '@/components/business/SettingSection';
 import { Badge } from '@/components/ui/badge';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 
@@ -30,6 +31,7 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 export function TopmostOpacityPage() {
+  const { t } = useI18n();
   const topmost = useConfigStore((s) => s.config.topmost);
   const opacity = useConfigStore((s) => s.config.opacity);
   const updateTopmost = useConfigStore((s) => s.updateTopmost);
@@ -44,16 +46,14 @@ export function TopmostOpacityPage() {
     <div data-testid="page-topmost-opacity" className="space-y-7">
       <header className="space-y-1">
         <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-          置顶与透明度
+          {t('topmost.title')}
         </h2>
-        <p className="text-sm text-[var(--text-secondary)]">
-          配置窗口置顶的 Direct2D 抗锯齿外扩描边样式，以及无级半透明与鼠标悬停渐显参数。
-        </p>
+        <p className="text-sm text-[var(--text-secondary)]">{t('topmost.subtitle')}</p>
       </header>
 
       <SettingSection
-        title="置顶高亮外框实时预览与参数"
-        subtitle="调整颜色、线宽与圆角适配时，上方迷你窗口与桌面已置顶窗口将同步响应"
+        title={t('topmost.secBorderTitle')}
+        subtitle={t('topmost.secBorderSub')}
         icon={<Pin className="h-4 w-4" />}
       >
         {/* Live Topmost Border Preview Card */}
@@ -82,13 +82,13 @@ export function TopmostOpacityPage() {
                 <div className="flex items-center gap-2">
                   <Pin className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
                   <span className="text-xs font-medium text-[var(--text-primary)]">
-                    已置顶窗口预览
+                    {t('topmost.previewTitle')}
                   </span>
                 </div>
                 <Badge variant={topmost.borderEnabled ? 'default' : 'secondary'}>
                   {topmost.borderEnabled
                     ? `${topmost.borderWidth}px · ${borderOpacityPercent}%`
-                    : '描边已关闭'}
+                    : t('topmost.borderDisabled')}
                 </Badge>
               </div>
               <div className="space-y-1.5 px-4 py-4 text-xs text-[var(--text-secondary)]">
@@ -100,13 +100,13 @@ export function TopmostOpacityPage() {
         </div>
 
         <SettingCard
-          title="启用置顶高亮描边"
-          description="为置顶中的窗口绘制紧贴外框的 Direct2D 抗锯齿指示边框，不裁切窗口内容且不遮挡右键菜单。"
+          title={t('topmost.enableBorderTitle')}
+          description={t('topmost.enableBorderDesc')}
           icon={<Frame className="h-4 w-4" />}
           control={
             <Switch
               checked={topmost.borderEnabled}
-              aria-label="启用置顶高亮描边"
+              aria-label={t('topmost.enableBorderTitle')}
               data-testid="topmost-border-enabled"
               onCheckedChange={(borderEnabled) => updateTopmost({ borderEnabled })}
             />
@@ -114,8 +114,8 @@ export function TopmostOpacityPage() {
         />
 
         <SettingCard
-          title="高亮边框颜色"
-          description="选择预设 Windows 11 主题色或输入自定义 #RRGGBB 十六进制色值。"
+          title={t('topmost.borderColorTitle')}
+          description={t('topmost.borderColorDesc')}
           disabled={!topmost.borderEnabled}
         >
           <ColorSwatchPicker
@@ -127,8 +127,8 @@ export function TopmostOpacityPage() {
         </SettingCard>
 
         <SettingCard
-          title="描边线宽"
-          description="调节置顶外扩高亮边框的像素粗细（1–8 px）。"
+          title={t('topmost.borderWidthTitle')}
+          description={t('topmost.borderWidthDesc')}
           badge={<Badge variant="secondary">{topmost.borderWidth} px</Badge>}
           disabled={!topmost.borderEnabled}
           control={
@@ -139,7 +139,7 @@ export function TopmostOpacityPage() {
                 step={1}
                 disabled={!topmost.borderEnabled}
                 value={[topmost.borderWidth]}
-                aria-label="描边线宽"
+                aria-label={t('topmost.borderWidthTitle')}
                 data-testid="topmost-border-width-slider"
                 onValueChange={([borderWidth]) => {
                   if (typeof borderWidth === 'number') {
@@ -152,8 +152,8 @@ export function TopmostOpacityPage() {
         />
 
         <SettingCard
-          title="描边不透明度"
-          description="调节高亮描边的视觉通透度（10%–100%）。"
+          title={t('topmost.borderOpacityTitle')}
+          description={t('topmost.borderOpacityDesc')}
           badge={<Badge variant="secondary">{borderOpacityPercent}%</Badge>}
           disabled={!topmost.borderEnabled}
           control={
@@ -164,7 +164,7 @@ export function TopmostOpacityPage() {
                 step={0.05}
                 disabled={!topmost.borderEnabled}
                 value={[topmost.borderOpacity]}
-                aria-label="描边不透明度"
+                aria-label={t('topmost.borderOpacityTitle')}
                 data-testid="topmost-border-opacity-slider"
                 onValueChange={([borderOpacity]) => {
                   if (typeof borderOpacity === 'number') {
@@ -179,15 +179,15 @@ export function TopmostOpacityPage() {
         />
 
         <SettingCard
-          title="适配 Windows 11 窗口圆角"
-          description="读取目标窗口 DWM 圆角属性并精确贴合曲线轮廓，关闭则采用直角外框。"
+          title={t('topmost.adaptCornersTitle')}
+          description={t('topmost.adaptCornersDesc')}
           icon={<SquareRoundCorner className="h-4 w-4" />}
           disabled={!topmost.borderEnabled}
           control={
             <Switch
               checked={topmost.adaptRoundedCorners}
               disabled={!topmost.borderEnabled}
-              aria-label="适配 Windows 11 窗口圆角"
+              aria-label={t('topmost.adaptCornersTitle')}
               data-testid="topmost-adapt-corners"
               onCheckedChange={(adaptRoundedCorners) =>
                 updateTopmost({ adaptRoundedCorners })
@@ -197,13 +197,13 @@ export function TopmostOpacityPage() {
         />
 
         <SettingCard
-          title="窗口最大化时自动暂停置顶"
-          description="避免最大化全屏阅读或剪辑时置顶窗口遮挡其他弹窗，还原窗口尺寸后自动恢复置顶。"
+          title={t('topmost.pauseMaximizedTitle')}
+          description={t('topmost.pauseMaximizedDesc')}
           icon={<Maximize2 className="h-4 w-4" />}
           control={
             <Switch
               checked={topmost.pauseWhenMaximized}
-              aria-label="窗口最大化时自动暂停置顶"
+              aria-label={t('topmost.pauseMaximizedTitle')}
               data-testid="topmost-pause-maximized"
               onCheckedChange={(pauseWhenMaximized) =>
                 updateTopmost({ pauseWhenMaximized })
@@ -214,13 +214,13 @@ export function TopmostOpacityPage() {
       </SettingSection>
 
       <SettingSection
-        title="无级透明度与悬停渐显"
-        subtitle="支持一键切换半透明参考对照，以及鼠标移入自动恢复清晰可见"
+        title={t('topmost.secOpacityTitle')}
+        subtitle={t('topmost.secOpacitySub')}
         icon={<Droplets className="h-4 w-4" />}
       >
         <SettingCard
-          title="快捷键默认透明度"
-          description="通过快捷键一键启用半透明时套用的目标不透明度（10%–100%）。"
+          title={t('topmost.defaultOpacityTitle')}
+          description={t('topmost.defaultOpacityDesc')}
           icon={<Eye className="h-4 w-4" />}
           badge={<Badge variant="secondary">{opacity.defaultOpacityPercent}%</Badge>}
           control={
@@ -230,7 +230,7 @@ export function TopmostOpacityPage() {
                 max={100}
                 step={1}
                 value={[opacity.defaultOpacityPercent]}
-                aria-label="快捷键默认透明度"
+                aria-label={t('topmost.defaultOpacityTitle')}
                 data-testid="opacity-default-slider"
                 onValueChange={([defaultOpacityPercent]) => {
                   if (typeof defaultOpacityPercent === 'number') {
@@ -243,13 +243,13 @@ export function TopmostOpacityPage() {
         />
 
         <SettingCard
-          title="鼠标移入平滑恢复 100% 不透明"
-          description="当光标停留在半透明窗口上方时平滑恢复完全清晰，移开后恢复原半透明比例。"
+          title={t('topmost.restoreHoverTitle')}
+          description={t('topmost.restoreHoverDesc')}
           icon={<MousePointerClick className="h-4 w-4" />}
           control={
             <Switch
               checked={opacity.restoreOnMouseHover}
-              aria-label="鼠标移入平滑恢复 100% 不透明"
+              aria-label={t('topmost.restoreHoverTitle')}
               data-testid="opacity-restore-on-hover"
               onCheckedChange={(restoreOnMouseHover) =>
                 updateOpacity({ restoreOnMouseHover })
@@ -259,8 +259,8 @@ export function TopmostOpacityPage() {
         />
 
         <SettingCard
-          title="悬停渐显过渡时长"
-          description="控制鼠标移入/移出半透明窗口时的缓动动画时长（50–600 ms）。"
+          title={t('topmost.fadeDurationTitle')}
+          description={t('topmost.fadeDurationDesc')}
           icon={<Timer className="h-4 w-4" />}
           badge={<Badge variant="secondary">{opacity.hoverFadeDurationMs} ms</Badge>}
           disabled={!opacity.restoreOnMouseHover}
@@ -272,7 +272,7 @@ export function TopmostOpacityPage() {
                 step={10}
                 disabled={!opacity.restoreOnMouseHover}
                 value={[opacity.hoverFadeDurationMs]}
-                aria-label="悬停渐显过渡时长"
+                aria-label={t('topmost.fadeDurationTitle')}
                 data-testid="opacity-fade-duration-slider"
                 onValueChange={([hoverFadeDurationMs]) => {
                   if (typeof hoverFadeDurationMs === 'number') {

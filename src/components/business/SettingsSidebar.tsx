@@ -3,7 +3,6 @@ import {
   Anchor,
   AppWindow,
   Keyboard,
-  Layers,
   MoonStar,
   PanelTop,
   PictureInPicture2,
@@ -11,8 +10,10 @@ import {
   Settings2,
 } from 'lucide-react';
 
+import lumaPaneLogo from '@/assets/lumapane-logo.png';
 import { AdminStatusBadge } from '@/components/business/AdminStatusBadge';
 import { Badge } from '@/components/ui/badge';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import {
   HOTKEY_ACTIONS,
   type HotkeyAction,
@@ -33,6 +34,7 @@ export type SettingsNavKey =
 
 export interface SettingsNavItem {
   key: SettingsNavKey;
+  labelKey: I18nKey;
   label: string;
   shortDesc: string;
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
@@ -41,48 +43,56 @@ export interface SettingsNavItem {
 export const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
   {
     key: 'general',
+    labelKey: 'nav.general',
     label: '常规与系统',
     shortDesc: '自启、提权与配置备份',
     icon: Settings2,
   },
   {
     key: 'hover-toolbar',
+    labelKey: 'nav.hoverToolbar',
     label: '顶部工具栏',
     shortDesc: '触发形态、主题与排序',
     icon: PanelTop,
   },
   {
     key: 'topmost-opacity',
+    labelKey: 'nav.topmostOpacity',
     label: '置顶与透明度',
     shortDesc: '高亮外框与悬停渐显',
     icon: Pin,
   },
   {
     key: 'pip-crop',
+    labelKey: 'nav.pipCrop',
     label: '画中画与裁剪',
     shortDesc: '保活缩放与交互放大镜',
     icon: PictureInPicture2,
   },
   {
     key: 'anchors',
+    labelKey: 'nav.anchors',
     label: '悬浮锚点',
     shortDesc: '边缘停靠与层级分级',
     icon: Anchor,
   },
   {
     key: 'dark-glass',
+    labelKey: 'nav.darkGlass',
     label: '暗黑与毛玻璃',
     shortDesc: 'D3D11 滤镜与显存诊断',
     icon: MoonStar,
   },
   {
     key: 'hotkeys-macros',
+    labelKey: 'nav.hotkeysMacros',
     label: '快捷键与批量宏',
     shortDesc: '全局热键与批量清场',
     icon: Keyboard,
   },
   {
     key: 'app-rules',
+    labelKey: 'nav.appRules',
     label: '应用规则与黑白名单',
     shortDesc: '记忆预设与运行窗拾取',
     icon: AppWindow,
@@ -122,6 +132,7 @@ export function SettingsSidebar({
   hotkeyStatuses,
   className,
 }: SettingsSidebarProps) {
+  const { t } = useI18n();
   const conflictCount = React.useMemo(
     () => countHotkeyConflicts(hotkeyStatuses),
     [hotkeyStatuses],
@@ -129,7 +140,7 @@ export function SettingsSidebar({
 
   return (
     <aside
-      aria-label="设置导航"
+      aria-label={t('sidebar.navAria')}
       className={cn(
         'flex h-full w-60 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-mica)] backdrop-blur-xl lg:w-[248px]',
         className,
@@ -138,17 +149,21 @@ export function SettingsSidebar({
       {/* Top Brand Header */}
       <div className="border-b border-[var(--border-subtle)] px-4 pt-5 pb-4">
         <div className="flex items-center gap-2.5">
-          <span
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--accent-subtle)] text-[var(--accent-primary)]"
-            aria-hidden="true"
-          >
-            <Layers className="h-4.5 w-4.5" />
-          </span>
+          <img
+            src={lumaPaneLogo}
+            alt="LumaPane"
+            width={36}
+            height={36}
+            draggable={false}
+            className="h-9 w-9 shrink-0 select-none object-contain"
+          />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-semibold tracking-tight text-[var(--text-primary)]">
               LumaPane
             </h1>
-            <p className="truncate text-[11px] text-[var(--text-muted)]">Windows 窗口效率中心</p>
+            <p className="truncate text-[11px] text-[var(--text-muted)]">
+              {t('sidebar.subtitle')}
+            </p>
           </div>
         </div>
 
@@ -165,7 +180,7 @@ export function SettingsSidebar({
                 : 'bg-[var(--status-success)]',
             )}
           />
-          <span className="truncate">{saving ? '同步中…' : '已实时同步'}</span>
+          <span className="truncate">{saving ? t('sidebar.syncing') : t('sidebar.synced')}</span>
         </div>
       </div>
 
@@ -206,7 +221,7 @@ export function SettingsSidebar({
                     : 'text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]',
                 )}
               />
-              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              <span className="min-w-0 flex-1 truncate">{t(item.labelKey)}</span>
               {showConflicts && (
                 <Badge
                   variant="danger"
@@ -232,19 +247,23 @@ export function SettingsSidebar({
               <div className="text-xs font-semibold text-[var(--text-primary)]">
                 {runtimeStatus?.managedWindowCount ?? 0}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">受管窗口</div>
+              <div className="text-[10px] text-[var(--text-muted)]">
+                {t('sidebar.metricManaged')}
+              </div>
             </div>
             <div className="rounded-[var(--radius-control)] bg-[var(--surface-control)] px-1.5 py-1.5">
               <div className="text-xs font-semibold text-[var(--text-primary)]">
                 {runtimeStatus?.pipWindowCount ?? 0}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">PiP</div>
+              <div className="text-[10px] text-[var(--text-muted)]">{t('sidebar.metricPip')}</div>
             </div>
             <div className="rounded-[var(--radius-control)] bg-[var(--surface-control)] px-1.5 py-1.5">
               <div className="text-xs font-semibold text-[var(--text-primary)]">
                 {runtimeStatus?.topmostWindowCount ?? 0}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">置顶</div>
+              <div className="text-[10px] text-[var(--text-muted)]">
+                {t('sidebar.metricTopmost')}
+              </div>
             </div>
           </div>
 
@@ -261,7 +280,7 @@ export function SettingsSidebar({
               data-testid="sidebar-portable-badge"
               className="w-full justify-center text-[10px]"
             >
-              绿色便携模式 (portable.flag)
+              {t('sidebar.portableBadge')}
             </Badge>
           )}
         </div>

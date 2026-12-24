@@ -442,4 +442,53 @@ describe('useConfigStore', () => {
     expect(useConfigStore.getState().config.topmost.borderWidth).toBe(6);
     expect(useConfigStore.getState().saving).toBe(false);
   });
+
+  it('auto-dismisses success/info toasts after 3200ms, resets timer on new toast, and keeps error toasts sticky', async () => {
+    // 1. Success toast auto-dismisses at 3200ms
+    await useConfigStore.getState().exportConfigJson();
+    expect(useConfigStore.getState().toast?.variant).toBe('success');
+
+    await vi.advanceTimersByTimeAsync(3199);
+    expect(useConfigStore.getState().toast).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(useConfigStore.getState().toast).toBeNull();
+
+    // 2. New toast resets auto-dismiss timer cleanly
+    await useConfigStore.getState().exportConfigJson();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(useConfigStore.getState().toast).not.toBeNull();
+
+    await useConfigStore.getState().exportConfigJson();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(useConfigStore.getState().toast).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(useConfigStore.getState().toast).toBeNull();
+
+    // 3. Error toast stays open until manually dismissed
+    await useConfigStore.getState().importConfigJson('{ invalid');
+    expect(useConfigStore.getState().toast?.variant).toBe('error');
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(useConfigStore.getState().toast?.variant).toBe('error');
+
+    useConfigStore.getState().dismissToast();
+    expect(useConfigStore.getState().toast).toBeNull();
+  });
+
+  it('refreshRuntimeStatus({ silent: true }) suppresses toast and lastError on transient failure', async () => {
+    await useConfigStore.getState().exportConfigJson();
+    const activeToastBefore = useConfigStore.getState().toast;
+    expect(activeToastBefore?.variant).toBe('success');
+
+    const spy = vi
+      .spyOn(ipcClient, 'getRuntimeStatus')
+      .mockRejectedValueOnce(new Error('transient kernel timeout'));
+
+    const res = await useConfigStore.getState().refreshRuntimeStatus({ silent: true });
+    expect(res).toBeNull();
+    expect(useConfigStore.getState().toast).toEqual(activeToastBefore);
+    expect(useConfigStore.getState().lastError).toBeNull();
+    spy.mockRestore();
+  });
 });

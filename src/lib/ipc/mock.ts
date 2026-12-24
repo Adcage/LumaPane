@@ -11,6 +11,9 @@ import {
   type GpuAdapterInfo,
   type HotkeyAction,
   type HotkeyBindState,
+  type HotkeyConflictCandidate,
+  type HotkeyOwnerCaptureResult,
+  type HotkeyProbeResult,
   type HotkeysConfig,
   type MockIpcCallRecord,
   type NormalizedCropRect,
@@ -496,7 +499,7 @@ function validateAndClampConfig(rawConfig: unknown): AppConfig {
 
   next.anchors.maxCount = clampInteger(next.anchors.maxCount, 6, 1, 20);
 
-  next.filters.glassBlurRadius = clampNumber(next.filters.glassBlurRadius, 18.0, 0.0, 64.0);
+  next.filters.glassBlurRadius = clampNumber(next.filters.glassBlurRadius, 18.0, 2.0, 48.0);
   next.filters.glassBgOpacity = clampNumber(next.filters.glassBgOpacity, 0.45, 0.05, 1.0);
   next.filters.glassTextOpacity = clampNumber(next.filters.glassTextOpacity, 1.0, 0.2, 1.0);
   next.filters.glassImageOpacity = clampNumber(next.filters.glassImageOpacity, 0.95, 0.1, 1.0);
@@ -572,10 +575,19 @@ interface ConfigListenerToken {
   handler: (config: AppConfig) => void;
 }
 
+interface SectionListenerToken {
+  handler: (section: string) => void;
+}
+
 export class BrowserMockIpcBackend {
   private config: AppConfig;
   private calls: MockIpcCallRecord[] = [];
   private listeners = new Set<ConfigListenerToken>();
+  private sectionListeners = new Set<SectionListenerToken>();
+  private hotkeysSuspended = false;
+  private systemOccupiedHotkeys = new Set<string>();
+  private simulatedRunningExes: string[] = ['WeChat.exe', 'NVIDIA Overlay.exe', 'notepad.exe'];
+  private simulatedCapturedOwner: HotkeyOwnerCaptureResult | null = null;
   private runtimeCounters = {
     isElevated: false,
     isPortable: true,
@@ -595,6 +607,11 @@ export class BrowserMockIpcBackend {
     this.config = validateAndClampConfig(DEFAULT_APP_CONFIG);
     this.calls = [];
     this.listeners.clear();
+    this.sectionListeners.clear();
+    this.hotkeysSuspended = false;
+    this.systemOccupiedHotkeys.clear();
+    this.simulatedRunningExes = ['WeChat.exe', 'NVIDIA Overlay.exe', 'notepad.exe'];
+    this.simulatedCapturedOwner = null;
     this.runtimeCounters = {
       isElevated: false,
       isPortable: true,
@@ -625,10 +642,55 @@ export class BrowserMockIpcBackend {
     }
   }
 
+  setSystemOccupiedHotkeys(combos: string[]): void {
+    this.systemOccupiedHotkeys.clear();
+    for (const raw of combos) {
+      try {
+        const canonical = parseAndNormalizeHotkey(raw);
+        if (canonical) {
+          this.systemOccupiedHotkeys.add(canonical.toUpperCase());
+        }
+      } catch {
+        if (raw.trim().length > 0) {
+          this.systemOccupiedHotkeys.add(raw.trim().toUpperCase());
+        }
+      }
+    }
+    this.syncWindowState();
+  }
+
+  setSimulatedRunningExes(exes: string[]): void {
+    this.simulatedRunningExes = exes.map((item) => item.trim()).filter(Boolean);
+    this.syncWindowState();
+  }
+
+  setSimulatedCapturedOwner(result: HotkeyOwnerCaptureResult | null): void {
+    this.simulatedCapturedOwner = result;
+    this.syncWindowState();
+  }
+
+  private buildHotkeyStatuses(): Record<HotkeyAction, HotkeyBindState> {
+    const analyzed = analyzeHotkeysConfig(this.config.hotkeys);
+    for (const action of HOTKEY_ACTIONS) {
+      const state = analyzed[action];
+      if (
+        state.status === 'bound' &&
+        this.systemOccupiedHotkeys.has(state.canonical.toUpperCase())
+      ) {
+        analyzed[action] = {
+          status: 'systemConflict',
+          canonical: state.canonical,
+          message: `快捷键 ${state.canonical} 已被其他程序或系统占用`,
+        };
+      }
+    }
+    return analyzed;
+  }
+
   private buildRuntimeStatus(): RuntimeStatus {
     return {
       ...this.runtimeCounters,
-      hotkeyStatuses: analyzeHotkeysConfig(this.config.hotkeys),
+      hotkeyStatuses: this.buildHotkeyStatuses(),
       gpu: { ...DEFAULT_MOCK_GPU },
     };
   }
@@ -642,6 +704,10 @@ export class BrowserMockIpcBackend {
       config: cloneAppConfig(this.config),
       runtimeStatus: this.buildRuntimeStatus(),
       reset: () => this.reset(),
+      setSystemOccupiedHotkeys: (combos: string[]) => this.setSystemOccupiedHotkeys(combos),
+      setSimulatedRunningExes: (exes: string[]) => this.setSimulatedRunningExes(exes),
+      setSimulatedCapturedOwner: (result: HotkeyOwnerCaptureResult | null) =>
+        this.setSimulatedCapturedOwner(result),
     };
   }
 
@@ -656,22 +722,35 @@ export class BrowserMockIpcBackend {
       throw makeValidationError('patch', '配置更新补丁必须是 JSON 对象');
     }
 
+    const previousGeneral = this.config.general;
     const merged = deepMergeJson(this.config, patch) as AppConfig;
     const validated = validateAndClampConfig(merged);
     this.config = validated;
-    const hotkeyStatuses = analyzeHotkeysConfig(this.config.hotkeys);
+    const hotkeyStatuses = this.buildHotkeyStatuses();
+    const warnings: string[] = [];
+    const autostartChanged =
+      previousGeneral.launchAtStartup !== this.config.general.launchAtStartup ||
+      previousGeneral.runAsAdmin !== this.config.general.runAsAdmin;
+    if (autostartChanged && this.config.general.runAsAdmin && !this.runtimeCounters.isElevated) {
+      warnings.push(
+        this.config.general.launchAtStartup
+          ? '当前进程未以管理员身份运行，开机自启已暂时降级为普通模式；点击「立即提权重启」后将自动注册管理员计划任务。'
+          : '已开启「以管理员权限常驻」，但当前进程尚未提权；请点击「立即提权重启」以立即操控管理员窗口。',
+      );
+    }
     this.emitConfigUpdated();
 
     return {
       config: cloneAppConfig(this.config),
       hotkeyStatuses,
+      warnings,
     };
   }
 
   async resetConfig(): Promise<PatchConfigResult> {
     this.recordCall('reset_config');
     this.config = validateAndClampConfig(DEFAULT_APP_CONFIG);
-    const hotkeyStatuses = analyzeHotkeysConfig(this.config.hotkeys);
+    const hotkeyStatuses = this.buildHotkeyStatuses();
     this.emitConfigUpdated();
 
     return {
@@ -704,7 +783,7 @@ export class BrowserMockIpcBackend {
 
     const merged = deepMergeJson(DEFAULT_APP_CONFIG, parsed) as AppConfig;
     this.config = validateAndClampConfig(merged);
-    const hotkeyStatuses = analyzeHotkeysConfig(this.config.hotkeys);
+    const hotkeyStatuses = this.buildHotkeyStatuses();
     this.emitConfigUpdated();
 
     return {
@@ -777,11 +856,210 @@ export class BrowserMockIpcBackend {
     this.syncWindowState();
   }
 
+  async setHotkeysSuspended(suspended: boolean): Promise<void> {
+    this.hotkeysSuspended = Boolean(suspended);
+    this.recordCall('set_hotkeys_suspended', { suspended: this.hotkeysSuspended });
+  }
+
+  async probeHotkeyAvailability(combo: string): Promise<HotkeyProbeResult> {
+    this.recordCall('probe_hotkey_availability', { combo });
+    const trimmed = combo.trim();
+    if (trimmed.length === 0) {
+      return { canonical: '', available: true };
+    }
+    let canonical: string | null;
+    try {
+      canonical = parseAndNormalizeHotkey(trimmed);
+    } catch (err) {
+      return {
+        canonical: trimmed,
+        available: false,
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+    if (!canonical) {
+      return { canonical: '', available: true };
+    }
+    if (!this.systemOccupiedHotkeys.has(canonical.toUpperCase())) {
+      return { canonical, available: true };
+    }
+
+    const occupiedUpper = new Set<string>([
+      canonical.toUpperCase(),
+      ...this.systemOccupiedHotkeys,
+    ]);
+    for (const action of HOTKEY_ACTIONS) {
+      try {
+        const existing = parseAndNormalizeHotkey(this.config.hotkeys[action]);
+        if (existing) {
+          occupiedUpper.add(existing.toUpperCase());
+        }
+      } catch {
+        // Ignore invalid existing slots while generating fallback suggestions.
+      }
+    }
+
+    const keyPart = canonical.split('+').pop() ?? 'Z';
+    const candidates = [
+      `Ctrl+Alt+${keyPart}`,
+      `Ctrl+Alt+Shift+${keyPart}`,
+      'Ctrl+Alt+6',
+      'Ctrl+Alt+7',
+      'Ctrl+Alt+8',
+      'Ctrl+Alt+9',
+      'Ctrl+Alt+0',
+      'Ctrl+Alt+T',
+      'Ctrl+Alt+O',
+      'Ctrl+Alt+K',
+    ];
+    let suggestedAlternative: string | undefined;
+    for (const cand of candidates) {
+      try {
+        const parsedCand = parseAndNormalizeHotkey(cand);
+        if (parsedCand && !occupiedUpper.has(parsedCand.toUpperCase())) {
+          suggestedAlternative = parsedCand;
+          break;
+        }
+      } catch {
+        // Skip invalid candidate.
+      }
+    }
+
+    return {
+      canonical,
+      available: false,
+      reason: `快捷键 ${canonical} 已被其他程序或系统占用`,
+      suggestedAlternative,
+      likelyOwners: this.matchMockLikelyOwners(canonical),
+    };
+  }
+
+  private matchMockLikelyOwners(canonical: string): HotkeyConflictCandidate[] {
+    const upper = canonical.toUpperCase();
+    const runningMap = new Map<string, string>();
+    for (const exe of this.simulatedRunningExes) {
+      const lower = exe.toLowerCase();
+      if (!runningMap.has(lower)) {
+        runningMap.set(lower, exe);
+      }
+    }
+
+    const rules: Array<{
+      combo: string;
+      exes: string[];
+      displayName: string;
+      displayNameEn: string;
+      guidance: string;
+      guidanceEn: string;
+      isSystemReserved?: boolean;
+    }> = [
+      {
+        combo: 'ALT+A',
+        exes: ['wechat.exe', 'weixin.exe', 'wechatappex.exe'],
+        displayName: '微信',
+        displayNameEn: 'WeChat',
+        guidance: '默认「截取屏幕」快捷键；可在 微信 → 设置 → 快捷键 中修改或关闭',
+        guidanceEn: 'Default screenshot hotkey; change in WeChat → Settings → Shortcuts',
+      },
+      {
+        combo: 'CTRL+ALT+A',
+        exes: ['qq.exe', 'qqnt.exe'],
+        displayName: 'QQ',
+        displayNameEn: 'QQ',
+        guidance: '默认「QQ 截图」快捷键；可在 QQ → 设置 → 热键 中修改或取消',
+        guidanceEn: 'Default screenshot hotkey; change in QQ → Settings → Hotkeys',
+      },
+      {
+        combo: 'ALT+Z',
+        exes: ['nvidia overlay.exe', 'nvidia share.exe', 'nvidia app.exe', 'nvcontainer.exe'],
+        displayName: 'NVIDIA App / GeForce Experience',
+        displayNameEn: 'NVIDIA App / GeForce Experience',
+        guidance: '默认游戏内浮层快捷键；按 Alt+Z 打开浮层 → 设置 → 快捷键 修改或关闭',
+        guidanceEn: 'Default in-game overlay shortcut; open overlay (Alt+Z) → Settings → Shortcuts',
+      },
+      {
+        combo: 'ALT+Z',
+        exes: ['radeonsoftware.exe', 'amdrsserv.exe', 'amdow.exe'],
+        displayName: 'AMD Software: Adrenalin Edition',
+        displayNameEn: 'AMD Software: Adrenalin Edition',
+        guidance: '默认侧边栏覆盖层快捷键；可在 AMD Software → 设置 → 热键 中修改',
+        guidanceEn: 'Default sidebar overlay shortcut; change in AMD Software → Settings → Hotkeys',
+      },
+      {
+        combo: 'ALT+SPACE',
+        exes: ['powertoys.exe', 'powertoys.powerlauncher.exe'],
+        displayName: 'Microsoft PowerToys',
+        displayNameEn: 'Microsoft PowerToys',
+        guidance: 'PowerToys Run 默认唤起键；可在 PowerToys → PowerToys Run 中修改',
+        guidanceEn: 'Default PowerToys Run shortcut; change in PowerToys → PowerToys Run',
+      },
+      {
+        combo: 'SHIFT+WIN+S',
+        exes: [],
+        displayName: 'Windows 系统截图工具',
+        displayNameEn: 'Windows Snipping Tool',
+        guidance: 'Windows 系统保留热键，建议改用其他组合键',
+        guidanceEn: 'Reserved by Windows OS; choose a different shortcut',
+        isSystemReserved: true,
+      },
+    ];
+
+    const matched: HotkeyConflictCandidate[] = [];
+    for (const rule of rules) {
+      if (rule.combo !== upper) continue;
+      if (rule.isSystemReserved) {
+        matched.push({
+          displayName: rule.displayName,
+          displayNameEn: rule.displayNameEn,
+          guidance: rule.guidance,
+          guidanceEn: rule.guidanceEn,
+          isSystemReserved: true,
+        });
+        continue;
+      }
+      for (const expectedExe of rule.exes) {
+        const liveExe = runningMap.get(expectedExe);
+        if (liveExe) {
+          matched.push({
+            displayName: rule.displayName,
+            displayNameEn: rule.displayNameEn,
+            exeName: liveExe,
+            guidance: rule.guidance,
+            guidanceEn: rule.guidanceEn,
+            isSystemReserved: false,
+          });
+          break;
+        }
+      }
+    }
+    return matched;
+  }
+
+  async captureHotkeyConflictOwner(timeoutMs = 5000): Promise<HotkeyOwnerCaptureResult> {
+    this.recordCall('capture_hotkey_conflict_owner', { timeoutMs });
+    if (this.simulatedCapturedOwner) {
+      return { ...this.simulatedCapturedOwner };
+    }
+    return {
+      detected: false,
+      message:
+        '在等待时间内未检测到外部窗口弹出或前台焦点切换。占用该热键的软件可能在后台静默响应（如切歌、静音或后台录屏），请结合上方进程线索或排查系统托盘程序。',
+    };
+  }
+
   async onConfigUpdated(handler: (config: AppConfig) => void): Promise<() => void> {
     const token: ConfigListenerToken = { handler };
     this.listeners.add(token);
     return () => {
       this.listeners.delete(token);
+    };
+  }
+
+  async onNavigateSection(handler: (section: string) => void): Promise<() => void> {
+    const token: SectionListenerToken = { handler };
+    this.sectionListeners.add(token);
+    return () => {
+      this.sectionListeners.delete(token);
     };
   }
 }

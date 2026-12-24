@@ -6,6 +6,8 @@
   /* Win11 Fluent Mica Light Surface Hierarchy */
   --surface-mica: rgba(243, 243, 243, 0.82);
   --surface-canvas: #f5f6f8;
+  --surface-canvas-mica: rgba(248, 250, 252, 0.8);
+  --surface-main-canvas: var(--surface-canvas);
   --surface-card: rgba(255, 255, 255, 0.86);
   --surface-card-hover: rgba(255, 255, 255, 0.96);
   --surface-elevated: rgba(255, 255, 255, 0.98);
@@ -60,6 +62,7 @@
   :root {
     --surface-mica: rgba(32, 32, 32, 0.78);
     --surface-canvas: #1c1c1c;
+    --surface-canvas-mica: rgba(28, 28, 28, 0.8);
     --surface-card: rgba(45, 45, 45, 0.84);
     --surface-card-hover: rgba(56, 56, 56, 0.92);
     --surface-elevated: rgba(48, 48, 50, 0.97);
@@ -205,6 +208,16 @@ body,
   background-color: var(--surface-canvas);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
+}
+
+html[data-tauri-mica='true'] {
+  --surface-main-canvas: var(--surface-canvas-mica);
+}
+
+html[data-tauri-mica='true'],
+html[data-tauri-mica='true'] body,
+html[data-tauri-mica='true'] #root {
+  background-color: transparent;
 }
 
 ::-webkit-scrollbar {

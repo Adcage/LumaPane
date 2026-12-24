@@ -8,6 +8,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useI18n } from '@/lib/i18n';
+import { ipcClient } from '@/lib/ipc';
 import { cn } from '@/lib/utils';
 import { AnchorsPage } from '@/pages/AnchorsPage';
 import { AppRulesPage } from '@/pages/AppRulesPage';
@@ -40,10 +42,40 @@ function renderActivePage(activeKey: SettingsNavKey): React.ReactNode {
   }
 }
 
+const VALID_NAV_KEYS: readonly SettingsNavKey[] = [
+  'general',
+  'hover-toolbar',
+  'topmost-opacity',
+  'pip-crop',
+  'anchors',
+  'dark-glass',
+  'hotkeys-macros',
+  'app-rules',
+];
+
+function parseNavKey(raw: string | null | undefined): SettingsNavKey | null {
+  if (!raw) return null;
+  return VALID_NAV_KEYS.includes(raw as SettingsNavKey) ? (raw as SettingsNavKey) : null;
+}
+
+function readInitialNavKey(): SettingsNavKey {
+  if (typeof window === 'undefined') {
+    return 'general';
+  }
+  const section = new URLSearchParams(window.location.search).get('section');
+  return parseNavKey(section) ?? 'general';
+}
+
+const RUNTIME_STATUS_POLL_INTERVAL_MS = 2000;
+
 export function App() {
-  const [activeKey, setActiveKey] = React.useState<SettingsNavKey>('general');
+  const { t } = useI18n();
+  const [activeKey, setActiveKey] = React.useState<SettingsNavKey>(readInitialNavKey);
+  const mainScrollRef = React.useRef<HTMLElement>(null);
 
   const initialize = useConfigStore((s) => s.initialize);
+  const initialized = useConfigStore((s) => s.initialized);
+  const refreshRuntimeStatus = useConfigStore((s) => s.refreshRuntimeStatus);
   const saving = useConfigStore((s) => s.saving);
   const runtimeStatus = useConfigStore((s) => s.runtimeStatus);
   const hotkeyStatuses = useConfigStore((s) => s.hotkeyStatuses);
@@ -55,6 +87,83 @@ export function App() {
   React.useEffect(() => {
     void initialize();
   }, [initialize]);
+
+  React.useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void ipcClient
+      .onNavigateSection((section) => {
+        const parsed = parseNavKey(section);
+        if (active && parsed) {
+          setActiveKey(parsed);
+        }
+      })
+      .then((cleanup) => {
+        if (!active) {
+          cleanup();
+        } else {
+          unlisten = cleanup;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (!initialized) return undefined;
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const startPolling = () => {
+      if (timer !== null) return;
+      timer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          return;
+        }
+        void refreshRuntimeStatus({ silent: true });
+      }, RUNTIME_STATUS_POLL_INTERVAL_MS);
+    };
+
+    const stopPolling = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState === 'hidden') {
+        stopPolling();
+      } else {
+        void refreshRuntimeStatus({ silent: true });
+        startPolling();
+      }
+    };
+
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+      startPolling();
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      stopPolling();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [initialized, refreshRuntimeStatus]);
+
+  React.useEffect(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: 0 });
+    }
+    el.scrollTop = 0;
+  }, [activeKey]);
 
   const banner = toast
     ? {
@@ -72,7 +181,7 @@ export function App() {
     : lastError
       ? {
           variant: 'error' as const,
-          title: '操作未完成',
+          title: t('app.errorTitle'),
           message: lastError.message,
           traceId: lastError.traceId,
           onDismiss: clearError,
@@ -81,7 +190,7 @@ export function App() {
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="flex h-screen w-screen overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
+      <div className="flex h-screen w-screen overflow-hidden bg-transparent text-[var(--text-primary)]">
         <SettingsSidebar
           activeKey={activeKey}
           onSelect={setActiveKey}
@@ -91,16 +200,20 @@ export function App() {
         />
 
         <main
+          ref={mainScrollRef}
           data-testid="settings-content-scroll"
-          className="relative flex-1 overflow-y-auto bg-[var(--surface-canvas)]"
+          className="relative flex-1 overflow-y-auto bg-[var(--surface-main-canvas)]"
         >
           {banner && (
-            <div className="sticky top-0 z-30 px-8 pt-4">
+            <div
+              data-testid="app-toast-container"
+              className="pointer-events-none fixed right-6 top-4 z-40 w-[calc(100%-3rem)] max-w-md"
+            >
               <div
                 role={banner.variant === 'error' ? 'alert' : 'status'}
                 data-testid="app-toast"
                 className={cn(
-                  'mx-auto flex max-w-4xl items-start justify-between gap-3 rounded-[var(--radius-card)] border px-4 py-3 shadow-[var(--shadow-popover)] backdrop-blur-md',
+                  'pointer-events-auto flex items-start justify-between gap-3 rounded-[var(--radius-card)] border px-4 py-3 shadow-[var(--shadow-popover)] backdrop-blur-md',
                   banner.variant === 'error' &&
                     'border-[var(--status-danger)] bg-[var(--surface-elevated)] text-[var(--status-danger)]',
                   banner.variant === 'success' &&
@@ -138,7 +251,7 @@ export function App() {
                 <Button
                   size="icon"
                   variant="ghost"
-                  aria-label="关闭通知"
+                  aria-label={t('app.toastDismiss')}
                   data-testid="toast-dismiss"
                   onClick={banner.onDismiss}
                   className="h-7 w-7 shrink-0"

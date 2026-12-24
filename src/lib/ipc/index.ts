@@ -19,10 +19,14 @@ export {
   type GpuAdapterInfo,
   type HotkeyAction,
   type HotkeyBindState,
+  type HotkeyConflictCandidate,
+  type HotkeyOwnerCaptureResult,
+  type HotkeyProbeResult,
   type HotkeysConfig,
   type HoverToolbarConfig,
   type IpcErrorPayload,
   type LumaPaneIpcBridge,
+  type ManagedWindowProfileSnapshot,
   type MockIpcCallRecord,
   type MockIpcWindowState,
   type NormalizedCropRect,
@@ -50,6 +54,7 @@ export {
 } from './mock';
 
 export {
+  captureHotkeyConflictOwner,
   deleteAppProfile,
   exportConfigJson,
   getConfig,
@@ -60,11 +65,14 @@ export {
   listRunningApps,
   normalizeIpcError,
   onConfigUpdated,
+  onNavigateSection,
   patchConfig,
+  probeHotkeyAvailability,
   requestAdminRestart,
   resetConfig,
   restoreAllWindows,
   saveAppProfile,
+  setHotkeysSuspended,
   triggerBatchMacro,
   type LumaPaneIpcClient,
 } from './client';

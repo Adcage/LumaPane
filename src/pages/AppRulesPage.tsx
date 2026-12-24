@@ -29,7 +29,13 @@ import { Input } from '@/components/ui/input';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import type { RuleFilterMode, RunningAppInfo, SavedAppProfile } from '@/lib/ipc';
+import { useI18n } from '@/lib/i18n';
+import type {
+  NormalizedCropRect,
+  RuleFilterMode,
+  RunningAppInfo,
+  SavedAppProfile,
+} from '@/lib/ipc';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 
@@ -60,6 +66,7 @@ interface ProfileDraft {
   clickThrough: boolean;
   darkMode: boolean;
   glassMode: boolean;
+  pipCropNorm: NormalizedCropRect | null;
 }
 
 function createEmptyDraft(): ProfileDraft {
@@ -75,10 +82,13 @@ function createEmptyDraft(): ProfileDraft {
     clickThrough: false,
     darkMode: false,
     glassMode: false,
+    pipCropNorm: null,
   };
 }
 
 function profileToDraft(profile: SavedAppProfile): ProfileDraft {
+  const darkMode = Boolean(profile.darkMode);
+  const glassMode = darkMode ? false : Boolean(profile.glassMode);
   return {
     id: profile.id,
     enabled: profile.enabled,
@@ -89,12 +99,20 @@ function profileToDraft(profile: SavedAppProfile): ProfileDraft {
     customOpacityEnabled: profile.opacityPercent !== null,
     opacityPercent: profile.opacityPercent ?? 80,
     clickThrough: Boolean(profile.clickThrough),
-    darkMode: Boolean(profile.darkMode),
-    glassMode: Boolean(profile.glassMode),
+    darkMode,
+    glassMode,
+    pipCropNorm: profile.pipCropNorm ? { ...profile.pipCropNorm } : null,
   };
 }
 
+function formatCropSummary(crop: NormalizedCropRect): string {
+  const wPct = Math.round(crop.width * 100);
+  const hPct = Math.round(crop.height * 100);
+  return `${wPct}%×${hPct}%`;
+}
+
 export function AppRulesPage() {
+  const { t } = useI18n();
   const appRules = useConfigStore((s) => s.config.appRules);
   const runningApps = useConfigStore((s) => s.runningApps);
   const refreshingApps = useConfigStore((s) => s.refreshingApps);
@@ -144,7 +162,10 @@ export function AppRulesPage() {
       if (!existing) {
         order.push(key);
         byKey.set(key, app);
-      } else if (!existing.iconDataUrl && app.iconDataUrl) {
+      } else if (
+        (!existing.activeProfileSnapshot && app.activeProfileSnapshot) ||
+        (!existing.iconDataUrl && app.iconDataUrl)
+      ) {
         byKey.set(key, app);
       }
     }
@@ -243,11 +264,30 @@ export function AppRulesPage() {
 
   const handleQuickFillFromRunningApp = (app: RunningAppInfo) => {
     const normalizedExe = normalizeExeName(app.exeName) ?? app.exeName.trim().toLowerCase();
-    setDraft((prev) => ({
-      ...prev,
-      exeName: normalizedExe,
-      classPattern: app.className || prev.classPattern,
-    }));
+    const snap = app.activeProfileSnapshot ?? null;
+    setDraft((prev) => {
+      if (!snap) {
+        return {
+          ...prev,
+          exeName: normalizedExe,
+          classPattern: app.className || prev.classPattern,
+        };
+      }
+      const nextDark = Boolean(snap.darkMode);
+      const nextGlass = nextDark ? false : Boolean(snap.glassMode);
+      return {
+        ...prev,
+        exeName: normalizedExe,
+        classPattern: app.className || prev.classPattern,
+        topmost: snap.topmost,
+        customOpacityEnabled: snap.opacityPercent !== null,
+        opacityPercent: snap.opacityPercent ?? prev.opacityPercent,
+        clickThrough: snap.clickThrough,
+        darkMode: nextDark,
+        glassMode: nextGlass,
+        pipCropNorm: snap.pipCropNorm ? { ...snap.pipCropNorm } : null,
+      };
+    });
     setDraftError(null);
     setDraftErrorField(null);
   };
@@ -271,9 +311,18 @@ export function AppRulesPage() {
       }
     }
 
-    const existing = editingProfileId
-      ? appRules.savedProfiles.find((p) => p.id === editingProfileId)
-      : undefined;
+    const hasAnyAction =
+      draft.topmost ||
+      draft.customOpacityEnabled ||
+      draft.clickThrough ||
+      draft.darkMode ||
+      draft.glassMode ||
+      draft.pipCropNorm !== null;
+    if (!hasAnyAction) {
+      setDraftError('请至少勾选一项自动生效动作（置顶、不透明度、点击穿透、滤镜或画中画裁剪区）');
+      setDraftErrorField('general');
+      return;
+    }
 
     const payload: SavedAppProfile = {
       id: editingProfileId ?? draft.id,
@@ -285,8 +334,8 @@ export function AppRulesPage() {
       opacityPercent: draft.customOpacityEnabled ? draft.opacityPercent : null,
       clickThrough: draft.clickThrough ? true : null,
       darkMode: draft.darkMode ? true : null,
-      glassMode: draft.glassMode ? true : null,
-      pipCropNorm: existing?.pipCropNorm ?? null,
+      glassMode: draft.darkMode ? null : draft.glassMode ? true : null,
+      pipCropNorm: draft.pipCropNorm ? { ...draft.pipCropNorm } : null,
     };
 
     setSavingProfile(true);
@@ -317,28 +366,26 @@ export function AppRulesPage() {
     <div data-testid="page-app-rules" className="space-y-7">
       <header className="space-y-1">
         <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-          应用规则与黑白名单
+          {t('rules.title')}
         </h2>
-        <p className="text-sm text-[var(--text-secondary)]">
-          为特定软件记住专属置顶、透明与滤镜状态，或通过运行中窗口一键拾取器快速维护进程黑白名单。
-        </p>
+        <p className="text-sm text-[var(--text-secondary)]">{t('rules.subtitle')}</p>
       </header>
 
       <Tabs value={activeTab} onValueChange={handleTabChange}>
         <TabsList>
           <TabsTrigger value="profiles" data-testid="tab-saved-profiles">
-            已记忆应用规则 ({appRules.savedProfiles.length})
+            {t('rules.tabProfiles', { count: appRules.savedProfiles.length })}
           </TabsTrigger>
           <TabsTrigger value="exclusions" data-testid="tab-exclusions">
-            黑白名单过滤 ({activeList.length})
+            {t('rules.tabExclusions', { count: activeList.length })}
           </TabsTrigger>
         </TabsList>
 
         {/* Tab 1: Saved App Profiles */}
         <TabsContent value="profiles" className="space-y-4">
           <SettingSection
-            title="单应用自动套用预设"
-            subtitle="当匹配进程与窗口类/标题正则再次启动时，后台自动还原已保存的置顶、透明或滤镜状态"
+            title={t('rules.secProfilesTitle')}
+            subtitle={t('rules.secProfilesSub')}
             icon={<SlidersHorizontal className="h-4 w-4" />}
             action={
               <div className="flex items-center gap-2">
@@ -350,7 +397,7 @@ export function AppRulesPage() {
                     onClick={() => setClearConfirmOpen(true)}
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>清空全部规则</span>
+                    <span>{t('rules.clearAllBtn')}</span>
                   </Button>
                 )}
                 <Button
@@ -359,7 +406,7 @@ export function AppRulesPage() {
                   onClick={handleOpenAddProfile}
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>新增应用规则</span>
+                  <span>{t('rules.addProfileBtn')}</span>
                 </Button>
               </div>
             }
@@ -435,7 +482,14 @@ export function AppRulesPage() {
                             {profile.clickThrough && <Badge variant="warning">点击穿透</Badge>}
                             {profile.darkMode && <Badge variant="secondary">智能暗黑</Badge>}
                             {profile.glassMode && <Badge variant="secondary">毛玻璃</Badge>}
-                            {profile.pipCropNorm && <Badge variant="secondary">局部 PiP</Badge>}
+                            {profile.pipCropNorm && (
+                              <Badge
+                                variant="secondary"
+                                data-testid={`profile-crop-badge-${profile.id}`}
+                              >
+                                PiP 裁剪区 {formatCropSummary(profile.pipCropNorm)}
+                              </Badge>
+                            )}
                             {!profile.topmost &&
                               profile.opacityPercent === null &&
                               !profile.clickThrough &&
@@ -502,14 +556,14 @@ export function AppRulesPage() {
                 [
                   {
                     value: 'blacklist',
-                    title: '黑名单排除模式',
-                    description: '默认对全部桌面应用生效，仅列表内应用静音隔离（推荐用于反作弊游戏与远程桌面）。',
+                    title: t('rules.blacklistTitle'),
+                    description: t('rules.blacklistDesc'),
                     icon: ShieldBan,
                   },
                   {
                     value: 'whitelist',
-                    title: '白名单专注模式',
-                    description: '仅对列表内指定进程启用顶部工具栏、悬浮锚点与快捷键增强。',
+                    title: t('rules.whitelistTitle'),
+                    description: t('rules.whitelistDesc'),
                     icon: ShieldCheck,
                   },
                 ] as ReadonlyArray<{
@@ -687,9 +741,14 @@ export function AppRulesPage() {
                         variant="secondary"
                         data-testid={`profile-quick-fill-${normalizedExe}`}
                         onClick={() => handleQuickFillFromRunningApp(app)}
-                        className="h-7 px-2 font-mono text-[11px]"
+                        className="h-7 gap-1.5 px-2 font-mono text-[11px]"
                       >
-                        {app.exeName}
+                        <span>{app.exeName}</span>
+                        {app.activeProfileSnapshot && (
+                          <Badge variant="default" className="h-4 px-1 text-[10px]">
+                            可捕获状态
+                          </Badge>
+                        )}
                       </Button>
                     );
                   })}
@@ -828,28 +887,73 @@ export function AppRulesPage() {
               </div>
 
               <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5">
-                <span className="text-xs font-medium text-[var(--text-primary)]">
-                  自动智能暗黑
-                </span>
+                <div className="space-y-0.5">
+                  <span className="text-xs font-medium text-[var(--text-primary)]">
+                    自动智能暗黑
+                  </span>
+                  <p className="text-[11px] text-[var(--text-muted)]">与毛玻璃滤镜互斥，开启将自动关闭毛玻璃</p>
+                </div>
                 <Switch
                   checked={draft.darkMode}
                   aria-label="规则自动智能暗黑"
                   data-testid="profile-dark-switch"
-                  onCheckedChange={(darkMode) => setDraft((prev) => ({ ...prev, darkMode }))}
+                  onCheckedChange={(darkMode) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      darkMode,
+                      glassMode: darkMode ? false : prev.glassMode,
+                    }))
+                  }
                 />
               </div>
 
               <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5">
-                <span className="text-xs font-medium text-[var(--text-primary)]">
-                  自动毛玻璃滤镜
-                </span>
+                <div className="space-y-0.5">
+                  <span className="text-xs font-medium text-[var(--text-primary)]">
+                    自动毛玻璃滤镜
+                  </span>
+                  <p className="text-[11px] text-[var(--text-muted)]">与智能暗黑互斥，开启将自动关闭智能暗黑</p>
+                </div>
                 <Switch
                   checked={draft.glassMode}
                   aria-label="规则自动毛玻璃滤镜"
                   data-testid="profile-glass-switch"
-                  onCheckedChange={(glassMode) => setDraft((prev) => ({ ...prev, glassMode }))}
+                  onCheckedChange={(glassMode) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      glassMode,
+                      darkMode: glassMode ? false : prev.darkMode,
+                    }))
+                  }
                 />
               </div>
+
+              {draft.pipCropNorm && (
+                <div
+                  data-testid="profile-draft-crop-row"
+                  className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-[var(--text-primary)]">
+                      画中画裁剪区
+                    </span>
+                    <Badge variant="secondary" data-testid="profile-draft-crop-badge">
+                      PiP 裁剪区 {formatCropSummary(draft.pipCropNorm)}
+                    </Badge>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    data-testid="profile-clear-crop-btn"
+                    onClick={() => setDraft((prev) => ({ ...prev, pipCropNorm: null }))}
+                    className="h-7 px-2 text-xs text-[var(--status-danger)]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>清除裁剪框</span>
+                  </Button>
+                </div>
+              )}
             </div>
 
             {draftError && (

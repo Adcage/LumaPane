@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useI18n } from '@/lib/i18n';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -28,13 +29,16 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
-  confirmLabel = '确认',
-  cancelLabel = '取消',
+  confirmLabel,
+  cancelLabel,
   variant = 'destructive',
   busy = false,
   onConfirm,
   testId = 'confirm-dialog',
 }: ConfirmDialogProps) {
+  const { t } = useI18n();
+  const resolvedConfirm = confirmLabel ?? t('confirm.defaultConfirm');
+  const resolvedCancel = cancelLabel ?? t('confirm.defaultCancel');
   const handleConfirm = async () => {
     await onConfirm();
   };
@@ -65,7 +69,7 @@ export function ConfirmDialog({
             data-testid={`${testId}-cancel`}
             onClick={() => onOpenChange(false)}
           >
-            {cancelLabel}
+            {resolvedCancel}
           </Button>
           <Button
             variant={variant === 'destructive' ? 'destructive' : 'default'}
@@ -75,7 +79,7 @@ export function ConfirmDialog({
               void handleConfirm();
             }}
           >
-            {busy ? '处理中...' : confirmLabel}
+            {busy ? t('confirm.processing') : resolvedConfirm}
           </Button>
         </DialogFooter>
       </DialogContent>
