@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Windows Gate & Verification
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify version synchronization
+        run: pnpm check:version
+
+      - name: Run static gates, Rust workspace checks and TypeScript check
+        run: pnpm check
+
+      - name: Run Vitest unit suite
+        run: pnpm test
+
+      - name: Build settings UI production bundle
+        run: pnpm build:web
+
+      - name: Run lumapane host library tests
+        run: cargo test -p lumapane --lib
+
+      - name: Compile lumapane-overlay test targets
+        run: cargo test -p lumapane-overlay --no-run
+
+      - name: Compile lumapane-e2e test targets
+        run: cargo test -p lumapane-e2e --no-run
+
+      - name: Install Playwright Chromium browser
+        run: pnpm exec playwright install chromium
+
+      - name: Run headless mocked browser verification suite
+        run: node tests/browser/cli.mjs --suite mocked --all --mode isolated --headless --channel chromium
+
+      - name: Upload browser failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-evidence
+          path: .tmp/browser
+          retention-days: 7
+          if-no-files-found: ignore

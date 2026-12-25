@@ -7,6 +7,7 @@
   "scripts": {
     "hooks:install": "git config core.hooksPath .githooks",
     "check:rules": "node scripts/check-rules.mjs && node scripts/check-browser-rules.mjs",
+    "check:version": "node scripts/check-version-sync.mjs",
     "check": "node scripts/run-checks.mjs",
     "precommit": "node scripts/run-checks.mjs",
     "test:browser": "node tests/browser/cli.mjs",

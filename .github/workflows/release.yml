@@ -1,0 +1,168 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional release version (e.g. 0.1.0); defaults to package.json version'
+        required: false
+        default: ''
+      publish:
+        description: 'Publish GitHub Release on manual dispatch'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-windows:
+    name: Build & Publish Windows Release
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Resolve release tag and validate version synchronization
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+            node scripts/check-version-sync.mjs --tag "$tag"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } elseif ("${{ inputs.version }}".Trim() -ne "") {
+            $raw = "${{ inputs.version }}".Trim()
+            $tag = if ($raw.StartsWith("v")) { $raw } else { "v$raw" }
+            node scripts/check-version-sync.mjs --tag "$tag"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            node scripts/check-version-sync.mjs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+            $tag = "v$ver"
+          }
+          $verClean = $tag.TrimStart('v')
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_VERSION=$verClean" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Resolved release tag=$tag version=$verClean"
+
+      - name: Run static gates, Rust workspace checks and TypeScript check
+        run: pnpm check
+
+      - name: Run Vitest unit suite
+        run: pnpm test
+
+      - name: Run lumapane host library tests
+        run: cargo test -p lumapane --lib
+
+      - name: Build Tauri Release installers and binary
+        run: pnpm build:app
+
+      - name: Package portable bundle, SHA256SUMS and versions.json manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $releaseDir = ".tmp/release"
+          $portableStage = ".tmp/release-portable"
+          $prevDir = ".tmp/release-prev"
+
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $releaseDir, $portableStage, $prevDir
+          New-Item -ItemType Directory -Force -Path $releaseDir, $portableStage, $prevDir | Out-Null
+
+          $exePath = "target/release/lumapane.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Missing release binary at $exePath"
+          }
+
+          $nsisFiles = @(Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*-setup.exe" -File -ErrorAction SilentlyContinue)
+          $msiFiles = @(Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.msi" -File -ErrorAction SilentlyContinue)
+          if ($nsisFiles.Count -eq 0 -or $msiFiles.Count -eq 0) {
+            throw "Expected both NSIS (*-setup.exe) and MSI (*.msi) installers under target/release/bundle/"
+          }
+
+          foreach ($file in ($nsisFiles + $msiFiles)) {
+            Copy-Item -Path $file.FullName -Destination (Join-Path $releaseDir $file.Name) -Force
+          }
+
+          Copy-Item -Path $exePath -Destination (Join-Path $portableStage "lumapane.exe") -Force
+          Set-Content -Path (Join-Path $portableStage "portable.flag") -Value "" -NoNewline -Encoding utf8
+          $portableZip = Join-Path $releaseDir "LumaPane_$($env:RELEASE_VERSION)_x64-portable.zip"
+          Compress-Archive -Path (Join-Path $portableStage "*") -DestinationPath $portableZip -Force
+
+          $sumLines = @()
+          $assets = Get-ChildItem -Path $releaseDir -File | Where-Object {
+            $_.Extension -in @('.exe', '.msi', '.zip')
+          } | Sort-Object Name
+          foreach ($asset in $assets) {
+            $hash = (Get-FileHash -Path $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sumLines += "$hash  $($asset.Name)"
+          }
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $releaseDir) "SHA256SUMS.txt"), ($sumLines -join "`n") + "`n")
+
+          gh release download --pattern "versions.json" --dir $prevDir 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "No prior versions.json found on existing releases; starting fresh manifest."
+          }
+
+          node scripts/extract-changelog.mjs `
+            --version "$($env:RELEASE_VERSION)" `
+            --out-notes "$releaseDir/RELEASE_NOTES.md" `
+            --artifacts-dir "$releaseDir" `
+            --out-manifest "$releaseDir/versions.json" `
+            --existing-manifest "$prevDir/versions.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload release bundle workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumapane-${{ env.RELEASE_TAG }}-release-bundle
+          path: .tmp/release
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: LumaPane ${{ env.RELEASE_TAG }}
+          body_path: .tmp/release/RELEASE_NOTES.md
+          draft: false
+          prerelease: ${{ contains(env.RELEASE_VERSION, '-') }}
+          files: |
+            .tmp/release/*.exe
+            .tmp/release/*.msi
+            .tmp/release/*.zip
+            .tmp/release/SHA256SUMS.txt
+            .tmp/release/versions.json

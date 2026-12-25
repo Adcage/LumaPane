@@ -20,7 +20,9 @@
 | `tests/browser/` | 设置中心真实浏览器 / WebView2 CDP 连点测试框架（唯一入口 `node tests/browser/cli.mjs`） | 严禁在目录外引入 Playwright 或硬编码截图路径（`BROWSER001/002`），产物隔离在 `.tmp/browser/` |
 | `design-demos/` | 界面视觉方向探索、排版对比与静态/独立 HTML 交互原型沙箱 | 严禁被 `src/` 导入（`FE003`）；严禁将 `.html` 原型放进 `docs/`（`DOC001`） |
 | `configs/` | 根目录环境变量模板（`configs/.env.example`） | 真实 `.env` 仅置于仓库根目录且不入 Git（`ENV001`） |
-| `scripts/` | 项目静态规范门禁（`check-rules.mjs` / `rules.config.mjs`）、统一检查调度与 Vite 原型预览插件 | 统一经根目录 `pnpm check` / `pnpm check:rules` 调度 |
+| `scripts/` | 项目静态规范门禁（`check-rules.mjs` / `rules.config.mjs`）、版本同步校验（`check-version-sync.mjs`）、发版日志/清单提取（`extract-changelog.mjs`）、统一检查调度（`run-checks.mjs`）与 Vite 原型预览插件 | 统一经根目录 `pnpm check` / `pnpm check:rules` / `pnpm check:version` 调度 |
+| `.github/workflows/` | GitHub Actions CI 门禁（`ci.yml`）与 Tag 自动发版流水线（`release.yml`） | 严格与本地 `pnpm check`、版本校验、无头浏览器回归与 Tauri 发版打包对齐 |
+| `CHANGELOG.md` | Keep a Changelog 标准发版日志（与 `package.json` / `Cargo.toml` / `tauri.conf.json` 版本号联动校验） | 发版前须补齐对应 `## [X.Y.Z] - YYYY-MM-DD` 条目供 CI 提取与生成 `versions.json` |
 | `docs/` | 全量功能目标（`product-spec.md`）、架构总蓝图（`architecture.md`）、任务技术设计（`design/`）、暂缓需求池（`features/`）、实施计划与报告（`plans/`）、开发手册（`runbooks/`） | 严禁放置 `.html` 原型或可执行测试脚本（`DOC001/002`） |
 | `logs/` *(运行时创建)* | Rust 常驻内核滚动运行日志目录（开发/便携调试态） | 已在 `.gitignore` 忽略，严禁各子目录散落 `.log` |
 
