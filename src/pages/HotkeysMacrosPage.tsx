@@ -223,6 +223,9 @@ interface WheelStepBindingMeta {
   stepOptions: readonly number[];
 }
 
+const OPACITY_COARSE_STEP_OPTIONS = [5, 10, 15, 20, 25] as const;
+const OPACITY_FINE_STEP_OPTIONS = [1, 2, 3, 5] as const;
+
 const WHEEL_ACTION_STEP_META: Partial<Record<HotkeyAction, WheelStepBindingMeta>> = {
   wheelOpacityCoarse: { target: 'opacity', precision: 'coarse', unit: '%', stepOptions: [5, 8, 10, 15, 20, 25] },
   wheelOpacityFine: { target: 'opacity', precision: 'fine', unit: '%', stepOptions: [1, 2, 3, 5] },
@@ -524,16 +527,14 @@ export interface HotkeysMacrosPageProps {
   onNavigateSection?: (key: SettingsNavKey, tab?: string) => void;
 }
 
-export function HotkeysMacrosPage({
-  requestedTab,
-  onNavigateSection,
-}: HotkeysMacrosPageProps) {
+export function HotkeysMacrosPage({ requestedTab }: HotkeysMacrosPageProps) {
   const { t, isEn } = useI18n();
   const hotkeys = useConfigStore((s) => s.config.hotkeys);
   const opacity = useConfigStore((s) => s.config.opacity);
   const wheelAdjust = useConfigStore((s) => s.config.wheelAdjust);
   const hotkeyStatuses = useConfigStore((s) => s.hotkeyStatuses);
   const updateHotkeys = useConfigStore((s) => s.updateHotkeys);
+  const updateOpacity = useConfigStore((s) => s.updateOpacity);
   const updateWheelAdjust = useConfigStore((s) => s.updateWheelAdjust);
   const flushPendingPatch = useConfigStore((s) => s.flushPendingPatch);
   const triggerBatchMacro = useConfigStore((s) => s.triggerBatchMacro);
@@ -1194,25 +1195,69 @@ export function HotkeysMacrosPage({
             key={groupKey}
             title={t(groupLabelMap[groupKey])}
             icon={groupKey === 'batch' ? <Zap className="h-4 w-4" /> : <Keyboard className="h-4 w-4" />}
-            action={
-              groupKey === 'topmost' && onNavigateSection ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  data-testid="hotkeys-jump-opacity-steps"
-                  onClick={() => onNavigateSection('topmost-opacity', 'opacity')}
-                  className="h-7 text-xs"
-                >
-                  {t('hotkeys.adjustStepsBtn')}
-                </Button>
-              ) : undefined
-            }
           >
             {items.map((item) => {
               const label = formatEntryLabel(item);
               const desc = t(item.descriptionKey);
               const wheelMeta = WHEEL_ACTION_STEP_META[item.action];
+
+              if (item.stepKind) {
+                const isCoarse = item.stepKind === 'coarse';
+                const curStep = isCoarse ? opacity.coarseStepPercent : opacity.fineStepPercent;
+                const baseOptions: readonly number[] = isCoarse
+                  ? OPACITY_COARSE_STEP_OPTIONS
+                  : OPACITY_FINE_STEP_OPTIONS;
+                const stepOptions = baseOptions.includes(curStep)
+                  ? baseOptions
+                  : [...baseOptions, curStep].sort((a, b) => a - b);
+
+                return (
+                  <HotkeyRecorder
+                    key={item.action}
+                    action={item.action}
+                    label={label}
+                    description={desc}
+                    value={hotkeys[item.action]}
+                    bindState={hotkeyStatuses[item.action]}
+                    testId={`hotkey-${item.action}`}
+                    extraControl={
+                      <Select
+                        value={String(curStep)}
+                        onValueChange={(nextVal) => {
+                          const parsed = Number(nextVal);
+                          if (!Number.isNaN(parsed)) {
+                            updateOpacity(
+                              isCoarse
+                                ? { coarseStepPercent: parsed }
+                                : { fineStepPercent: parsed },
+                            );
+                          }
+                        }}
+                      >
+                        <SelectTrigger
+                          data-testid={`opacity-step-${item.action}`}
+                          aria-label={
+                            isCoarse ? t('topmost.coarseStepTitle') : t('topmost.fineStepTitle')
+                          }
+                          className="h-8 w-[104px] text-xs"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {stepOptions.map((stepVal) => (
+                            <SelectItem key={stepVal} value={String(stepVal)}>
+                              {t('topmost.stepOptionLabel', { percent: stepVal })}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    }
+                    onChange={(nextShortcut) => {
+                      void handleHotkeyRecorded(item.action, nextShortcut);
+                    }}
+                  />
+                );
+              }
 
               if (wheelMeta) {
                 const itemCfg = wheelAdjust.items.find((i) => i.target === wheelMeta.target);

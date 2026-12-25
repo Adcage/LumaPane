@@ -262,6 +262,8 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   await expect(pauseMaxSwitch).toHaveAttribute('data-state', 'unchecked');
 
   await page.getByTestId('tab-topmost-opacity').click();
+  await expect(page.getByTestId('opacity-coarse-step-select')).toHaveCount(0);
+  await expect(page.getByTestId('opacity-fine-step-select')).toHaveCount(0);
   const opacityChange = await dragSliderToRatio(page, 'opacity-default-slider', 0.05);
   expect(opacityChange.after).not.toBe(opacityChange.before);
   expect(Number(opacityChange.after)).toBeGreaterThanOrEqual(3);
@@ -388,8 +390,11 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
 
   // 切换到「置顶与透明」分组，验证滚轮调节项直接挂在对应功能下方，并支持纯修饰键（如 Alt+Shift）松手即录
   await page.getByTestId('tab-hotkeys-topmost').click();
+  await expect(page.getByTestId('hotkeys-jump-opacity-steps')).toHaveCount(0);
   await expect(page.getByTestId('hotkey-wheelOpacityCoarse')).toBeVisible();
   await expect(page.getByTestId('wheel-step-wheelOpacityCoarse')).toBeVisible();
+  await expect(page.getByTestId('opacity-step-opacityCoarseUp')).toBeVisible();
+  await expect(page.getByTestId('opacity-step-opacityFineUp')).toBeVisible();
   const wheelOpacityCoarseBtn = page.getByTestId('hotkey-wheelOpacityCoarse-button');
   await wheelOpacityCoarseBtn.click();
   await page.keyboard.down('Alt');

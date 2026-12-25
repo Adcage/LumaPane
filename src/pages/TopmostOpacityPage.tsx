@@ -7,7 +7,6 @@ import {
   Maximize2,
   MousePointerClick,
   Pin,
-  SlidersHorizontal,
   SquareRoundCorner,
   Timer,
 } from 'lucide-react';
@@ -19,13 +18,6 @@ import type { SettingsNavKey } from '@/components/business/SettingsSidebar';
 import { StickyPreviewStage } from '@/components/business/StickyPreviewStage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -33,9 +25,6 @@ import { useI18n } from '@/lib/i18n';
 import { OPACITY_MAX_PERCENT, OPACITY_MIN_PERCENT } from '@/lib/ipc';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
-
-const COARSE_STEP_OPTIONS = [5, 10, 15, 20, 25] as const;
-const FINE_STEP_OPTIONS = [1, 2, 3, 5] as const;
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
@@ -463,74 +452,6 @@ export function TopmostOpacityPage({
                 </div>
               }
             />
-
-            <SettingCard
-              title={t('topmost.stepsCardTitle')}
-              description={t('topmost.stepsCardDesc')}
-              icon={<SlidersHorizontal className="h-4 w-4" />}
-            >
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="flex items-center justify-between gap-3 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-control)] px-3 py-2.5">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="text-xs font-medium text-[var(--text-primary)]">
-                      {t('topmost.coarseStepTitle')}
-                    </div>
-                    <p className="text-[11px] text-[var(--text-muted)]">
-                      {t('topmost.coarseStepDesc')}
-                    </p>
-                  </div>
-                  <Select
-                    value={String(opacity.coarseStepPercent)}
-                    onValueChange={(val) => updateOpacity({ coarseStepPercent: Number(val) })}
-                  >
-                    <SelectTrigger
-                      className="w-32 shrink-0"
-                      aria-label={t('topmost.coarseStepTitle')}
-                      data-testid="opacity-coarse-step-select"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {COARSE_STEP_OPTIONS.map((step) => (
-                        <SelectItem key={step} value={String(step)}>
-                          {t('topmost.stepOptionLabel', { percent: step })}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-control)] px-3 py-2.5">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="text-xs font-medium text-[var(--text-primary)]">
-                      {t('topmost.fineStepTitle')}
-                    </div>
-                    <p className="text-[11px] text-[var(--text-muted)]">
-                      {t('topmost.fineStepDesc')}
-                    </p>
-                  </div>
-                  <Select
-                    value={String(opacity.fineStepPercent)}
-                    onValueChange={(val) => updateOpacity({ fineStepPercent: Number(val) })}
-                  >
-                    <SelectTrigger
-                      className="w-32 shrink-0"
-                      aria-label={t('topmost.fineStepTitle')}
-                      data-testid="opacity-fine-step-select"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FINE_STEP_OPTIONS.map((step) => (
-                        <SelectItem key={step} value={String(step)}>
-                          {t('topmost.stepOptionLabel', { percent: step })}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            </SettingCard>
 
             <SettingCard
               title={t('topmost.restoreHoverTitle')}

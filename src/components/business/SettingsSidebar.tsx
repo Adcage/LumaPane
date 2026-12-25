@@ -142,7 +142,7 @@ const GLOBAL_SEARCH_ENTRIES: readonly GlobalSearchEntry[] = [
     titleKey: 'topmost.tabOpacity',
     navKey: 'topmost-opacity',
     tab: 'opacity',
-    keywords: 'opacity transparent 3% step coarse fine hover fade 透明 不透明度 步长 粗调 细调 渐显',
+    keywords: 'opacity transparent 3% hover fade 透明 不透明度 渐显',
   },
   {
     titleKey: 'pip.tabBasic',
@@ -190,7 +190,7 @@ const GLOBAL_SEARCH_ENTRIES: readonly GlobalSearchEntry[] = [
     titleKey: 'hotkeys.groupTopmost',
     navKey: 'hotkeys-macros',
     tab: 'topmost',
-    keywords: 'hotkey shortcut opacity step reset topmost 快捷键 透明 粗调 细调 置顶',
+    keywords: 'hotkey shortcut opacity step coarse fine reset topmost 快捷键 透明 步长 粗调 细调 置顶',
   },
   {
     titleKey: 'hotkeys.groupFilters',

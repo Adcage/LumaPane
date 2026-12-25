@@ -158,6 +158,8 @@ describe('LumaPane Settings Center', () => {
     const opacityTab = screen.getByTestId('tab-topmost-opacity');
     fireEvent.mouseDown(opacityTab);
     fireEvent.click(opacityTab);
+    expect(screen.queryByTestId('opacity-coarse-step-select')).toBeNull();
+    expect(screen.queryByTestId('opacity-fine-step-select')).toBeNull();
     fireEvent.click(screen.getByTestId('opacity-restore-on-hover'));
     expect(useConfigStore.getState().config.opacity.restoreOnMouseHover).toBe(true);
 
@@ -829,10 +831,15 @@ describe('LumaPane Settings Center', () => {
     fireEvent.click(topmostTab);
 
     await waitFor(() => {
+      expect(screen.queryByTestId('hotkeys-jump-opacity-steps')).toBeNull();
       expect(screen.getByTestId('hotkey-wheelOpacityCoarse-button')).toBeTruthy();
       expect(screen.getByTestId('wheel-step-wheelOpacityCoarse')).toBeTruthy();
       expect(screen.getByTestId('hotkey-wheelOpacityFine-button')).toBeTruthy();
       expect(screen.getByTestId('wheel-step-wheelOpacityFine')).toBeTruthy();
+      expect(screen.getByTestId('opacity-step-opacityCoarseUp')).toBeTruthy();
+      expect(screen.getByTestId('opacity-step-opacityCoarseDown')).toBeTruthy();
+      expect(screen.getByTestId('opacity-step-opacityFineUp')).toBeTruthy();
+      expect(screen.getByTestId('opacity-step-opacityFineDown')).toBeTruthy();
     });
 
     // Open compact header popover to toggle bubble visibility & trigger mode
