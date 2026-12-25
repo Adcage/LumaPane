@@ -60,6 +60,9 @@ jobs:
       - name: Build settings UI production bundle
         run: pnpm build:web
 
+      - name: Run website unit tests and build static site bundle
+        run: pnpm test:website && pnpm build:website
+
       - name: Run lumapane host library tests
         run: cargo test -p lumapane --lib
 

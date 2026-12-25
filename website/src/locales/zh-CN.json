@@ -1,0 +1,228 @@
+{
+  "lang": "zh-CN",
+  "htmlLang": "zh-CN",
+  "brandName": "LumaPane",
+  "siteTagline": "Windows 窗口工具",
+  "seo": {
+    "home": {
+      "title": "LumaPane · Windows 窗口置顶、透明度调节、鼠标穿透与阅读滤镜工具",
+      "description": "LumaPane 是基于 Rust 与 Direct2D 构建的轻量 Windows 桌面窗口效率工具，支持窗口置顶、无极透明、鼠标穿透、画中画自动避让与护眼阅读滤镜。"
+    },
+    "download": {
+      "title": "下载 LumaPane · Windows 安装包、便携版与加速镜像线路",
+      "description": "下载 LumaPane 最新及历史 Windows 10/11 安装版、绿色便携版与 MSI 部署包，提供多条 GitHub 中转加速线路与 SHA-256 校验。"
+    },
+    "changelog": {
+      "title": "LumaPane 更新日志 · 版本发布说明与下载入口",
+      "description": "查看 LumaPane 各版本新特性、悬浮工具栏改进、Direct2D/D3D11 滤镜与系统安全恢复更新记录。"
+    }
+  },
+  "nav": {
+    "ariaLabel": "主导航",
+    "features": "窗口滤镜",
+    "lab": "鼠标穿透",
+    "changes": "更新日志",
+    "help": "常见问题",
+    "download": "下载中心",
+    "themeToDark": "切换到深色",
+    "themeToLight": "切换到浅色",
+    "menu": "菜单",
+    "langSwitch": "EN",
+    "langSwitchAria": "Switch to English"
+  },
+  "hero": {
+    "platform": "Windows 10 / 11",
+    "titleLine1": "窗口在前，",
+    "titleAccent": "专注不变。",
+    "subtitleLine1": "把参考画面留在手边。",
+    "subtitleLine2": "置顶、调透明度，或让它自动避开时间线。",
+    "primaryCta": "免费下载",
+    "secondaryCta": "体验窗口滤镜",
+    "sceneAria": "拖动画中画或调整透明度",
+    "editorBrand": "Alpine",
+    "editorTitle": "山的另一面 · 剪辑",
+    "footageAltLight": "群山环抱的湖面",
+    "footageAltDark": "星空下的雪山",
+    "pipTitle": "参考画面",
+    "pipAlt": "山顶的最后一抹余晖",
+    "pipPauseAria": "暂停参考画面",
+    "pipPlayAria": "播放参考画面",
+    "chaptersAria": "试试画中画",
+    "chapters": [
+      { "label": "自动避让", "hint": "拖动小窗到时间线上，再松手" },
+      { "label": "半透明", "hint": "拖动滑块，对照前后两层画面" },
+      { "label": "聚光灯", "hint": "拖动小窗，让焦点跟着画面走" }
+    ],
+    "reset": "复位"
+  },
+  "features": {
+    "sectionAria": "窗口滤镜",
+    "eyebrow": "窗口滤镜",
+    "slides": [
+      {
+        "titleLine1": "给白底，",
+        "titleAccent": "添一点暖。",
+        "desc": "把刺眼的白页换成暖色纸张。拖动分界线，看看字里行间的变化。"
+      },
+      {
+        "titleLine1": "关掉白光，",
+        "titleAccent": "留下原色。",
+        "desc": "把页面换成深底浅字。湖水和山林仍保留照片原来的颜色。"
+      },
+      {
+        "titleLine1": "收起色彩，",
+        "titleAccent": "看清层次。",
+        "desc": "让窗口只留下黑、白和灰。对照湖面和倒影，看看明暗的层次。"
+      },
+      {
+        "titleLine1": "光跟着走，",
+        "titleAccent": "只看一处。",
+        "desc": "把光圈移到想读的那一行，周围的图片和文字会自动暗下来。"
+      }
+    ],
+    "originalShow": "查看原色",
+    "originalRestore": "恢复滤镜",
+    "originalActiveGuide": "正在显示未加滤镜的原始页面",
+    "readerWindowTitle": "高山手记 · 阅读器",
+    "readerAria": "阅读预览。聚光灯模式可用方向键移动光圈。",
+    "magazineBrand": "Outland",
+    "magazineIssue": "高山手记 &nbsp; / &nbsp; 夏季刊",
+    "readerImgAlt": "薄雾从山顶散开，湖畔架起一间木屋",
+    "essayKicker": "山野 · 旅行随笔",
+    "essayTitle": "在群山醒来之前",
+    "essayParagraphs": [
+      "天还没亮，沿着木栈道走到湖边。水面平静得像一块深色玻璃。山脚下的木屋没有开灯，只有几只小船贴在岸边。",
+      "六点一刻，阳光落在山尖。云从岩壁间慢慢抬升，倒影里先有了颜色。我们收起地图，决定多坐一会儿。"
+    ],
+    "compareAria": "滤镜覆盖比例，左右拖动对比",
+    "guides": [
+      "左右拖动分界线，对比纸感与原色",
+      "左右拖动分界线，对比智能暗色与纸感",
+      "左右拖动分界线，对比墨水与智能暗色",
+      "移动指针、轻触或用方向键移动光圈"
+    ],
+    "filterButtonsAria": "选择窗口滤镜",
+    "filterNames": ["纸感", "智能暗色", "墨水", "聚光灯"],
+    "nextSection": "试试鼠标穿透"
+  },
+  "lab": {
+    "badge": "鼠标穿透",
+    "titleLine1": "隔着笔记，",
+    "titleAccent": "也能点到。",
+    "descLine1": "开启穿透，直接点击笔记下方的缩略图。",
+    "descLine2": "一边查照片，一边核对出行清单。",
+    "enableBtn": "开启穿透",
+    "disableBtn": "关闭穿透",
+    "sceneAria": "一边查旅行攻略，一边整理行程",
+    "browserTab": "多洛米蒂 · 徒步指南",
+    "address": "Atlas · Italy / Dolomites",
+    "location": "意大利 · 南蒂罗尔",
+    "albumTitle": "Dolomites",
+    "photosAria": "切换旅行照片",
+    "photos": ["湖上泛舟", "湖边木屋", "雪山星空"],
+    "noteBar": "旅行笔记",
+    "noteKicker": "TRAVEL NOTES",
+    "noteHeading": "多洛米蒂徒步清单",
+    "checklist": [
+      { "text": "预订湖边小屋", "checked": true },
+      { "text": "下载离线地图", "checked": true },
+      { "text": "确认登山巴士时刻", "checked": false },
+      { "text": "收拾相机和登山装备", "checked": false }
+    ],
+    "hintDefault": "拖动笔记，或在悬浮栏调整透明度",
+    "hintThrough": "直接点笔记下方的小图换景，再点鼠标图标退出",
+    "hintPinned": "已置顶，拖动笔记试试看",
+    "hintUnpinned": "按住相册，可以把它临时放到笔记前面",
+    "reset": "复位"
+  },
+  "tools": {
+    "pin": "置顶",
+    "pass": "鼠标穿透",
+    "focus": "聚光灯",
+    "fade": "半透明",
+    "opacityAria": "窗口不透明度"
+  },
+  "help": {
+    "heading": "常见问题",
+    "items": [
+      {
+        "q": "哪些系统可以使用？",
+        "a": "面向 Windows 10 和 11 的桌面应用。受系统保护或以更高权限运行的窗口，部分操作可能不可用。"
+      },
+      {
+        "q": "怎样唤出悬浮工具栏？",
+        "a": "把鼠标移到窗口顶部中央，在出现的工具栏上选择置顶、透明度或画中画。桌面版工具栏不会抢走当前窗口的输入焦点。"
+      },
+      {
+        "q": "开启穿透后，怎么恢复鼠标操作？",
+        "a": "网页演示中可再点工具栏鼠标图标或「复位」。桌面版可通过托盘菜单的一键还原恢复窗口，且崩溃恢复账本会在重启时自动还原未清理的穿透窗口。"
+      },
+      {
+        "q": "为什么提供多条下载线路和 SHA-256 校验？",
+        "a": "安装包托管在 GitHub Releases，部分网络环境直连较慢时可切换到第三方 GitHub 中转加速线路；下载后核对官方发布页同源生成的 SHA-256 摘要可确保文件未被篡改。"
+      }
+    ]
+  },
+  "endcap": {
+    "title": "窗口在前，专注不变。",
+    "cta": "下载 LumaPane"
+  },
+  "download": {
+    "backHome": "返回首页",
+    "heading": "下载 LumaPane",
+    "metaTemplate": "Windows 10 / 11 · x64 · v{version}",
+    "viewChangelog": "查看更新日志",
+    "choicesHeading": "选择安装方式",
+    "recommended": "推荐",
+    "packages": {
+      "nsis": {
+        "title": "标准安装版",
+        "desc": "按向导安装，适合日常使用。"
+      },
+      "portable": {
+        "title": "便携版",
+        "desc": "解压即可运行，配置保存在程序目录。"
+      },
+      "msi": {
+        "title": "MSI 部署包",
+        "desc": "用于统一安装和企业部署。"
+      }
+    },
+    "versionLabel": "发行版本",
+    "latestSuffix": "最新",
+    "channelLabel": "下载线路",
+    "downloadNow": "下载安装包",
+    "goReleases": "前往 GitHub Releases",
+    "statusReady": "文件大小：{size} · 线路：{channel}",
+    "statusPending": "该版本尚未在 GitHub Releases 上传正式安装包，可在发布完成后自动启用直链。",
+    "proxyNotice": "当前选择第三方 GitHub 中转线路；如遇限流或失效可切换其他线路或直接访问 GitHub Releases。",
+    "directNotice": "将直接从 GitHub Releases 官方源地址下载。",
+    "expectedHashLabel": "预期 SHA-256",
+    "hashPending": "随正式发版自动生成",
+    "verifySummary": "如何校验安装包？",
+    "verifyDesc": "下载完成后打开 PowerShell 运行下方命令，核对输出摘要是否与预期 SHA-256 一致。",
+    "copyCmd": "复制命令",
+    "copied": "已复制",
+    "manualCopy": "已选中，请手动复制",
+    "dialogHeading": "正在前往下载",
+    "dialogPendingHeading": "暂无正式安装包",
+    "dialogPendingBody": "当前清单为版本预演状态，GitHub Releases 尚未检测到该版本的正式二进制文件。你可以前往发布页确认进度。",
+    "dialogOpenReleases": "查看 GitHub Releases",
+    "dialogClose": "关闭"
+  },
+  "changelog": {
+    "backHome": "返回首页",
+    "heading": "更新日志",
+    "subtitle": "看看 LumaPane 最近有哪些变化。",
+    "downloadVersion": "下载 v{version}",
+    "latestBadge": "最新版",
+    "fallbackHint": "注：该版本暂未提供独立中文摘要，以下展示 GitHub Release 原始说明。",
+    "dateLocale": "zh-CN"
+  },
+  "footer": {
+    "help": "常见问题",
+    "changes": "更新日志",
+    "download": "下载中心",
+    "github": "GitHub"
+  }
+}

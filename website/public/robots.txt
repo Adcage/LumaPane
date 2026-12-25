@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://adcage.github.io/sitemap.xml

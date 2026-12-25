@@ -18,6 +18,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -27,6 +29,8 @@ jobs:
     name: Build & Publish Windows Release
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      release_tag: ${{ steps.resolve-version.outputs.release_tag }}
 
     steps:
       - name: Checkout repository
@@ -55,6 +59,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Resolve release tag and validate version synchronization
+        id: resolve-version
         shell: pwsh
         run: |
           if ("${{ github.ref_type }}" -eq "tag") {
@@ -75,6 +80,7 @@ jobs:
           $verClean = $tag.TrimStart('v')
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "RELEASE_VERSION=$verClean" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "release_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           Write-Host "Resolved release tag=$tag version=$verClean"
 
       - name: Run static gates, Rust workspace checks and TypeScript check
@@ -166,3 +172,11 @@ jobs:
             .tmp/release/*.zip
             .tmp/release/SHA256SUMS.txt
             .tmp/release/versions.json
+
+  deploy-website:
+    name: Sync Website to GitHub Pages
+    needs: release-windows
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.publish
+    uses: ./.github/workflows/pages.yml
+    with:
+      release_tag: ${{ needs.release-windows.outputs.release_tag }}

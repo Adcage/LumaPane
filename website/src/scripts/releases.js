@@ -1,0 +1,440 @@
+import { $, all, pressed } from './shared.js';
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function defaultFileName(version, kind) {
+  if (kind === 'portable') return `LumaPane_${version}_x64-portable.zip`;
+  if (kind === 'msi') return `LumaPane_${version}_x64_en-US.msi`;
+  return `LumaPane_${version}_x64-setup.exe`;
+}
+
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parent.append(document.createTextNode(text.slice(lastIndex, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith('**')) {
+      const strong = document.createElement('strong');
+      strong.textContent = token.slice(2, -2);
+      parent.append(strong);
+    } else {
+      const code = document.createElement('code');
+      code.textContent = token.slice(1, -1);
+      parent.append(code);
+    }
+    lastIndex = tokenRe.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    parent.append(document.createTextNode(text.slice(lastIndex)));
+  }
+}
+
+export function renderMarkdownNotes(container, markdown) {
+  container.replaceChildren();
+  const lines = String(markdown || '').split(/\r?\n/u);
+  let list = null;
+
+  const flushList = () => {
+    if (list) {
+      container.append(list);
+      list = null;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList();
+      continue;
+    }
+    if (line.startsWith('### ')) {
+      flushList();
+      const h3 = document.createElement('h3');
+      h3.textContent = line.slice(4).trim();
+      container.append(h3);
+    } else if (line.startsWith('## ')) {
+      flushList();
+      const h2 = document.createElement('h2');
+      h2.textContent = line.slice(3).trim();
+      container.append(h2);
+    } else if (line.startsWith('- ') || line.startsWith('* ')) {
+      if (!list) list = document.createElement('ul');
+      const li = document.createElement('li');
+      appendInlineMarkdown(li, line.slice(2).trim());
+      list.append(li);
+    } else {
+      flushList();
+      const p = document.createElement('p');
+      appendInlineMarkdown(p, line);
+      container.append(p);
+    }
+  }
+  flushList();
+}
+
+export async function loadManifestData(pageData) {
+  const prefix = pageData.dataPrefix || '.';
+  let versions = pageData.versions || { latest: '0.1.0', releases: [] };
+  let mirrors = pageData.mirrors || { githubRepo: 'Adcage/LumaPane', mirrors: [] };
+
+  try {
+    const [vRes, mRes] = await Promise.all([
+      fetch(`${prefix}/data/versions.json`, { cache: 'no-cache' }),
+      fetch(`${prefix}/data/mirrors.json`, { cache: 'no-cache' }),
+    ]);
+    if (vRes.ok) {
+      const parsedV = await vRes.json();
+      if (parsedV && Array.isArray(parsedV.releases) && parsedV.releases.length > 0) {
+        versions = parsedV;
+      }
+    }
+    if (mRes.ok) {
+      const parsedM = await mRes.json();
+      if (parsedM && Array.isArray(parsedM.mirrors) && parsedM.mirrors.length > 0) {
+        mirrors = parsedM;
+      }
+    }
+  } catch {
+    /* 离线或受限环境下回退使用页面内嵌清单 */
+  }
+
+  return { versions, mirrors };
+}
+
+export function initDownloadPage(pageData) {
+  const copyText = pageData.download || {};
+  const localeKey = pageData.lang === 'en' ? 'en' : 'zh-CN';
+  let manifest = {
+    versions: pageData.versions || { latest: '0.1.0', releases: [] },
+    mirrors: pageData.mirrors || { githubRepo: 'Adcage/LumaPane', mirrors: [] },
+  };
+
+  const versionSelect = $('#version-select');
+  const channelSelect = $('#channel');
+  const pkgButtons = all('[data-package]');
+  const pkgTitle = $('#pkg-title');
+  const pageMeta = $('#download-meta');
+  const fileEl = $('#file');
+  const statusEl = $('#download-status');
+  const hashEl = $('#expected-sha256');
+  const mirrorNoteEl = $('#mirror-note');
+  const downloadBtn = $('#download-btn');
+  const releasesLink = $('#releases-fallback');
+  const commandEl = $('#command');
+  const copyBtn = $('#copy');
+  const dialog = $('dialog');
+  const dialogTitle = $('#dialog-heading');
+  const dialogSummary = $('#summary');
+  const dialogBody = $('#dialog-body');
+  const dialogLink = $('#dialog-link');
+
+  const queryVersion = new URLSearchParams(location.search).get('version');
+  let userPickedVersion = Boolean(queryVersion);
+  let selectedPkg = 'nsis';
+  let selectedVersion = queryVersion || manifest.versions.latest || manifest.versions.releases[0]?.version || '0.1.0';
+  let selectedMirrorId = manifest.mirrors.mirrors[0]?.id || 'direct';
+
+  const getRelease = () =>
+    manifest.versions.releases.find((r) => r.version === selectedVersion) ||
+    manifest.versions.releases[0] || { version: '0.1.0', tag: 'v0.1.0', assets: [] };
+
+  const getMirror = () =>
+    manifest.mirrors.mirrors.find((m) => m.id === selectedMirrorId) ||
+    manifest.mirrors.mirrors[0] || { id: 'direct', kind: 'direct', label: { 'zh-CN': 'GitHub', en: 'GitHub' }, template: '{url}' };
+
+  function populateSelects() {
+    if (versionSelect) {
+      const releases = manifest.versions.releases || [];
+      if (!releases.some((r) => r.version === selectedVersion)) {
+        selectedVersion = manifest.versions.latest || releases[0]?.version || '0.1.0';
+      }
+      versionSelect.replaceChildren();
+      for (const rel of releases) {
+        const opt = document.createElement('option');
+        opt.value = rel.version;
+        const isLatest = rel.version === manifest.versions.latest;
+        opt.textContent = isLatest
+          ? `v${rel.version} (${copyText.latestSuffix || 'Latest'})`
+          : `v${rel.version}`;
+        versionSelect.append(opt);
+      }
+      versionSelect.value = selectedVersion;
+    }
+
+    if (channelSelect) {
+      const list = manifest.mirrors.mirrors || [];
+      if (!list.some((m) => m.id === selectedMirrorId)) {
+        selectedMirrorId = list[0]?.id || 'direct';
+      }
+      channelSelect.replaceChildren();
+      for (const m of list) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.label?.[localeKey] || m.label?.['zh-CN'] || m.id;
+        channelSelect.append(opt);
+      }
+      channelSelect.value = selectedMirrorId;
+    }
+  }
+
+  function render() {
+    const release = getRelease();
+    const mirror = getMirror();
+    const repo = manifest.mirrors.githubRepo || 'Adcage/LumaPane';
+    const asset = (release.assets || []).find((a) => a.kind === selectedPkg);
+    const activeBtn = pkgButtons.find((btn) => btn.dataset.package === selectedPkg) || pkgButtons[0];
+
+    pkgButtons.forEach((btn) => pressed(btn, btn === activeBtn));
+    const titleLabel = activeBtn ? $('strong', activeBtn)?.textContent || '' : '';
+    if (pkgTitle) pkgTitle.textContent = titleLabel;
+    if (pageMeta) {
+      pageMeta.textContent = (copyText.metaTemplate || 'Windows 10 / 11 · x64 · v{version}')
+        .replace('{version}', release.version);
+    }
+
+    const fileName = asset ? asset.name : defaultFileName(release.version, selectedPkg);
+    if (fileEl) fileEl.textContent = fileName;
+
+    const releasesUrl = `https://github.com/${repo}/releases`;
+    if (releasesLink) releasesLink.href = asset ? `${releasesUrl}/tag/${release.tag}` : releasesUrl;
+
+    const channelLabel = mirror.label?.[localeKey] || mirror.label?.['zh-CN'] || mirror.id;
+    const isDirect = mirror.kind === 'direct';
+    if (mirrorNoteEl) {
+      mirrorNoteEl.textContent = isDirect
+        ? (copyText.directNotice || '')
+        : (mirror.note?.[localeKey] || copyText.proxyNotice || '');
+    }
+
+    if (asset && asset.sha256) {
+      const originUrl = `https://github.com/${repo}/releases/download/${release.tag}/${asset.name}`;
+      const finalUrl = (mirror.template || '{url}').replace('{url}', originUrl);
+      if (statusEl) {
+        statusEl.textContent = (copyText.statusReady || '{size} · {channel}')
+          .replace('{size}', formatBytes(asset.size))
+          .replace('{channel}', channelLabel);
+      }
+      if (hashEl) hashEl.textContent = asset.sha256;
+      if (commandEl) {
+        commandEl.textContent = `(Get-FileHash .\\${asset.name} -Algorithm SHA256).Hash -eq '${asset.sha256}'`;
+      }
+      if (downloadBtn) {
+        downloadBtn.href = finalUrl;
+        downloadBtn.setAttribute('target', '_blank');
+        downloadBtn.setAttribute('rel', 'noopener noreferrer');
+        downloadBtn.classList.remove('is-disabled');
+        const btnLabel = $('span', downloadBtn);
+        if (btnLabel) btnLabel.textContent = copyText.downloadNow || 'Download';
+      }
+    } else {
+      if (statusEl) statusEl.textContent = copyText.statusPending || '';
+      if (hashEl) hashEl.textContent = copyText.hashPending || '';
+      if (commandEl) {
+        commandEl.textContent = `Get-FileHash .\\${fileName} -Algorithm SHA256`;
+      }
+      if (downloadBtn) {
+        downloadBtn.href = '#pending-release';
+        downloadBtn.removeAttribute('target');
+        downloadBtn.removeAttribute('rel');
+        downloadBtn.classList.add('is-disabled');
+        const btnLabel = $('span', downloadBtn);
+        if (btnLabel) btnLabel.textContent = copyText.goReleases || 'GitHub Releases';
+      }
+    }
+
+    if (copyBtn) copyBtn.textContent = copyText.copyCmd || 'Copy';
+  }
+
+  pkgButtons.forEach((button) => {
+    button.onclick = () => {
+      selectedPkg = button.dataset.package || 'nsis';
+      render();
+    };
+  });
+
+  if (versionSelect) {
+    versionSelect.onchange = () => {
+      userPickedVersion = true;
+      selectedVersion = versionSelect.value;
+      render();
+    };
+  }
+
+  if (channelSelect) {
+    channelSelect.onchange = () => {
+      selectedMirrorId = channelSelect.value;
+      render();
+    };
+  }
+
+  if (downloadBtn && dialog) {
+    downloadBtn.onclick = (event) => {
+      const release = getRelease();
+      const asset = (release.assets || []).find((a) => a.kind === selectedPkg);
+      const repo = manifest.mirrors.githubRepo || 'Adcage/LumaPane';
+      if (!asset) {
+        event.preventDefault();
+        if (dialogTitle) dialogTitle.textContent = copyText.dialogPendingHeading || '';
+        if (dialogSummary) dialogSummary.textContent = `${pkgTitle?.textContent || ''} · v${release.version}`;
+        if (dialogBody) dialogBody.textContent = copyText.dialogPendingBody || '';
+        if (dialogLink) {
+          dialogLink.href = `https://github.com/${repo}/releases`;
+          const linkText = $('span', dialogLink);
+          if (linkText) linkText.textContent = copyText.dialogOpenReleases || 'GitHub Releases';
+        }
+        dialog.showModal();
+      }
+    };
+  }
+
+  if (copyBtn && commandEl) {
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(commandEl.textContent || '');
+        copyBtn.textContent = copyText.copied || 'Copied';
+      } catch {
+        const selection = getSelection();
+        selection?.selectAllChildren(commandEl);
+        copyBtn.textContent = copyText.manualCopy || 'Selected';
+      }
+    };
+  }
+
+  if (dialog) {
+    const closeBtn = $('.close', dialog);
+    if (closeBtn) closeBtn.onclick = () => dialog.close();
+    dialog.onclick = (event) => {
+      const rect = dialog.getBoundingClientRect();
+      if (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      ) {
+        dialog.close();
+      }
+    };
+  }
+
+  populateSelects();
+  render();
+
+  loadManifestData(pageData).then((fresh) => {
+    manifest = fresh;
+    if (!userPickedVersion && fresh.versions?.latest) {
+      selectedVersion = fresh.versions.latest;
+    }
+    populateSelects();
+    render();
+  });
+}
+
+export function initChangelogPage(pageData) {
+  const copyText = pageData.changelog || {};
+  const zhOverrides = pageData.zhReleaseNotes || {};
+  const listRoot = $('#release-list');
+  if (!listRoot) return;
+
+  const formatDate = (isoDate) => {
+    if (!isoDate) return '';
+    const parsed = new Date(`${isoDate}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime())) return isoDate;
+    return new Intl.DateTimeFormat(copyText.dateLocale || 'en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }).format(parsed);
+  };
+
+  const renderReleases = (versions) => {
+    const releases = versions.releases || [];
+    if (releases.length === 0) return;
+    const downloadRoute = pageData.routes?.download || '../download/';
+    listRoot.replaceChildren();
+
+    for (const rel of releases) {
+      const article = document.createElement('article');
+      article.className = 'release';
+      article.id = `v-${rel.version}`;
+
+      const metaCol = document.createElement('div');
+      metaCol.className = 'release-meta';
+
+      const verRow = document.createElement('div');
+      verRow.className = 'release-version-row';
+      const h2 = document.createElement('h2');
+      h2.textContent = `v${rel.version}`;
+      verRow.append(h2);
+
+      if (rel.version === versions.latest) {
+        const badge = document.createElement('span');
+        badge.className = 'release-badge';
+        badge.textContent = copyText.latestBadge || 'Latest';
+        verRow.append(badge);
+      }
+      metaCol.append(verRow);
+
+      if (rel.date) {
+        const timeEl = document.createElement('time');
+        timeEl.dateTime = rel.date;
+        timeEl.textContent = formatDate(rel.date);
+        metaCol.append(timeEl);
+      }
+
+      const dlLink = document.createElement('a');
+      dlLink.href = `${downloadRoute}?version=${encodeURIComponent(rel.version)}`;
+      dlLink.textContent = (copyText.downloadVersion || 'Download v{version}').replace('{version}', rel.version);
+      dlLink.insertAdjacentHTML(
+        'beforeend',
+        '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>',
+      );
+      metaCol.append(dlLink);
+
+      const notesCol = document.createElement('div');
+      notesCol.className = 'notes';
+
+      const zhData = pageData.lang !== 'en' ? zhOverrides[rel.version] : null;
+      if (zhData) {
+        const head = document.createElement('h2');
+        head.textContent = zhData.headline;
+        const summary = document.createElement('p');
+        summary.textContent = zhData.summary;
+        notesCol.append(head, summary);
+        for (const sec of zhData.sections || []) {
+          const sh = document.createElement('h3');
+          sh.textContent = sec.title;
+          const sp = document.createElement('p');
+          sp.textContent = sec.body;
+          notesCol.append(sh, sp);
+        }
+      } else {
+        if (pageData.lang !== 'en' && copyText.fallbackHint) {
+          const tip = document.createElement('p');
+          tip.className = 'notes-fallback';
+          tip.textContent = copyText.fallbackHint;
+          const mdWrap = document.createElement('div');
+          renderMarkdownNotes(mdWrap, rel.notes);
+          notesCol.replaceChildren(tip, ...mdWrap.childNodes);
+        } else {
+          renderMarkdownNotes(notesCol, rel.notes);
+        }
+      }
+
+      article.append(metaCol, notesCol);
+      listRoot.append(article);
+    }
+  };
+
+  loadManifestData(pageData).then(({ versions }) => {
+    renderReleases(versions);
+  });
+}

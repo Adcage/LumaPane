@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="LumaPane 是基于 Rust 与 Direct2D 构建的轻量 Windows 桌面窗口效率工具，支持窗口置顶、无极透明、鼠标穿透、画中画自动避让与护眼阅读滤镜。">
+  <title>LumaPane · Windows 窗口置顶、透明度调节、鼠标穿透与阅读滤镜工具</title>
+  <link rel="icon" href="./assets/logo.png">
+  <link rel="canonical" href="https://adcage.github.io/">
+  <link rel="alternate" hreflang="zh-CN" href="https://adcage.github.io/">
+  <link rel="alternate" hreflang="en" href="https://adcage.github.io/en/">
+  <link rel="alternate" hreflang="x-default" href="https://adcage.github.io/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="LumaPane · Windows 窗口置顶、透明度调节、鼠标穿透与阅读滤镜工具">
+  <meta property="og:description" content="LumaPane 是基于 Rust 与 Direct2D 构建的轻量 Windows 桌面窗口效率工具，支持窗口置顶、无极透明、鼠标穿透、画中画自动避让与护眼阅读滤镜。">
+  <meta property="og:url" content="https://adcage.github.io/">
+  <meta property="og:locale" content="zh_CN">
+  <link rel="stylesheet" href="./styles/base.css">
+  <link rel="stylesheet" href="./styles/desktops.css">
+  <link rel="stylesheet" href="./styles/fusion.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"LumaPane","operatingSystem":"Windows 10, Windows 11","applicationCategory":"UtilitiesApplication","softwareVersion":"0.1.0","description":"LumaPane 是基于 Rust 与 Direct2D 构建的轻量 Windows 桌面窗口效率工具，支持窗口置顶、无极透明、鼠标穿透、画中画自动避让与护眼阅读滤镜。","url":"https://adcage.github.io/","downloadUrl":"https://github.com/Adcage/LumaPane/releases","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+  <script>try { if (localStorage.getItem('lumapane-fusion') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch {}</script>
+  <script id="lumapane-page-data" type="application/json">{"lang":"zh-CN","dataPrefix":".","routes":{"home":"./","download":"./download/","changelog":"./changelog/"},"nav":{"ariaLabel":"主导航","features":"窗口滤镜","lab":"鼠标穿透","changes":"更新日志","help":"常见问题","download":"下载中心","themeToDark":"切换到深色","themeToLight":"切换到浅色","menu":"菜单","langSwitch":"EN","langSwitchAria":"Switch to English"},"hero":{"platform":"Windows 10 / 11","titleLine1":"窗口在前，","titleAccent":"专注不变。","subtitleLine1":"把参考画面留在手边。","subtitleLine2":"置顶、调透明度，或让它自动避开时间线。","primaryCta":"免费下载","secondaryCta":"体验窗口滤镜","sceneAria":"拖动画中画或调整透明度","editorBrand":"Alpine","editorTitle":"山的另一面 · 剪辑","footageAltLight":"群山环抱的湖面","footageAltDark":"星空下的雪山","pipTitle":"参考画面","pipAlt":"山顶的最后一抹余晖","pipPauseAria":"暂停参考画面","pipPlayAria":"播放参考画面","chaptersAria":"试试画中画","chapters":[{"label":"自动避让","hint":"拖动小窗到时间线上，再松手"},{"label":"半透明","hint":"拖动滑块，对照前后两层画面"},{"label":"聚光灯","hint":"拖动小窗，让焦点跟着画面走"}],"reset":"复位"},"features":{"sectionAria":"窗口滤镜","eyebrow":"窗口滤镜","slides":[{"titleLine1":"给白底，","titleAccent":"添一点暖。","desc":"把刺眼的白页换成暖色纸张。拖动分界线，看看字里行间的变化。"},{"titleLine1":"关掉白光，","titleAccent":"留下原色。","desc":"把页面换成深底浅字。湖水和山林仍保留照片原来的颜色。"},{"titleLine1":"收起色彩，","titleAccent":"看清层次。","desc":"让窗口只留下黑、白和灰。对照湖面和倒影，看看明暗的层次。"},{"titleLine1":"光跟着走，","titleAccent":"只看一处。","desc":"把光圈移到想读的那一行，周围的图片和文字会自动暗下来。"}],"originalShow":"查看原色","originalRestore":"恢复滤镜","originalActiveGuide":"正在显示未加滤镜的原始页面","readerWindowTitle":"高山手记 · 阅读器","readerAria":"阅读预览。聚光灯模式可用方向键移动光圈。","magazineBrand":"Outland","magazineIssue":"高山手记 &nbsp; / &nbsp; 夏季刊","readerImgAlt":"薄雾从山顶散开，湖畔架起一间木屋","essayKicker":"山野 · 旅行随笔","essayTitle":"在群山醒来之前","essayParagraphs":["天还没亮，沿着木栈道走到湖边。水面平静得像一块深色玻璃。山脚下的木屋没有开灯，只有几只小船贴在岸边。","六点一刻，阳光落在山尖。云从岩壁间慢慢抬升，倒影里先有了颜色。我们收起地图，决定多坐一会儿。"],"compareAria":"滤镜覆盖比例，左右拖动对比","guides":["左右拖动分界线，对比纸感与原色","左右拖动分界线，对比智能暗色与纸感","左右拖动分界线，对比墨水与智能暗色","移动指针、轻触或用方向键移动光圈"],"filterButtonsAria":"选择窗口滤镜","filterNames":["纸感","智能暗色","墨水","聚光灯"],"nextSection":"试试鼠标穿透"},"lab":{"badge":"鼠标穿透","titleLine1":"隔着笔记，","titleAccent":"也能点到。","descLine1":"开启穿透，直接点击笔记下方的缩略图。","descLine2":"一边查照片，一边核对出行清单。","enableBtn":"开启穿透","disableBtn":"关闭穿透","sceneAria":"一边查旅行攻略，一边整理行程","browserTab":"多洛米蒂 · 徒步指南","address":"Atlas · Italy / Dolomites","location":"意大利 · 南蒂罗尔","albumTitle":"Dolomites","photosAria":"切换旅行照片","photos":["湖上泛舟","湖边木屋","雪山星空"],"noteBar":"旅行笔记","noteKicker":"TRAVEL NOTES","noteHeading":"多洛米蒂徒步清单","checklist":[{"text":"预订湖边小屋","checked":true},{"text":"下载离线地图","checked":true},{"text":"确认登山巴士时刻","checked":false},{"text":"收拾相机和登山装备","checked":false}],"hintDefault":"拖动笔记，或在悬浮栏调整透明度","hintThrough":"直接点笔记下方的小图换景，再点鼠标图标退出","hintPinned":"已置顶，拖动笔记试试看","hintUnpinned":"按住相册，可以把它临时放到笔记前面","reset":"复位"},"tools":{"pin":"置顶","pass":"鼠标穿透","focus":"聚光灯","fade":"半透明","opacityAria":"窗口不透明度"},"download":{"backHome":"返回首页","heading":"下载 LumaPane","metaTemplate":"Windows 10 / 11 · x64 · v{version}","viewChangelog":"查看更新日志","choicesHeading":"选择安装方式","recommended":"推荐","packages":{"nsis":{"title":"标准安装版","desc":"按向导安装，适合日常使用。"},"portable":{"title":"便携版","desc":"解压即可运行，配置保存在程序目录。"},"msi":{"title":"MSI 部署包","desc":"用于统一安装和企业部署。"}},"versionLabel":"发行版本","latestSuffix":"最新","channelLabel":"下载线路","downloadNow":"下载安装包","goReleases":"前往 GitHub Releases","statusReady":"文件大小：{size} · 线路：{channel}","statusPending":"该版本尚未在 GitHub Releases 上传正式安装包，可在发布完成后自动启用直链。","proxyNotice":"当前选择第三方 GitHub 中转线路；如遇限流或失效可切换其他线路或直接访问 GitHub Releases。","directNotice":"将直接从 GitHub Releases 官方源地址下载。","expectedHashLabel":"预期 SHA-256","hashPending":"随正式发版自动生成","verifySummary":"如何校验安装包？","verifyDesc":"下载完成后打开 PowerShell 运行下方命令，核对输出摘要是否与预期 SHA-256 一致。","copyCmd":"复制命令","copied":"已复制","manualCopy":"已选中，请手动复制","dialogHeading":"正在前往下载","dialogPendingHeading":"暂无正式安装包","dialogPendingBody":"当前清单为版本预演状态，GitHub Releases 尚未检测到该版本的正式二进制文件。你可以前往发布页确认进度。","dialogOpenReleases":"查看 GitHub Releases","dialogClose":"关闭"},"changelog":{"backHome":"返回首页","heading":"更新日志","subtitle":"看看 LumaPane 最近有哪些变化。","downloadVersion":"下载 v{version}","latestBadge":"最新版","fallbackHint":"注：该版本暂未提供独立中文摘要，以下展示 GitHub Release 原始说明。","dateLocale":"zh-CN"},"versions":{"schemaVersion":1,"product":"LumaPane","latest":"0.1.0","generatedAt":"2026-12-25T12:19:13.340Z","releases":[{"version":"0.1.0","tag":"v0.1.0","date":"2026-12-25","notes":"### Added\n- **Zero-WebView2 Daemon Architecture & Tray Settings Hub**: Native Win32 kernel + Direct2D/D3D11 overlay engine with on-demand Tauri v2 + React 19 settings window (`destroy()` on close, zero idle WebView2 memory overhead) and 5-locale JSON i18n (`zh-CN`, `zh-TW`, `en-US`, `ko-KR`, `de-DE`).\n- **Topmost, Stepless Opacity & Click-Through**: Always-on-top pinning with rounded Direct2D highlight border and maximized-window smart yield, stepless opacity control with hover fade-in, click-through toggle, and one-click clear macro.\n- **Native Hover Toolbar & Desktop Anchors**: Zero-focus (`WS_EX_NOACTIVATE`) dual-mode top toolbar (centered arrow & caption-integrated minimize button) and Z-order tiered desktop anchors supporting file drag-hover wake.\n- **PiP, Smart Crop, Interact Mode & Spotlight**: High-FPS WGC/DWM picture-in-picture mini windows, intelligent region cropping, cross-window inverse-transform interact mode, reading spotlight magnifier, and smart drag.\n- **GPU Eye-Care Filters, True Acrylic & Auto-Move**: Composite D3D11 HLSL shaders (smart dark / paper / grayscale / tint / invert), True Acrylic backdrop glass, and automatic obstacle avoidance for PiP & anchors.\n- **Per-App Profiles & Safety Recovery**: Per-executable rule persistence with window picker/blacklist matching, single-instance guard, and WAL crash-recovery ledger (`WindowStateRegistry` + `recovery_ledger.json`) preventing zombie topmost/hidden/transparent windows.\n- **Distribution Packages**: Windows NSIS installer (`*-setup.exe`), MSI package (`*.msi`), and portable ZIP bundle (`LumaPane_\u003cversion>_x64-portable.zip` with `portable.flag`).","assets":[]}]},"mirrors":{"schemaVersion":1,"githubRepo":"Adcage/LumaPane","mirrors":[{"id":"ghfast","label":{"zh-CN":"加速线路 A · ghfast","en":"Mirror A · ghfast"},"kind":"proxy","note":{"zh-CN":"第三方公共 GitHub 加速中转，适合国内常规网络","en":"3rd-party GitHub download proxy for mainland China"},"template":"https://ghfast.top/{url}"},{"id":"gh-proxy","label":{"zh-CN":"加速线路 B · gh-proxy","en":"Mirror B · gh-proxy"},"kind":"proxy","note":{"zh-CN":"第三方公共 GitHub 加速备用线路","en":"Alternative 3rd-party GitHub download proxy"},"template":"https://gh-proxy.com/{url}"},{"id":"ghproxy-net","label":{"zh-CN":"加速线路 C · ghproxy.net","en":"Mirror C · ghproxy.net"},"kind":"proxy","note":{"zh-CN":"第三方公共 GitHub 加速备用线路","en":"Backup 3rd-party GitHub download proxy"},"template":"https://ghproxy.net/{url}"},{"id":"direct","label":{"zh-CN":"GitHub 官方直连","en":"GitHub Official Direct"},"kind":"direct","note":{"zh-CN":"GitHub Releases 原始源地址（海外或代理网络推荐）","en":"Official GitHub Releases origin URL"},"template":"{url}"}]},"zhReleaseNotes":{"0.1.0":{"headline":"窗口管理，从悬浮工具栏开始","summary":"首个版本将常用窗口操作集中在窗口顶边，保留当前输入焦点。设置中心按需打开，关闭后释放界面资源。","sections":[{"title":"多窗口协作","body":"支持置顶高亮、连续调节透明度与鼠标穿透。可通过桌面锚点唤回窗口，并用画中画裁剪需要的部分，自动避开内容区域。"},{"title":"阅读与专注","body":"加入智能暗色、纸感、灰阶等滤镜，以及聚光灯、放大镜和亚克力效果。"},{"title":"配置与恢复","body":"可按应用记住偏好，设置黑名单。意外退出后，程序会在下次启动时尝试还原此前改动过的窗口。"},{"title":"分发与语言","body":"提供标准安装、便携和 MSI 三种格式。桌面版支持简体中文、繁体中文、英语、德语和韩语。"}]}}}</script>
+  <script type="module" src="./scripts/home-entry.js"></script>
+</head>
+<body class="is-home">
+  <header>
+    <div class="bar wrap">
+      <a href="./" class="brand"><img src="./assets/logo.png" alt="">LumaPane</a>
+      <nav id="links" aria-label="主导航">
+        <a href="#features">窗口滤镜</a>
+        <a href="#lab">鼠标穿透</a>
+        <a href="./changelog/">更新日志</a>
+        <a href="#help">常见问题</a>
+        <a href="./download/" class="mobile-only">下载中心</a>
+      </nav>
+      <div class="header-actions">
+        <a class="lang-toggle" href="./en/" data-target-lang="en" aria-label="Switch to English" hreflang="en"><i data-icon="Globe"></i><span>EN</span></a>
+        <button type="button" id="theme" aria-label="切换到深色" title="切换到深色"><i data-icon="Moon"></i></button>
+        <a class="nav-cta" href="./download/"><i data-icon="Download"></i>下载中心</a>
+        <button type="button" class="menu" aria-label="菜单" aria-expanded="false" aria-controls="links"><i data-icon="Menu"></i></button>
+      </div>
+    </div>
+  </header>
+  <main id="home">
+    <div class="journey">
+      <section class="hero studio">
+        <div class="wrap stage">
+          <div class="intro">
+            <div class="platform"><i data-icon="Windows"></i> Windows 10 / 11</div>
+            <h1>窗口在前，<br><span>专注不变。</span></h1>
+            <p>把参考画面留在手边。<br>置顶、调透明度，或让它自动避开时间线。</p>
+            <div class="actions">
+              <a class="primary" href="./download/"><i data-icon="Download"></i>免费下载</a>
+              <a href="#features"><i data-icon="CirclePlay"></i>体验窗口滤镜</a>
+            </div>
+          </div>
+          <div class="scene" id="cut" aria-label="拖动画中画或调整透明度">
+            <div class="back editor">
+              <div class="title"><i data-icon="Film"></i>Alpine<span>山的另一面 · 剪辑</span><div class="caption"></div></div>
+              <div class="canvas">
+                <aside><i data-icon="Film"></i><i data-icon="Scissors"></i><i data-icon="Layers3"></i><i data-icon="SlidersHorizontal"></i><i data-icon="Aperture"></i></aside>
+                <div class="footage"><img class="film-view" src="./assets/lake.webp" alt="群山环抱的湖面"><small>00:00:12:08</small></div>
+              </div>
+              <div class="playback"><span>4K &nbsp; / &nbsp; 24 fps</span><i data-icon="SkipBack"></i><i data-icon="Play"></i><i data-icon="SkipForward"></i><i data-icon="Maximize2"></i></div>
+              <div class="timeline">
+                <div class="ruler"><span>00:00</span><span>00:08</span><span>00:16</span><span>00:24</span><span>00:32</span></div>
+                <div class="strip"><i data-icon="Film"></i><span></span><span></span><span></span></div>
+                <div class="strip"><i data-icon="Music2"></i><div class="wave"></div></div>
+                <div class="playhead"></div>
+              </div>
+            </div>
+            <div class="floating">
+              <div class="tools"></div>
+              <div class="pane pip">
+                <div class="handle"><i data-icon="PictureInPicture2"></i>参考画面<div class="caption"></div></div>
+                <div class="pan"><img src="./assets/sunset.webp" alt="山顶的最后一抹余晖"></div>
+                <div class="scrub"><button type="button" aria-label="暂停参考画面" data-motion><i data-icon="Pause"></i></button><div></div><i data-icon="Volume2"></i></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sequence">
+            <div class="chapters" aria-label="试试画中画">
+              <button type="button" data-chapter="0" aria-pressed="true"><i data-icon="PictureInPicture2"></i>自动避让</button>
+                <button type="button" data-chapter="1" aria-pressed="false"><i data-icon="Contrast"></i>半透明</button>
+                <button type="button" data-chapter="2" aria-pressed="false"><i data-icon="Focus"></i>聚光灯</button>
+            </div>
+            <div class="hint"><span>拖动小窗到时间线上，再松手</span><button type="button" data-reset>复位</button></div>
+          </div>
+        </div>
+      </section>
+      <section id="features" aria-label="窗口滤镜">
+        <div class="sticky-stage">
+          <div class="wrap stage">
+            <div class="filter-copy">
+              <div class="story-label">
+                <span class="chapter-dial" aria-hidden="true"><span class="chapter-track"><span>01</span><span>02</span><span>03</span><span>04</span></span></span>
+                <span id="chapterNum" class="sr-only">01</span>
+                <span class="story-rule"></span>窗口滤镜
+              </div>
+              <div aria-live="polite" class="narration">
+                <div class="story-slide" data-slide="0">
+                  <h2>给白底，<br><span>添一点暖。</span></h2>
+                  <p>把刺眼的白页换成暖色纸张。拖动分界线，看看字里行间的变化。</p>
+                </div>
+                <div class="story-slide" data-slide="1" aria-hidden="true">
+                  <h2>关掉白光，<br><span>留下原色。</span></h2>
+                  <p>把页面换成深底浅字。湖水和山林仍保留照片原来的颜色。</p>
+                </div>
+                <div class="story-slide" data-slide="2" aria-hidden="true">
+                  <h2>收起色彩，<br><span>看清层次。</span></h2>
+                  <p>让窗口只留下黑、白和灰。对照湖面和倒影，看看明暗的层次。</p>
+                </div>
+                <div class="story-slide" data-slide="3" aria-hidden="true">
+                  <h2>光跟着走，<br><span>只看一处。</span></h2>
+                  <p>把光圈移到想读的那一行，周围的图片和文字会自动暗下来。</p>
+                </div>
+              </div>
+              <button type="button" id="original" aria-pressed="false"><i data-icon="Sun"></i>查看原色</button>
+            </div>
+            <div class="showcase">
+              <div class="reader-shell">
+                <div class="reader-bar"><i data-icon="BookOpen"></i>高山手记 · 阅读器<div class="caption"></div></div>
+                <article class="reader" data-effect="paper" tabindex="0" aria-label="阅读预览。聚光灯模式可用方向键移动光圈。">
+                  <div class="sheet">
+                    <div class="magazine"><strong>Outland</strong><span>高山手记 &nbsp; / &nbsp; 夏季刊</span><i data-icon="BookOpen"></i></div>
+                    <div class="spread">
+                      <img src="./assets/huts.webp" alt="薄雾从山顶散开，湖畔架起一间木屋">
+                      <div class="essay">
+                        <div>山野 · 旅行随笔</div>
+                        <h3>在群山醒来之前</h3>
+                        <p>天还没亮，沿着木栈道走到湖边。水面平静得像一块深色玻璃。山脚下的木屋没有开灯，只有几只小船贴在岸边。</p>
+                        <p>六点一刻，阳光落在山尖。云从岩壁间慢慢抬升，倒影里先有了颜色。我们收起地图，决定多坐一会儿。</p>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="splitter" aria-hidden="true"><span class="splitter-line"></span><i data-icon="MoveHorizontal"></i></div>
+                  <input id="compare" type="range" min="0" max="100" value="50" aria-label="滤镜覆盖比例，左右拖动对比">
+                </article>
+              </div>
+              <div class="guide" id="guide">左右拖动分界线，对比纸感与原色</div>
+            </div>
+            <div class="sequence">
+              <div class="chapters" aria-label="选择窗口滤镜">
+                <button type="button" data-filter="paper" aria-pressed="true"><i data-icon="BookOpen"></i>纸感</button>
+                <button type="button" data-filter="dark" aria-pressed="false"><i data-icon="Moon"></i>智能暗色</button>
+                <button type="button" data-filter="mono" aria-pressed="false"><i data-icon="Contrast"></i>墨水</button>
+                <button type="button" data-filter="spot" aria-pressed="false"><i data-icon="Focus"></i>聚光灯</button>
+              </div>
+              <a href="#lab">试试鼠标穿透<i data-icon="ArrowRight"></i></a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section id="lab" class="lab">
+      <div class="wrap stage">
+        <div class="lab-intro">
+          <div class="platform"><i data-icon="MousePointer2"></i>鼠标穿透</div>
+          <h2>隔着笔记，<br><span>也能点到。</span></h2>
+          <p>开启穿透，直接点击笔记下方的缩略图。<br>一边查照片，一边核对出行清单。</p>
+          <button type="button" id="pass-demo" aria-pressed="false" class="primary"><i data-icon="MousePointer2"></i><span>开启穿透</span></button>
+        </div>
+        <div class="notebook">
+          <div class="scene" id="travel" aria-label="一边查旅行攻略，一边整理行程">
+            <div class="back browser">
+              <div class="tabs"><i data-icon="PanelLeft"></i><span><i data-icon="Mountain"></i>多洛米蒂 · 徒步指南<i data-icon="X"></i></span><i data-icon="Plus"></i><div class="caption"></div></div>
+              <div class="address"><i data-icon="ArrowLeft"></i><i data-icon="ArrowRight"></i><i data-icon="RotateCcw"></i><span><i data-icon="LockKeyhole"></i>Atlas · Italy / Dolomites<i data-icon="Star"></i></span><i data-icon="Ellipsis"></i></div>
+              <div class="album">
+                <img src="./assets/lake.webp" alt="湖上泛舟" class="scenery">
+                <div class="location"><i data-icon="MapPin"></i>意大利 · 南蒂罗尔</div>
+                <strong lang="en">Dolomites</strong>
+                <div class="photos" aria-label="切换旅行照片">
+                  <button type="button" aria-label="湖上泛舟" aria-pressed="true"><img src="./assets/lake.webp" alt=""></button>
+                <button type="button" aria-label="湖边木屋" aria-pressed="false"><img src="./assets/huts.webp" alt=""></button>
+                <button type="button" aria-label="雪山星空" aria-pressed="false"><img src="./assets/stars.webp" alt=""></button>
+                </div>
+              </div>
+            </div>
+            <div class="floating">
+              <div class="tools"></div>
+              <section class="pane note">
+                <div class="handle"><i data-icon="NotebookPen"></i>旅行笔记<div class="caption"></div></div>
+                <div class="note-content">
+                  <div class="kicker">TRAVEL NOTES</div>
+                  <h2>多洛米蒂徒步清单</h2>
+                  <label><input type="checkbox" checked>预订湖边小屋</label>
+                <label><input type="checkbox" checked>下载离线地图</label>
+                <label><input type="checkbox">确认登山巴士时刻</label>
+                <label><input type="checkbox">收拾相机和登山装备</label>
+                </div>
+              </section>
+            </div>
+          </div>
+          <div class="hint"><i data-icon="MoveHorizontal"></i><span aria-live="polite">拖动笔记，或在悬浮栏调整透明度</span><button type="button" data-reset>复位</button></div>
+        </div>
+      </div>
+    </section>
+    <section id="help" class="wrap help">
+      <h2>常见问题</h2>
+      <div>
+        <details open><summary>哪些系统可以使用？</summary><p>面向 Windows 10 和 11 的桌面应用。受系统保护或以更高权限运行的窗口，部分操作可能不可用。</p></details>
+        <details><summary>怎样唤出悬浮工具栏？</summary><p>把鼠标移到窗口顶部中央，在出现的工具栏上选择置顶、透明度或画中画。桌面版工具栏不会抢走当前窗口的输入焦点。</p></details>
+        <details><summary>开启穿透后，怎么恢复鼠标操作？</summary><p>网页演示中可再点工具栏鼠标图标或「复位」。桌面版可通过托盘菜单的一键还原恢复窗口，且崩溃恢复账本会在重启时自动还原未清理的穿透窗口。</p></details>
+        <details><summary>为什么提供多条下载线路和 SHA-256 校验？</summary><p>安装包托管在 GitHub Releases，部分网络环境直连较慢时可切换到第三方 GitHub 中转加速线路；下载后核对官方发布页同源生成的 SHA-256 摘要可确保文件未被篡改。</p></details>
+      </div>
+    </section>
+    <section class="endcap"><img src="./assets/logo.png" alt=""><h2>窗口在前，专注不变。</h2><a href="./download/" class="primary"><i data-icon="Windows"></i>下载 LumaPane</a></section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <span>LumaPane &nbsp;·&nbsp; Windows 窗口工具</span>
+      <div>
+        <a href="#help">常见问题</a>
+        <a href="./changelog/">更新日志</a>
+        <a href="./download/">下载中心</a>
+        <a href="https://github.com/Adcage/LumaPane" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

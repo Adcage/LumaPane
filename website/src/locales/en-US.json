@@ -1,0 +1,228 @@
+{
+  "lang": "en",
+  "htmlLang": "en",
+  "brandName": "LumaPane",
+  "siteTagline": "Windows Window Utility",
+  "seo": {
+    "home": {
+      "title": "LumaPane — Always on Top, Opacity, Click-Through & Reading Filters for Windows",
+      "description": "LumaPane is a lightweight Windows 10/11 desktop utility built with Rust and Direct2D for always-on-top pinning, stepless opacity, click-through notes, auto-avoiding PiP, and eye-care filters."
+    },
+    "download": {
+      "title": "Download LumaPane — Windows Installer, Portable ZIP & MSI",
+      "description": "Download the latest or previous LumaPane Windows 10/11 builds (NSIS installer, portable archive, MSI package) with mirror options and SHA-256 verification."
+    },
+    "changelog": {
+      "title": "LumaPane Changelog — Release History & Notes",
+      "description": "Explore LumaPane version release notes, hover toolbar updates, Direct2D/D3D11 window filters, and crash-safe state recovery improvements."
+    }
+  },
+  "nav": {
+    "ariaLabel": "Main navigation",
+    "features": "Filters",
+    "lab": "Click-Through",
+    "changes": "Changelog",
+    "help": "FAQ",
+    "download": "Download",
+    "themeToDark": "Switch to dark theme",
+    "themeToLight": "Switch to light theme",
+    "menu": "Menu",
+    "langSwitch": "中文",
+    "langSwitchAria": "切换到简体中文"
+  },
+  "hero": {
+    "platform": "Windows 10 / 11",
+    "titleLine1": "Windows in front,",
+    "titleAccent": "focus intact.",
+    "subtitleLine1": "Keep references right beside your work.",
+    "subtitleLine2": "Pin on top, dial opacity, or let PiP dodge your timeline.",
+    "primaryCta": "Free Download",
+    "secondaryCta": "Try Window Filters",
+    "sceneAria": "Drag the PiP window or adjust opacity",
+    "editorBrand": "Alpine",
+    "editorTitle": "Beyond the Ridge · Edit",
+    "footageAltLight": "Alpine lake surrounded by mountains",
+    "footageAltDark": "Snowy peaks under the stars",
+    "pipTitle": "Reference",
+    "pipAlt": "Last golden light on the summit",
+    "pipPauseAria": "Pause reference preview",
+    "pipPlayAria": "Play reference preview",
+    "chaptersAria": "Try Picture-in-Picture",
+    "chapters": [
+      { "label": "Auto-Avoid", "hint": "Drag the floating window onto the timeline, then release" },
+      { "label": "Translucent", "hint": "Slide opacity to compare foreground and backdrop layers" },
+      { "label": "Spotlight", "hint": "Move the PiP window while keeping focus dimmed behind it" }
+    ],
+    "reset": "Reset"
+  },
+  "features": {
+    "sectionAria": "Window Filters",
+    "eyebrow": "Window Filters",
+    "slides": [
+      {
+        "titleLine1": "Warm up glare,",
+        "titleAccent": "keep every word crisp.",
+        "desc": "Swap harsh white backgrounds for warm paper. Drag the divider to compare ink and contrast."
+      },
+      {
+        "titleLine1": "Kill harsh white,",
+        "titleAccent": "preserve true color.",
+        "desc": "Turn bright pages into dark-on-light reading views while keeping photos naturally colored."
+      },
+      {
+        "titleLine1": "Strip out noise,",
+        "titleAccent": "read pure contrast.",
+        "desc": "Reduce a window to crisp monochrome grays and study light, shadow, and typography without distraction."
+      },
+      {
+        "titleLine1": "Light follows you,",
+        "titleAccent": "focus one line.",
+        "desc": "Steer the reading aperture across any paragraph while surrounding visuals gently fade back."
+      }
+    ],
+    "originalShow": "View Original",
+    "originalRestore": "Restore Filter",
+    "originalActiveGuide": "Showing the unfiltered original window",
+    "readerWindowTitle": "Outland Notes · Reader",
+    "readerAria": "Reading filter preview. In Spotlight mode use arrow keys to move the light.",
+    "magazineBrand": "Outland",
+    "magazineIssue": "Alpine Journal &nbsp; / &nbsp; Summer",
+    "readerImgAlt": "Morning mist lifting from a lakeside timber cabin",
+    "essayKicker": "HIGHLANDS · FIELD ESSAY",
+    "essayTitle": "Before the Ridge Wakes",
+    "essayParagraphs": [
+      "Before sunrise, we walked down the wooden boardwalk to the water. The lake held the sky like dark glass while tiny boats rested untouched along the shore.",
+      "At six-fifteen, sunlight touched the ridge. Mist lifted off the granite wall, returning color to the reflection first. We folded the map and stayed awhile."
+    ],
+    "compareAria": "Filter split ratio, drag left or right to compare",
+    "guides": [
+      "Drag the divider left or right to compare Paper against Original",
+      "Drag the divider left or right to compare Smart Dark against Paper",
+      "Drag the divider left or right to compare Ink Mono against Smart Dark",
+      "Move your pointer, tap, or press arrow keys to steer Spotlight"
+    ],
+    "filterButtonsAria": "Choose a window filter",
+    "filterNames": ["Paper", "Smart Dark", "Ink Mono", "Spotlight"],
+    "nextSection": "Try Click-Through"
+  },
+  "lab": {
+    "badge": "Click-Through",
+    "titleLine1": "Click right through",
+    "titleAccent": "your pinned notes.",
+    "descLine1": "Enable click-through and tap thumbnails directly beneath your note.",
+    "descLine2": "Browse reference photos while ticking off your checklist.",
+    "enableBtn": "Enable Click-Through",
+    "disableBtn": "Disable Click-Through",
+    "sceneAria": "Browse travel photos beneath a click-through checklist",
+    "browserTab": "Dolomites · Hiking Guide",
+    "address": "Atlas · Italy / Dolomites",
+    "location": "South Tyrol · Italy",
+    "albumTitle": "Dolomites",
+    "photosAria": "Switch travel photo",
+    "photos": ["Lake Boating", "Lakeside Cabin", "Alpine Stars"],
+    "noteBar": "Trip Notes",
+    "noteKicker": "TRAVEL NOTES",
+    "noteHeading": "Dolomites Packing List",
+    "checklist": [
+      { "text": "Book lakeside refuge cabin", "checked": true },
+      { "text": "Save offline trail map", "checked": true },
+      { "text": "Confirm mountain shuttle timetable", "checked": false },
+      { "text": "Pack camera and trekking poles", "checked": false }
+    ],
+    "hintDefault": "Drag the note window or tune opacity in the toolbar",
+    "hintThrough": "Click thumbnails underneath the note, then click the cursor button to exit",
+    "hintPinned": "Pinned on top — try dragging the note over the album",
+    "hintUnpinned": "Press and hold the album window to temporarily bring it forward",
+    "reset": "Reset"
+  },
+  "tools": {
+    "pin": "Always on Top",
+    "pass": "Click-Through",
+    "focus": "Spotlight",
+    "fade": "Translucent",
+    "opacityAria": "Window opacity"
+  },
+  "help": {
+    "heading": "FAQ",
+    "items": [
+      {
+        "q": "Which Windows versions are supported?",
+        "a": "LumaPane targets Windows 10 and Windows 11 (x64). System-protected windows or apps running at higher elevation require running LumaPane elevated to modify."
+      },
+      {
+        "q": "How do I summon the floating toolbar?",
+        "a": "Hover near the top center of any window to reveal pin, opacity, click-through, and PiP controls. The native Direct2D toolbar never steals keyboard focus."
+      },
+      {
+        "q": "How do I restore a click-through window?",
+        "a": "In this web demo click the cursor icon again or hit Reset. On desktop, use the tray menu one-click restore; a crash-recovery ledger also restores windows automatically on restart."
+      },
+      {
+        "q": "Why are multiple mirrors and SHA-256 digests listed?",
+        "a": "Installers are hosted on GitHub Releases. Users in slower regions can pick a GitHub download proxy mirror, while verifying the SHA-256 checksum generated alongside each release ensures integrity."
+      }
+    ]
+  },
+  "endcap": {
+    "title": "Windows in front, focus intact.",
+    "cta": "Download LumaPane"
+  },
+  "download": {
+    "backHome": "Back to Home",
+    "heading": "Download LumaPane",
+    "metaTemplate": "Windows 10 / 11 · x64 · v{version}",
+    "viewChangelog": "View Changelog",
+    "choicesHeading": "Choose Package",
+    "recommended": "Recommended",
+    "packages": {
+      "nsis": {
+        "title": "Standard Installer",
+        "desc": "Guided Windows setup for everyday desktop use."
+      },
+      "portable": {
+        "title": "Portable ZIP",
+        "desc": "Extract and run anywhere with local portable configuration."
+      },
+      "msi": {
+        "title": "MSI Installer",
+        "desc": "For managed rollout and enterprise deployment."
+      }
+    },
+    "versionLabel": "Release Version",
+    "latestSuffix": "Latest",
+    "channelLabel": "Download Route",
+    "downloadNow": "Download Package",
+    "goReleases": "Open GitHub Releases",
+    "statusReady": "Size: {size} · Route: {channel}",
+    "statusPending": "No published release binary was found for this version yet. Direct links and SHA-256 digests appear automatically once published on GitHub Releases.",
+    "proxyNotice": "Routing through a 3rd-party GitHub proxy. Switch routes or choose Official Direct if throttled.",
+    "directNotice": "Downloads directly from GitHub Releases.",
+    "expectedHashLabel": "Expected SHA-256",
+    "hashPending": "Published alongside first tagged release",
+    "verifySummary": "How to verify checksum?",
+    "verifyDesc": "Open PowerShell in your download folder and verify that the output hash matches the expected SHA-256 digest.",
+    "copyCmd": "Copy Command",
+    "copied": "Copied",
+    "manualCopy": "Selected — copy manually",
+    "dialogHeading": "Starting Download",
+    "dialogPendingHeading": "Release Assets Pending",
+    "dialogPendingBody": "This manifest does not yet contain published GitHub Release binaries for the selected version.",
+    "dialogOpenReleases": "View GitHub Releases",
+    "dialogClose": "Close"
+  },
+  "changelog": {
+    "backHome": "Back to Home",
+    "heading": "Changelog",
+    "subtitle": "See what changed across recent LumaPane releases.",
+    "downloadVersion": "Download v{version}",
+    "latestBadge": "Latest",
+    "fallbackHint": "",
+    "dateLocale": "en-US"
+  },
+  "footer": {
+    "help": "FAQ",
+    "changes": "Changelog",
+    "download": "Download",
+    "github": "GitHub"
+  }
+}

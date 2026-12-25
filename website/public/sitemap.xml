@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://adcage.github.io/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://adcage.github.io/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://adcage.github.io/en/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://adcage.github.io/"/>
+  </url>
+  <url>
+    <loc>https://adcage.github.io/en/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://adcage.github.io/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://adcage.github.io/en/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://adcage.github.io/"/>
+  </url>
+  <url>
+    <loc>https://adcage.github.io/download/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://adcage.github.io/download/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://adcage.github.io/en/download/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://adcage.github.io/download/"/>
+  </url>
+  <url>
+    <loc>https://adcage.github.io/en/download/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://adcage.github.io/download/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://adcage.github.io/en/download/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://adcage.github.io/download/"/>
+  </url>
+  <url>
+    <loc>https://adcage.github.io/changelog/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://adcage.github.io/changelog/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://adcage.github.io/en/changelog/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://adcage.github.io/changelog/"/>
+  </url>
+  <url>
+    <loc>https://adcage.github.io/en/changelog/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://adcage.github.io/changelog/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://adcage.github.io/en/changelog/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://adcage.github.io/changelog/"/>
+  </url>
+</urlset>

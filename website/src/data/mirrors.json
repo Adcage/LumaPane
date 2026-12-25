@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "githubRepo": "Adcage/LumaPane",
+  "mirrors": [
+    {
+      "id": "ghfast",
+      "label": {
+        "zh-CN": "加速线路 A · ghfast",
+        "en": "Mirror A · ghfast"
+      },
+      "kind": "proxy",
+      "note": {
+        "zh-CN": "第三方公共 GitHub 加速中转，适合国内常规网络",
+        "en": "3rd-party GitHub download proxy for mainland China"
+      },
+      "template": "https://ghfast.top/{url}"
+    },
+    {
+      "id": "gh-proxy",
+      "label": {
+        "zh-CN": "加速线路 B · gh-proxy",
+        "en": "Mirror B · gh-proxy"
+      },
+      "kind": "proxy",
+      "note": {
+        "zh-CN": "第三方公共 GitHub 加速备用线路",
+        "en": "Alternative 3rd-party GitHub download proxy"
+      },
+      "template": "https://gh-proxy.com/{url}"
+    },
+    {
+      "id": "ghproxy-net",
+      "label": {
+        "zh-CN": "加速线路 C · ghproxy.net",
+        "en": "Mirror C · ghproxy.net"
+      },
+      "kind": "proxy",
+      "note": {
+        "zh-CN": "第三方公共 GitHub 加速备用线路",
+        "en": "Backup 3rd-party GitHub download proxy"
+      },
+      "template": "https://ghproxy.net/{url}"
+    },
+    {
+      "id": "direct",
+      "label": {
+        "zh-CN": "GitHub 官方直连",
+        "en": "GitHub Official Direct"
+      },
+      "kind": "direct",
+      "note": {
+        "zh-CN": "GitHub Releases 原始源地址（海外或代理网络推荐）",
+        "en": "Official GitHub Releases origin URL"
+      },
+      "template": "{url}"
+    }
+  ]
+}

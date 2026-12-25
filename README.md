@@ -21,7 +21,7 @@
 LumaPane/
 ├── AGENTS.md               # Agent 总入口与全局硬约束（配套 .agent/ 分域规范）
 ├── CHANGELOG.md            # Keep a Changelog 标准版本说明（驱动自动发版与官网版本清单）
-├── .github/workflows/      # GitHub Actions CI 门禁（ci.yml）与 Tag 自动发版流水线（release.yml）
+├── .github/workflows/      # CI 门禁（ci.yml）、Tag 自动发版（release.yml）与 GitHub Pages 部署（pages.yml）
 ├── .agent/                 # 代码与唯一入口地图、工程静态门禁、前端分层规范
 ├── .agent-memory/          # Win32 / DWM / Tauri 真实踩坑经验索引
 ├── crates/                 # Rust 核心与原生系统模块 Workspace
@@ -31,7 +31,8 @@ LumaPane/
 │   └── lumapane-e2e/       # 真实 Windows 桌面点击与 DWM 屏幕像素验证套件
 ├── src-tauri/              # Tauri v2 托盘宿主壳与按需设置窗生命周期
 ├── src/                    # React 19 + shadcn/ui + Zustand 设置中心前端（含 JSON 多语言包）
-├── tests/browser/          # 设置中心 Playwright 连点测试框架（唯一入口 pnpm test:browser）
+├── website/                # LumaPane 中英双语静态官网（Vite 多页构建、多中转下载与更新日志）
+├── tests/browser/          # 设置中心与官网 Playwright 连点测试框架（唯一入口 pnpm test:browser）
 ├── design-demos/           # 界面视觉与交互原型沙箱（与正式源码物理隔离）
 ├── configs/                # 根目录唯一环境变量模板（configs/.env.example）
 ├── docs/                   # 总体架构、专题设计、暂缓需求池、实施计划/报告与开发手册
@@ -59,5 +60,10 @@ LumaPane/
    pnpm build:web
    node tests/browser/cli.mjs --suite mocked --all --mode isolated --headless
    ```
-5. 发版流水线（推送形如 `v0.1.0` 的 Git Tag 触发 `.github/workflows/release.yml`，自动产出 NSIS 安装包、MSI 安装包、便携版 ZIP、`SHA256SUMS.txt` 与 `versions.json`）。
-6. 本地开发环境准备、依赖说明与常用命令详见：[docs/runbooks/local-dev.md](docs/runbooks/local-dev.md)。
+5. 官网开发与构建（基于 Vite 多页静态输出 `website/dist/`）：
+   ```bash
+   pnpm dev:website
+   pnpm build:website
+   ```
+6. 发版流水线（推送形如 `v0.1.0` 的 Git Tag 触发 `.github/workflows/release.yml`，自动产出 NSIS 安装包、MSI 安装包、便携版 ZIP、`SHA256SUMS.txt` 与 `versions.json` 并同步部署 GitHub Pages）。
+7. 本地开发环境准备、依赖说明与常用命令详见：[docs/runbooks/local-dev.md](docs/runbooks/local-dev.md)。

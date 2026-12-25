@@ -1,0 +1,92 @@
+name: Deploy Website (GitHub Pages)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'website/**'
+      - 'CHANGELOG.md'
+      - 'scripts/extract-changelog.mjs'
+      - '.github/workflows/pages.yml'
+  workflow_call:
+    inputs:
+      release_tag:
+        description: 'Published release tag whose versions.json should be bundled'
+        required: false
+        type: string
+        default: ''
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    name: Build & Deploy Static Website
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch latest published release manifest if available
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p .tmp/pages-manifest
+          TAG="${{ inputs.release_tag }}"
+          if [ -n "$TAG" ]; then
+            gh release download "$TAG" --pattern "versions.json" --dir .tmp/pages-manifest || true
+          else
+            gh release download --pattern "versions.json" --dir .tmp/pages-manifest || true
+          fi
+          if [ -f .tmp/pages-manifest/versions.json ]; then
+            echo "WEBSITE_MANIFEST_PATH=.tmp/pages-manifest/versions.json" >> "$GITHUB_ENV"
+            echo "Using published release versions.json."
+          else
+            echo "No published release versions.json found; falling back to CHANGELOG.md extraction."
+          fi
+
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Build website static bundle
+        env:
+          WEBSITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}/
+          WEBSITE_SITE_URL: ${{ vars.WEBSITE_SITE_URL || steps.pages.outputs.origin }}
+        run: pnpm build:website
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: website/dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

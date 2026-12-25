@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { JSDOM } from 'jsdom';
+
+const MIRRORS = JSON.parse(fs.readFileSync(path.resolve('website/src/data/mirrors.json'), 'utf8'));
+const ZH_LOCALE = JSON.parse(fs.readFileSync(path.resolve('website/src/locales/zh-CN.json'), 'utf8'));
+const ZH_NOTES = JSON.parse(fs.readFileSync(path.resolve('website/src/data/release-notes.zh.json'), 'utf8'));
+
+const SAMPLE_MANIFEST = {
+  schemaVersion: 1,
+  product: 'LumaPane',
+  latest: '0.2.0',
+  generatedAt: '2026-12-26T00:00:00.000Z',
+  releases: [
+    {
+      version: '0.2.0',
+      tag: 'v0.2.0',
+      date: '2026-12-26',
+      notes: '### Added\n- **Mirror Sync**: Multi-mirror release assets & fallback markdown.',
+      assets: [
+        {
+          name: 'LumaPane_0.2.0_x64-setup.exe',
+          kind: 'nsis',
+          size: 3200000,
+          sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        },
+        {
+          name: 'LumaPane_0.2.0_x64-portable.zip',
+          kind: 'portable',
+          size: 4100000,
+          sha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        },
+        {
+          name: 'LumaPane_0.2.0_x64_en-US.msi',
+          kind: 'msi',
+          size: 4500000,
+          sha256: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+        },
+      ],
+    },
+    {
+      version: '0.1.0',
+      tag: 'v0.1.0',
+      date: '2026-12-25',
+      notes: '### Added\n- Initial release.',
+      assets: [
+        {
+          name: 'LumaPane_0.1.0_x64-setup.exe',
+          kind: 'nsis',
+          size: 3095751,
+          sha256: '8542fdbc4484f253e042f0a5b0fe4995b109c540bba24a57b30933c4065e16ac',
+        },
+      ],
+    },
+  ],
+};
+
+function setupDomGlobals(dom) {
+  const keys = ['window', 'document', 'location', 'getSelection', 'navigator'];
+  const saved = {};
+  for (const k of keys) saved[k] = globalThis[k];
+  Object.defineProperty(globalThis, 'window', { value: dom.window, configurable: true });
+  Object.defineProperty(globalThis, 'document', { value: dom.window.document, configurable: true });
+  Object.defineProperty(globalThis, 'location', { value: dom.window.location, configurable: true });
+  Object.defineProperty(globalThis, 'getSelection', { value: () => dom.window.getSelection(), configurable: true });
+  return () => {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete globalThis[k];
+      else Object.defineProperty(globalThis, k, { value: saved[k], configurable: true });
+    }
+  };
+}
+
+test('initDownloadPage resolves fresh multi-version assets, mirror URLs, and SHA-256 checksums', async () => {
+  const downloadHtml = fs.readFileSync(path.resolve('website/src/download/index.html'), 'utf8');
+  const dom = new JSDOM(downloadHtml, { url: 'https://example.test/download/' });
+  const restore = setupDomGlobals(dom);
+  const origFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('versions.json')) {
+        return new Response(JSON.stringify(SAMPLE_MANIFEST), { status: 200 });
+      }
+      if (String(url).endsWith('mirrors.json')) {
+        return new Response(JSON.stringify(MIRRORS), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const { initDownloadPage } = await import('../src/scripts/releases.js');
+    const pageData = {
+      lang: 'zh-CN',
+      dataPrefix: '..',
+      download: ZH_LOCALE.download,
+      versions: { latest: '0.1.0', releases: [SAMPLE_MANIFEST.releases[1]] },
+      mirrors: MIRRORS,
+    };
+
+    initDownloadPage(pageData);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(dom.window.document.querySelector('#file').textContent, 'LumaPane_0.2.0_x64-setup.exe');
+    assert.equal(
+      dom.window.document.querySelector('#expected-sha256').textContent,
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    );
+    assert.equal(
+      dom.window.document.querySelector('#download-btn').getAttribute('href'),
+      'https://ghfast.top/https://github.com/Adcage/LumaPane/releases/download/v0.2.0/LumaPane_0.2.0_x64-setup.exe',
+    );
+
+    // Switch package to portable and mirror to direct
+    dom.window.document.querySelector('[data-package="portable"]').click();
+    const channel = dom.window.document.querySelector('#channel');
+    channel.value = 'direct';
+    channel.onchange();
+
+    assert.equal(dom.window.document.querySelector('#file').textContent, 'LumaPane_0.2.0_x64-portable.zip');
+    assert.equal(
+      dom.window.document.querySelector('#download-btn').getAttribute('href'),
+      'https://github.com/Adcage/LumaPane/releases/download/v0.2.0/LumaPane_0.2.0_x64-portable.zip',
+    );
+    assert.match(
+      dom.window.document.querySelector('#command').textContent,
+      /bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/,
+    );
+
+    // Switch release version back to 0.1.0 (nsis exists, falls back cleanly when selecting msi)
+    const verSel = dom.window.document.querySelector('#version-select');
+    verSel.value = '0.1.0';
+    verSel.onchange();
+    dom.window.document.querySelector('[data-package="nsis"]').click();
+    assert.equal(dom.window.document.querySelector('#file').textContent, 'LumaPane_0.1.0_x64-setup.exe');
+    assert.equal(
+      dom.window.document.querySelector('#expected-sha256').textContent,
+      '8542fdbc4484f253e042f0a5b0fe4995b109c540bba24a57b30933c4065e16ac',
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+    restore();
+  }
+});
+
+test('initChangelogPage renders localized Chinese notes for 0.1.0 and safe markdown fallback for new releases', async () => {
+  const changelogHtml = fs.readFileSync(path.resolve('website/src/changelog/index.html'), 'utf8');
+  const dom = new JSDOM(changelogHtml, { url: 'https://example.test/changelog/' });
+  const restore = setupDomGlobals(dom);
+  const origFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify(SAMPLE_MANIFEST), { status: 200 });
+    const { initChangelogPage } = await import('../src/scripts/releases.js');
+
+    initChangelogPage({
+      lang: 'zh-CN',
+      dataPrefix: '..',
+      routes: { download: '../download/' },
+      changelog: ZH_LOCALE.changelog,
+      zhReleaseNotes: ZH_NOTES,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const v2 = dom.window.document.querySelector('#v-0\\.2\\.0');
+    assert.ok(v2, '0.2.0 article should render');
+    assert.ok(v2.querySelector('.notes-fallback'), '0.2.0 without Chinese summary should display fallback notice');
+    assert.match(v2.textContent, /Mirror Sync/);
+
+    const v1 = dom.window.document.querySelector('#v-0\\.1\\.0');
+    assert.ok(v1, '0.1.0 article should render');
+    assert.match(v1.textContent, /窗口管理，从悬浮工具栏开始/);
+    assert.equal(v1.querySelector('a').getAttribute('href'), '../download/?version=0.1.0');
+  } finally {
+    globalThis.fetch = origFetch;
+    restore();
+  }
+});
