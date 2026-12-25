@@ -489,8 +489,8 @@ pub struct KernelHandle {
     shutdown_done: Arc<AtomicBool>,
 }
 
-pub(super) const _: fn() = || {
-    pub(super) fn assert_clone_send_sync_static<T: Clone + Send + Sync + 'static>() {}
+const _: fn() = || {
+    fn assert_clone_send_sync_static<T: Clone + Send + Sync + 'static>() {}
     assert_clone_send_sync_static::<KernelHandle>();
 };
 

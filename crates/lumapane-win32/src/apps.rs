@@ -300,10 +300,10 @@ fn render_icon_to_png_data_url(hicon: HICON) -> Option<String> {
 
 fn normalize_straight_bgra_with_legacy_alpha_fixup(bgra: &[u8]) -> Vec<u8> {
     let mut normalized = bgra.to_vec();
-    let all_alpha_zero = normalized.chunks_exact(4).all(|px| px[3] == 0);
+    let all_alpha_zero = normalized.as_chunks::<4>().0.iter().all(|px| px[3] == 0);
 
     if all_alpha_zero {
-        for px in normalized.chunks_exact_mut(4) {
+        for px in normalized.as_chunks_mut::<4>().0 {
             if px[0] != 0 || px[1] != 0 || px[2] != 0 {
                 px[3] = 255;
             }
@@ -315,7 +315,12 @@ fn normalize_straight_bgra_with_legacy_alpha_fixup(bgra: &[u8]) -> Vec<u8> {
 
 fn convert_straight_bgra_to_rgba(straight_bgra: &[u8]) -> Vec<u8> {
     let mut rgba = vec![0u8; straight_bgra.len()];
-    for (src, dst) in straight_bgra.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
+    for (src, dst) in straight_bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(rgba.as_chunks_mut::<4>().0.iter_mut())
+    {
         dst[0] = src[2];
         dst[1] = src[1];
         dst[2] = src[0];
@@ -327,8 +332,10 @@ fn convert_straight_bgra_to_rgba(straight_bgra: &[u8]) -> Vec<u8> {
 fn premultiply_straight_bgra(straight_bgra: &[u8]) -> Vec<u8> {
     let mut premul = vec![0u8; straight_bgra.len()];
     for (src, dst) in straight_bgra
-        .chunks_exact(4)
-        .zip(premul.chunks_exact_mut(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(premul.as_chunks_mut::<4>().0.iter_mut())
     {
         let alpha = u16::from(src[3]);
         dst[0] = ((u16::from(src[0]) * alpha + 127) / 255) as u8;

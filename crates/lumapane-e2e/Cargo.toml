@@ -12,8 +12,10 @@ path = "src/bin/lumapane_test_target.rs"
 [dependencies]
 lumapane-core = { path = "../lumapane-core" }
 lumapane-win32 = { path = "../lumapane-win32" }
-lumapane-overlay = { path = "../lumapane-overlay" }
 windows = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 png = { workspace = true }
+
+[dev-dependencies]
+lumapane-overlay = { path = "../lumapane-overlay" }

@@ -387,10 +387,10 @@ fn enumerate_running_apps_finds_test_window_with_valid_png_icon() {
         .expect("premultiplied 32x32 BGRA icon bytes should be extracted");
     assert_eq!(premul_bgra.len(), 32 * 32 * 4);
     assert!(
-        premul_bgra.chunks_exact(4).any(|px| px[3] > 0),
+        premul_bgra.as_chunks::<4>().0.iter().any(|px| px[3] > 0),
         "extracted 32x32 BGRA icon must contain visible non-zero alpha pixels"
     );
-    for px in premul_bgra.chunks_exact(4) {
+    for px in premul_bgra.as_chunks::<4>().0 {
         let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
         assert!(
             b <= a && g <= a && r <= a,

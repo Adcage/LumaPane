@@ -962,7 +962,7 @@ impl CapturedDesktopImage {
         let byte_len = (width as usize) * (height as usize) * 4;
         let bgra = unsafe { std::slice::from_raw_parts(bits_ptr as *const u8, byte_len) };
         let mut rgba = Vec::with_capacity(byte_len);
-        for px in bgra.chunks_exact(4) {
+        for px in bgra.as_chunks::<4>().0 {
             rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
         }
 

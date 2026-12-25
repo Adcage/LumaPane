@@ -341,7 +341,7 @@ fn d3d11_context_hardware_and_warp_adapter_info_and_offscreen_texture_roundtrip(
             (clear_size.width * clear_size.height * 4) as usize
         );
 
-        for px in readback.chunks_exact(4) {
+        for px in readback.as_chunks::<4>().0 {
             assert!((i16::from(px[0]) - 191).abs() <= 1, "B mismatch: {:?}", px);
             assert!((i16::from(px[1]) - 128).abs() <= 1, "G mismatch: {:?}", px);
             assert!((i16::from(px[2]) - 64).abs() <= 1, "R mismatch: {:?}", px);

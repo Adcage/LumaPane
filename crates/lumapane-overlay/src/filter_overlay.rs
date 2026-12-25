@@ -170,7 +170,7 @@ pub fn compute_average_luminance_bgra(bgra_bytes: &[u8]) -> f32 {
     let mut sum_luma = 0.0_f64;
     let mut pixel_count = 0_usize;
 
-    for px in bgra_bytes.chunks_exact(4) {
+    for px in bgra_bytes.as_chunks::<4>().0 {
         let mut b = f32::from(px[0]) / 255.0;
         let mut g = f32::from(px[1]) / 255.0;
         let mut r = f32::from(px[2]) / 255.0;
