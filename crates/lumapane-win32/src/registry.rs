@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use lumapane_core::{
-    HwndId, KernelStats, OriginalWindowSnapshot, RecoveryLedger, RecoveryLedgerStore, RectI32,
+    HwndId, OriginalWindowSnapshot, RecoveryLedger, RecoveryLedgerStore, RectI32,
     WindowShaderEffects, ACRYLIC_OPACITY_MAX_PERCENT, ACRYLIC_OPACITY_MIN_PERCENT,
     OPACITY_MAX_PERCENT, OPACITY_MIN_PERCENT,
 };
@@ -22,10 +22,9 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED,
 };
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowThreadProcessId,
+    GetLayeredWindowAttributes, GetWindowLongPtrW,
     SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST,
     HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, SET_WINDOW_POS_FLAGS,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW,
@@ -40,12 +39,21 @@ use crate::window::{
 };
 
 const MODULE_NAME: &str = "win32::registry";
-/// Minimum layered alpha (`8`, corresponding to `3%` opacity) so windows never become 0-alpha ghosts.
-const MIN_EFFECTIVE_ALPHA: u8 = 8;
-const FULL_OPAQUE_ALPHA: u8 = 255;
-const PIP_CORNER_VISIBLE_PX: i32 = 2;
-const UIPI_ACCESS_DENIED_HINT: &str =
-    "目标窗口具有更高管理员权限（受 Windows UIPI 保护），请在设置中开启管理员模式后重试";
+
+#[path = "registry/attach.rs"]
+mod attach;
+#[path = "registry/queries.rs"]
+mod queries;
+#[path = "registry/reconcile.rs"]
+mod reconcile;
+#[path = "registry/types.rs"]
+mod types;
+
+pub use types::{alpha_to_percent, percent_to_alpha, ManagedWindowEntry};
+
+use attach::ThreadInputAttachGuard;
+use reconcile::{reconcile_snapshot_with, ReconcileOutcome};
+use types::{FULL_OPAQUE_ALPHA, MIN_EFFECTIVE_ALPHA, PIP_CORNER_VISIBLE_PX, UIPI_ACCESS_DENIED_HINT};
 
 /// Immutable baseline Win32 extended styles captured prior to LumaPane's first mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,71 +94,6 @@ impl OriginalWindowStyle {
     }
 }
 
-/// Live state tracked for an external window currently modified or decorated by LumaPane.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ManagedWindowEntry {
-    pub hwnd: HwndId,
-    pub pid: u32,
-    pub exe_name: String,
-    pub original: OriginalWindowStyle,
-    pub topmost_enabled: bool,
-    pub topmost_paused_by_maximize: bool,
-    pub opacity_enabled: bool,
-    pub target_alpha: u8,
-    pub current_alpha: u8,
-    pub hover_restored: bool,
-    pub click_through: bool,
-    pub pip_hidden_active: bool,
-    pub saved_rect: Option<RectI32>,
-    pub taskbar_removed: bool,
-    pub shader_effects: WindowShaderEffects,
-    pub acrylic_mode: bool,
-    pub acrylic_host_alpha_applied: bool,
-    pub spotlight_enabled: bool,
-    pub manual_anchor: bool,
-}
-
-impl ManagedWindowEntry {
-    /// Returns `true` when no LumaPane window mutation or overlay feature remains active.
-    #[must_use]
-    pub fn is_at_baseline(&self) -> bool {
-        !self.topmost_enabled
-            && !self.topmost_paused_by_maximize
-            && !self.opacity_enabled
-            && !self.hover_restored
-            && !self.click_through
-            && !self.pip_hidden_active
-            && self.saved_rect.is_none()
-            && !self.taskbar_removed
-            && !self.shader_effects.is_any_active()
-            && !self.acrylic_mode
-            && !self.acrylic_host_alpha_applied
-            && !self.spotlight_enabled
-            && !self.manual_anchor
-    }
-
-    /// Returns `true` when Always-on-Top is enabled and not currently paused due to maximization.
-    #[must_use]
-    pub fn is_effectively_topmost(&self) -> bool {
-        self.topmost_enabled && !self.topmost_paused_by_maximize
-    }
-}
-
-/// Converts an opacity percentage (`3%..=100%`) to a clamped Win32 byte alpha (`8..=255`).
-#[must_use]
-pub fn percent_to_alpha(percent: u8) -> u8 {
-    let clamped = percent.clamp(OPACITY_MIN_PERCENT, OPACITY_MAX_PERCENT);
-    ((u16::from(clamped) * 255 + 50) / 100)
-        .clamp(u16::from(MIN_EFFECTIVE_ALPHA), u16::from(FULL_OPAQUE_ALPHA)) as u8
-}
-
-/// Converts a Win32 byte alpha (`0..=255`) to a rounded opacity percentage (`3%..=100%`).
-#[must_use]
-pub fn alpha_to_percent(alpha: u8) -> u8 {
-    ((u16::from(alpha) * 100 + 127) / 255)
-        .clamp(u16::from(OPACITY_MIN_PERCENT), u16::from(OPACITY_MAX_PERCENT)) as u8
-}
 
 struct ComApartmentGuard {
     should_uninit: bool,
@@ -235,101 +178,15 @@ pub fn set_taskbar_tab_visible(hwnd: HwndId, visible: bool) -> bool {
 
 /// Authoritative state machine managing all external Win32 window style modifications.
 #[derive(Debug)]
+
 pub struct WindowStateRegistry {
-    entries: HashMap<HwndId, ManagedWindowEntry>,
-    ledger: RecoveryLedger,
-    ledger_store: Option<RecoveryLedgerStore>,
+    pub(super) entries: HashMap<HwndId, ManagedWindowEntry>,
+    pub(super) ledger: RecoveryLedger,
+    pub(super) ledger_store: Option<RecoveryLedgerStore>,
 }
 
+
 impl WindowStateRegistry {
-    /// Creates a disk-backed registry synchronized with `recovery_ledger.json`.
-    pub fn new(ledger_store: RecoveryLedgerStore) -> Win32Result<Self> {
-        let ledger = ledger_store.load_or_empty()?;
-        Ok(Self {
-            entries: HashMap::new(),
-            ledger,
-            ledger_store: Some(ledger_store),
-        })
-    }
-
-    /// Creates an in-memory registry without disk persistence for isolated unit testing.
-    #[must_use]
-    pub fn with_in_memory_ledger() -> Self {
-        Self {
-            entries: HashMap::new(),
-            ledger: RecoveryLedger::default(),
-            ledger_store: None,
-        }
-    }
-
-    /// Looks up the active managed entry for `hwnd`.
-    #[must_use]
-    pub fn entry(&self, hwnd: HwndId) -> Option<&ManagedWindowEntry> {
-        self.entries.get(&hwnd)
-    }
-
-    /// Iterates over all currently managed window entries.
-    pub fn entries(&self) -> impl Iterator<Item = &ManagedWindowEntry> {
-        self.entries.values()
-    }
-
-    /// Returns the number of currently managed external windows.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Returns `true` when no external windows are currently managed.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// Returns an immutable reference to the in-memory recovery ledger snapshot.
-    #[must_use]
-    pub fn ledger(&self) -> &RecoveryLedger {
-        &self.ledger
-    }
-
-    /// Aggregates live window counters for [`KernelStats`].
-    #[must_use]
-    pub fn stats(&self) -> KernelStats {
-        let mut stats = KernelStats {
-            managed_window_count: self.entries.len(),
-            ..Default::default()
-        };
-
-        for entry in self.entries.values() {
-            if entry.topmost_enabled {
-                stats.topmost_window_count += 1;
-            }
-            if entry.opacity_enabled {
-                stats.opaque_modified_count += 1;
-            }
-            if entry.click_through {
-                stats.click_through_count += 1;
-            }
-            if entry.pip_hidden_active {
-                stats.pip_window_count += 1;
-            }
-            if entry.manual_anchor {
-                stats.anchor_count += 1;
-            }
-            if entry.shader_effects.is_any_active() || entry.acrylic_mode {
-                stats.filter_overlay_count += 1;
-            }
-            if entry.spotlight_enabled {
-                stats.spotlight_count += 1;
-            }
-        }
-
-        if stats.spotlight_count > 0 {
-            stats.spotlight_active = true;
-        }
-
-        stats
-    }
-
     /// Enables or disables Always-on-Top on `hwnd`, honoring `pause_when_maximized`.
     ///
     /// Returns whether the window is effectively topmost after the operation (used by
@@ -1089,13 +946,6 @@ impl WindowStateRegistry {
         Ok(effects)
     }
 
-    /// Returns the active [`WindowShaderEffects`] state for `hwnd`.
-    #[must_use]
-    pub fn shader_effects(&self, hwnd: HwndId) -> WindowShaderEffects {
-        self.entries
-            .get(&hwnd)
-            .map_or_else(WindowShaderEffects::default, |e| e.shader_effects)
-    }
 
     /// Enables or disables mutually exclusive dual-layer True Acrylic translucency on `hwnd`.
     ///
@@ -1211,11 +1061,7 @@ impl WindowStateRegistry {
         Ok(())
     }
 
-    /// Returns whether True Acrylic mode is active on `hwnd`.
-    #[must_use]
-    pub fn is_acrylic_mode(&self, hwnd: HwndId) -> bool {
-        self.entries.get(&hwnd).is_some_and(|e| e.acrylic_mode)
-    }
+
 
     /// Enables or disables per-window Focus Spotlight mask tracking for `hwnd`.
     pub fn set_spotlight_enabled(&mut self, hwnd: HwndId, enabled: bool) -> Win32Result<bool> {
@@ -1234,11 +1080,7 @@ impl WindowStateRegistry {
         Ok(enabled)
     }
 
-    /// Returns whether per-window Focus Spotlight mode is active on `hwnd`.
-    #[must_use]
-    pub fn is_spotlight_enabled(&self, hwnd: HwndId) -> bool {
-        self.entries.get(&hwnd).is_some_and(|e| e.spotlight_enabled)
-    }
+
 
     /// Updates the manual desktop-anchor attachment flag for `hwnd`.
     pub fn set_manual_anchor(&mut self, hwnd: HwndId, enabled: bool) -> Win32Result<bool> {
@@ -1257,11 +1099,7 @@ impl WindowStateRegistry {
         Ok(enabled)
     }
 
-    /// Returns whether a manual desktop anchor is attached to `hwnd`.
-    #[must_use]
-    pub fn is_manual_anchor(&self, hwnd: HwndId) -> bool {
-        self.entries.get(&hwnd).is_some_and(|e| e.manual_anchor)
-    }
+
 
     /// Purges a destroyed `hwnd` from memory and `recovery_ledger.json` without calling Win32 APIs.
     pub fn on_window_destroyed(&mut self, hwnd: HwndId) -> bool {
@@ -1576,123 +1414,6 @@ impl WindowStateRegistry {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReconcileOutcome {
-    Recovered,
-    DiscardedStale,
-    RetainForRetry,
-}
-
-fn reconcile_snapshot_with<FValid, FProc, FPid, FRestore>(
-    snap: &OriginalWindowSnapshot,
-    mut is_valid_fn: FValid,
-    mut proc_info_fn: FProc,
-    mut pid_fn: FPid,
-    mut restore_fn: FRestore,
-) -> ReconcileOutcome
-where
-    FValid: FnMut(HwndId) -> bool,
-    FProc: FnMut(HwndId) -> Option<WindowProcessInfo>,
-    FPid: FnMut(HwndId) -> Option<u32>,
-    FRestore: FnMut(HwndId, &OriginalWindowSnapshot) -> Win32Result<()>,
-{
-    let hwnd = HwndId::from_i64(snap.hwnd);
-    if !is_valid_fn(hwnd) {
-        debug!(
-            module = MODULE_NAME,
-            action = "reconcile_skip_dead_hwnd",
-            hwnd = snap.hwnd,
-            "Skipped stale HWND from crash ledger (window no longer exists)"
-        );
-        return ReconcileOutcome::DiscardedStale;
-    }
-
-    let Some(live) = proc_info_fn(hwnd) else {
-        if !is_valid_fn(hwnd) {
-            return ReconcileOutcome::DiscardedStale;
-        }
-        if let Some(live_pid) = pid_fn(hwnd) {
-            if live_pid != snap.pid {
-                info!(
-                    module = MODULE_NAME,
-                    action = "reconcile_skip_recycled_pid",
-                    hwnd = snap.hwnd,
-                    expected_pid = snap.pid,
-                    actual_pid = live_pid,
-                    "Skipped recycled HWND whose owning PID changed while process image was unreadable"
-                );
-                return ReconcileOutcome::DiscardedStale;
-            }
-        }
-        warn!(
-            module = MODULE_NAME,
-            action = "reconcile_retain_unresolvable_proc",
-            hwnd = snap.hwnd,
-            expected_pid = snap.pid,
-            exe_name = %snap.exe_name,
-            "Retaining live HWND in recovery ledger because process metadata could not be resolved"
-        );
-        return ReconcileOutcome::RetainForRetry;
-    };
-
-    if live.pid != snap.pid || !live.exe_name.eq_ignore_ascii_case(&snap.exe_name) {
-        info!(
-            module = MODULE_NAME,
-            action = "reconcile_skip_recycled_hwnd",
-            hwnd = snap.hwnd,
-            expected_pid = snap.pid,
-            actual_pid = live.pid,
-            expected_exe = %snap.exe_name,
-            actual_exe = %live.exe_name,
-            "Skipped recycled HWND whose owning PID or executable changed"
-        );
-        return ReconcileOutcome::DiscardedStale;
-    }
-
-    match restore_fn(hwnd, snap) {
-        Ok(()) => {
-            info!(
-                module = MODULE_NAME,
-                action = "reconcile_recovered_window",
-                hwnd = snap.hwnd,
-                pid = snap.pid,
-                exe_name = %snap.exe_name,
-                "Recovered external window from pre-crash ledger snapshot"
-            );
-            ReconcileOutcome::Recovered
-        }
-        Err(err) => {
-            if !is_valid_window_checked(hwnd, &mut is_valid_fn) {
-                debug!(
-                    module = MODULE_NAME,
-                    action = "reconcile_discard_died_during_restore",
-                    hwnd = snap.hwnd,
-                    error = %err,
-                    "Window closed while attempting crash-ledger recovery; discarding entry"
-                );
-                return ReconcileOutcome::DiscardedStale;
-            }
-            warn!(
-                module = MODULE_NAME,
-                action = "reconcile_retain_restore_failed",
-                hwnd = snap.hwnd,
-                pid = snap.pid,
-                exe_name = %snap.exe_name,
-                error = %err,
-                "Retaining live window in recovery ledger after restore failure"
-            );
-            ReconcileOutcome::RetainForRetry
-        }
-    }
-}
-
-fn is_valid_window_checked<FValid: FnMut(HwndId) -> bool>(
-    hwnd: HwndId,
-    is_valid_fn: &mut FValid,
-) -> bool {
-    is_valid_fn(hwnd)
-}
-
 /// Reconciles `recovery_ledger.json` on startup, restoring only live windows whose
 /// `(hwnd, pid, exe_name)` triple strictly matches the recorded pre-crash snapshot.
 ///
@@ -1982,91 +1703,6 @@ fn flush_nonclient_frame(hwnd: HwndId) -> Win32Result<()> {
     )
 }
 
-static ATTACH_INPUT_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-struct ThreadInputAttachGuard<'a> {
-    _lock: std::sync::MutexGuard<'a, ()>,
-    pairs: [(u32, u32, bool); 3],
-}
-
-impl ThreadInputAttachGuard<'_> {
-    fn try_attach_for_window(hwnd: HwndId) -> Self {
-        let lock = match ATTACH_INPUT_MUTEX.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let current_tid = unsafe { GetCurrentThreadId() };
-        let window_tid = unsafe { GetWindowThreadProcessId(hwnd_from_id(hwnd), None) };
-        let fg_hwnd = unsafe { GetForegroundWindow() };
-        let fg_tid = if fg_hwnd.0.is_null() {
-            0
-        } else {
-            unsafe { GetWindowThreadProcessId(fg_hwnd, None) }
-        };
-
-        let pairs = compute_thread_attach_pairs(
-            current_tid,
-            fg_tid,
-            window_tid,
-            |from_tid, to_tid| unsafe { AttachThreadInput(from_tid, to_tid, true).as_bool() },
-        );
-
-        Self { _lock: lock, pairs }
-    }
-}
-
-fn compute_thread_attach_pairs<F>(
-    current_tid: u32,
-    fg_tid: u32,
-    window_tid: u32,
-    mut attach_fn: F,
-) -> [(u32, u32, bool); 3]
-where
-    F: FnMut(u32, u32) -> bool,
-{
-    let mut pairs = [(0_u32, 0_u32, false); 3];
-    if current_tid == 0 {
-        return pairs;
-    }
-
-    if fg_tid != 0 && fg_tid != current_tid {
-        let ok = attach_fn(current_tid, fg_tid);
-        pairs[0] = (current_tid, fg_tid, ok);
-    }
-
-    if window_tid != 0
-        && fg_tid != 0
-        && fg_tid != current_tid
-        && window_tid != fg_tid
-        && window_tid != current_tid
-    {
-        let ok = attach_fn(window_tid, fg_tid);
-        pairs[1] = (window_tid, fg_tid, ok);
-    }
-
-    if window_tid != 0
-        && window_tid != current_tid
-        && window_tid != fg_tid
-        && !(pairs[0].2 && pairs[1].2)
-    {
-        let ok = attach_fn(current_tid, window_tid);
-        pairs[2] = (current_tid, window_tid, ok);
-    }
-
-    pairs
-}
-
-impl Drop for ThreadInputAttachGuard<'_> {
-    fn drop(&mut self) {
-        for &(from_tid, to_tid, attached) in self.pairs.iter().rev() {
-            if attached {
-                unsafe {
-                    let _ = AttachThreadInput(from_tid, to_tid, false);
-                }
-            }
-        }
-    }
-}
 
 fn set_window_topmost_zorder(hwnd: HwndId, topmost: bool) -> Win32Result<()> {
     let insert_after = if topmost {
@@ -2181,197 +1817,7 @@ fn map_win32_mutation_error(action: &'static str, source: WinError) -> Win32Erro
     }
 }
 
+
 #[cfg(test)]
-mod tests {
-    use std::collections::HashSet;
-
-    use lumapane_core::{OriginalWindowSnapshot, RecoveryLedger, RecoveryLedgerStore};
-
-    use super::{compute_thread_attach_pairs, reconcile_crash_ledger_with};
-    use crate::error::Win32Error;
-    use crate::window::WindowProcessInfo;
-
-    #[test]
-    fn thread_attach_pairs_never_self_attach_zero_attach_or_duplicate_unordered_pairs() {
-        let tids = [0_u32, 10, 20, 30];
-
-        for &current_tid in &tids {
-            for &fg_tid in &tids {
-                for &window_tid in &tids {
-                    for ok_mask in 0_u8..8 {
-                        let mut call_idx = 0_u8;
-                        let mut attempted = Vec::new();
-                        let pairs =
-                            compute_thread_attach_pairs(current_tid, fg_tid, window_tid, |a, b| {
-                                attempted.push((a, b));
-                                let bit = (ok_mask >> call_idx) & 1 != 0;
-                                call_idx += 1;
-                                bit
-                            });
-
-                        let mut seen_attempted = HashSet::new();
-                        for &(a, b) in &attempted {
-                            assert_ne!(
-                                a, 0,
-                                "must never attach from tid 0 (cur={current_tid}, fg={fg_tid}, win={window_tid})"
-                            );
-                            assert_ne!(
-                                b, 0,
-                                "must never attach to tid 0 (cur={current_tid}, fg={fg_tid}, win={window_tid})"
-                            );
-                            assert_ne!(
-                                a, b,
-                                "must never self-attach tid {a} (cur={current_tid}, fg={fg_tid}, win={window_tid})"
-                            );
-                            let unordered = (a.min(b), a.max(b));
-                            assert!(
-                                seen_attempted.insert(unordered),
-                                "duplicate unordered pair {unordered:?} attempted for (cur={current_tid}, fg={fg_tid}, win={window_tid}, mask={ok_mask}): {attempted:?}"
-                            );
-                        }
-
-                        let mut seen_attached = HashSet::new();
-                        for &(a, b, attached) in &pairs {
-                            if attached {
-                                assert_ne!(a, 0);
-                                assert_ne!(b, 0);
-                                assert_ne!(a, b);
-                                let unordered = (a.min(b), a.max(b));
-                                assert!(
-                                    seen_attached.insert(unordered),
-                                    "duplicate unordered pair {unordered:?} marked attached for (cur={current_tid}, fg={fg_tid}, win={window_tid}, mask={ok_mask})"
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Explicit spot checks for common production topologies
-        let mut calls_fg_same_as_win = Vec::new();
-        let _ = compute_thread_attach_pairs(10, 20, 20, |a, b| {
-            calls_fg_same_as_win.push((a, b));
-            true
-        });
-        assert_eq!(calls_fg_same_as_win, vec![(10, 20)]);
-
-        let mut calls_fg_same_as_cur = Vec::new();
-        let _ = compute_thread_attach_pairs(10, 10, 30, |a, b| {
-            calls_fg_same_as_cur.push((a, b));
-            true
-        });
-        assert_eq!(calls_fg_same_as_cur, vec![(10, 30)]);
-
-        let mut calls_three_distinct_ok = Vec::new();
-        let _ = compute_thread_attach_pairs(10, 20, 30, |a, b| {
-            calls_three_distinct_ok.push((a, b));
-            true
-        });
-        assert_eq!(calls_three_distinct_ok, vec![(10, 20), (30, 20)]);
-    }
-
-    #[test]
-    fn reconcile_crash_ledger_retains_unresolved_live_entries_and_discards_stale_or_recovered() {
-        let dir = std::env::temp_dir().join(format!(
-            "lumapane_reconcile_retain_{}",
-            std::process::id()
-        ));
-        let _ = std::fs::create_dir_all(&dir);
-        let store = RecoveryLedgerStore::new(dir.join("recovery_ledger.json"));
-
-        let make_snap = |hwnd: i64, pid: u32, exe: &str| OriginalWindowSnapshot {
-            hwnd,
-            pid,
-            exe_name: exe.to_string(),
-            had_topmost: false,
-            had_layered: false,
-            had_transparent: false,
-            had_toolwindow: Some(false),
-            had_appwindow: Some(true),
-            initial_alpha: 255,
-            saved_rect: None,
-            taskbar_removed: false,
-        };
-
-        let mut ledger = RecoveryLedger::default();
-        // 1: dead window -> discard
-        ledger.record_first_touch(make_snap(101, 1001, "dead.exe"));
-        // 2: live window, unresolvable proc info, PID changed -> recycled -> discard
-        ledger.record_first_touch(make_snap(102, 1002, "old.exe"));
-        // 3: live window, unresolvable proc info, SAME PID (e.g. elevated UIPI) -> RETAIN
-        ledger.record_first_touch(make_snap(103, 1003, "elevated.exe"));
-        // 4: live window, matching identity, restore succeeds -> recovered & discard
-        ledger.record_first_touch(make_snap(104, 1004, "ok.exe"));
-        // 5: live window, matching identity, restore fails while still live -> RETAIN
-        ledger.record_first_touch(make_snap(105, 1005, "blocked.exe"));
-        // 6: live window, matching identity, restore fails because window died mid-restore -> discard
-        ledger.record_first_touch(make_snap(106, 1006, "dying.exe"));
-        // 7: live window, exe mismatch -> recycled -> discard
-        ledger.record_first_touch(make_snap(107, 1007, "stale.exe"));
-        store.save(&ledger).expect("save initial crash ledger");
-
-        let mut dying_valid_checks = 0_usize;
-        let recovered = reconcile_crash_ledger_with(
-            &store,
-            |hwnd| match hwnd.as_i64() {
-                101 => false,
-                106 => {
-                    dying_valid_checks += 1;
-                    dying_valid_checks == 1
-                }
-                _ => true,
-            },
-            |hwnd| match hwnd.as_i64() {
-                102 | 103 => None,
-                104 => Some(WindowProcessInfo {
-                    pid: 1004,
-                    exe_name: "ok.exe".to_string(),
-                    exe_path: "C:\\ok.exe".to_string(),
-                }),
-                105 => Some(WindowProcessInfo {
-                    pid: 1005,
-                    exe_name: "blocked.exe".to_string(),
-                    exe_path: "C:\\blocked.exe".to_string(),
-                }),
-                106 => Some(WindowProcessInfo {
-                    pid: 1006,
-                    exe_name: "dying.exe".to_string(),
-                    exe_path: "C:\\dying.exe".to_string(),
-                }),
-                107 => Some(WindowProcessInfo {
-                    pid: 1007,
-                    exe_name: "reused.exe".to_string(),
-                    exe_path: "C:\\reused.exe".to_string(),
-                }),
-                _ => None,
-            },
-            |hwnd| match hwnd.as_i64() {
-                102 => Some(9999),
-                103 => Some(1003),
-                _ => None,
-            },
-            |hwnd, _| match hwnd.as_i64() {
-                104 => Ok(()),
-                105 | 106 => Err(Win32Error::AccessDenied {
-                    action: "SetWindowLongPtrW",
-                    detail: "simulated UIPI access denied".to_string(),
-                }),
-                _ => Ok(()),
-            },
-        )
-        .expect("reconcile_crash_ledger_with must succeed");
-
-        assert_eq!(recovered, 1);
-
-        let remaining = store.load_or_empty().expect("reload retained ledger");
-        let remaining_hwnds: Vec<i64> = remaining.entries.iter().map(|s| s.hwnd).collect();
-        assert_eq!(
-            remaining_hwnds,
-            vec![103, 105],
-            "only unresolved live entries (unresolvable same-PID & failed live restore) must be retained"
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "registry/tests.rs"]
+mod tests;

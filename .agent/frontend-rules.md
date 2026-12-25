@@ -19,7 +19,7 @@
 1. **设计 Token 与 Win11 云母主题单一来源（`src/styles/`）**：
    * 背景透明度（适配 Tauri `window-vibrancy` Mica 云母侧边栏：Tauri 运行时由 `src/main.tsx` 写入 `data-tauri-mica="true"` 放通 `html/body/#root` 透明底色，纯浏览器模式保持实体底色）、卡片表面色、文字层级、主题强调色、细滚动条样式与圆角阴影统一在 `src/styles/globals.css` 语义变量中定义，通过 `data-theme`（`system`/`light`/`dark`）与 `data-accent`（6 组预设强调色）支持随系统或托盘免开设置窗实时切换；
    * **严禁**在业务页面或业务组件中硬编码十六进制色值（用户自定义拾色器预设数据除外）或私造零散动画。
-   * **零依赖多语言国际化（`src/lib/i18n-dictionaries.ts`、`src/lib/i18n-extra-locales.ts` & `src/lib/i18n.ts`）**：设置中心全部页面、侧边栏、弹窗、Store Toast 与业务组件的用户可见文案统一接入 `useI18n()` / `translate(...)`（支持 `zh-CN`、`zh-TW`、`en-US`、`ko-KR`、`de-DE`），具体硬约束见下方「五、多语言国际化（i18n）强制规范」。
+   * **零依赖多语言国际化（`src/locales/*.json`、`src/lib/i18n-dictionaries.ts` & `src/lib/i18n.ts`）**：设置中心全部页面、侧边栏、弹窗、Store Toast 与业务组件的用户可见文案统一接入 `useI18n()` / `translate(...)`（支持 `zh-CN`、`zh-TW`、`en-US`、`ko-KR`、`de-DE`），具体硬约束见下方「五、多语言国际化（i18n）强制规范」。
 2. **覆盖层与微交互动效统一收口**：
    * 弹窗（`Dialog`）、弹出面板（`Popover`，如取色器）、下拉菜单（`Select`）、气泡提示（`Tooltip`，如热键冲突红色预警）统一在 `src/components/ui/` 收口平滑进出场过渡动效，并尊重系统 `prefers-reduced-motion`。
 3. **三层组件严格分工与单向依赖（`@radix-ui/* → components/ui/ → components/business/ → pages/`）**：
@@ -84,7 +84,7 @@
    * 严禁在 `src/pages/`、`src/components/`、`src/stores/`、`src/lib/ipc/` 中硬编码任何面向用户的自然语言字符串；
    * 必须接入 i18n 的范围包括但不限于：页面标题与说明、按钮文字、空态提示、`Badge` 标签、输入 `placeholder`、表单校验报错、Store `Toast` 标题与正文、IPC 兜底错误提示、`Dialog` / `ConfirmDialog` 文案，以及 `aria-label` 等无障碍读屏标签（仅语言选择器中的语种原生名称如“简体中文”“English”除外）。
 2. **唯一词典入口与无环分层**：
-   * 全部语种词典、类型 `SupportedLocale` / `I18nKey`、语言解析 `resolveLocale()` 与纯翻译函数 `translate()` 收口于 `src/lib/i18n-dictionaries.ts`（扩展语种词典置于 `src/lib/i18n-extra-locales.ts`，零外部状态依赖）；
+   * 全部五语种词典统一置于 `src/locales/{zh-CN,zh-TW,en-US,ko-KR,de-DE}.json`，由 `src/lib/i18n-dictionaries.ts` 静态导入并收口类型 `SupportedLocale` / `I18nKey`、语言解析 `resolveLocale()` 与纯翻译函数 `translate()`（零外部状态依赖，禁止回退为分散补丁 `.ts` 文件）；
    * `src/lib/i18n.ts` 绑定 `useConfigStore` 提供 `useI18n()` 与 `getActiveLocale()` 并重导出词典与类型；
    * **禁止循环依赖**：`src/stores/`、`src/lib/ipc/` 与 `src/components/ui/` 如需多语言翻译，只能从 `src/lib/i18n-dictionaries.ts` 导入纯函数 `translate` / `resolveLocale`（`ui/` 与 `ipc/` 通过 `document.documentElement.lang` 读取当前激活语言），严禁反向引入 `useConfigStore` 或 `src/lib/i18n.ts`。
 3. **词典健壮性与插值纪律**：
