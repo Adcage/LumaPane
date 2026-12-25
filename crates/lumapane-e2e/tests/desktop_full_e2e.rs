@@ -2202,3 +2202,496 @@ fn scenario_10_saved_app_profile_auto_apply_untop_all_macro_and_terminate_proces
         ));
     }
 }
+
+fn save_wgc_monitor_crop_png(
+    crop_rect: RectI32,
+    out_path: &std::path::Path,
+) -> Result<(u32, u32, f32, f32, f32, usize), String> {
+    use lumapane_overlay::d3d_pipeline::D3d11Context;
+    use std::time::Instant;
+    use windows::core::{factory, Interface};
+    use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem};
+    use windows::Graphics::DirectX::DirectXPixelFormat;
+    use windows::Win32::Graphics::Direct3D11::{ID3D11Texture2D, D3D11_BOX, D3D11_TEXTURE2D_DESC};
+    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+    use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
+    use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+
+    let d3d = D3d11Context::new().map_err(|e| format!("D3d11Context::new: {e}"))?;
+    let hmon = unsafe {
+        MonitorFromPoint(
+            windows::Win32::Foundation::POINT {
+                x: crop_rect.left.max(0),
+                y: crop_rect.top.max(0),
+            },
+            MONITOR_DEFAULTTOPRIMARY,
+        )
+    };
+    let interop: IGraphicsCaptureItemInterop =
+        factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
+            .map_err(|e| format!("factory<IGraphicsCaptureItemInterop>: {e}"))?;
+    let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(hmon) }
+        .map_err(|e| format!("CreateForMonitor: {e}"))?;
+    let size = item.Size().map_err(|e| format!("item.Size: {e}"))?;
+    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+        d3d.winrt_device(),
+        DirectXPixelFormat::B8G8R8A8UIntNormalized,
+        1,
+        size,
+    )
+    .map_err(|e| format!("CreateFreeThreaded: {e}"))?;
+    let session = pool
+        .CreateCaptureSession(&item)
+        .map_err(|e| format!("CreateCaptureSession: {e}"))?;
+    let _ = session.SetIsBorderRequired(false);
+    let _ = session.SetIsCursorCaptureEnabled(false);
+    session
+        .StartCapture()
+        .map_err(|e| format!("StartCapture: {e}"))?;
+
+    let mut captured_frame = None;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if let Ok(frame) = pool.TryGetNextFrame() {
+            captured_frame = Some(frame);
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let frame = captured_frame.ok_or_else(|| "WGC monitor frame timed out".to_string())?;
+    let surf = frame.Surface().map_err(|e| format!("frame.Surface: {e}"))?;
+    let access: IDirect3DDxgiInterfaceAccess =
+        surf.cast().map_err(|e| format!("cast DXGI access: {e}"))?;
+    let tex: ID3D11Texture2D = unsafe { access.GetInterface() }
+        .map_err(|e| format!("GetInterface<ID3D11Texture2D>: {e}"))?;
+
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    unsafe { tex.GetDesc(&mut desc) };
+    let mon_w = desc.Width as i32;
+    let mon_h = desc.Height as i32;
+    let cl = crop_rect.left.clamp(0, mon_w.saturating_sub(1));
+    let ct = crop_rect.top.clamp(0, mon_h.saturating_sub(1));
+    let cr = crop_rect.right.clamp(cl + 1, mon_w);
+    let cb = crop_rect.bottom.clamp(ct + 1, mon_h);
+    let cw = (cr - cl) as u32;
+    let ch = (cb - ct) as u32;
+
+    let crop_gpu = lumapane_overlay::d3d_pipeline::GpuTextureSurface::new(
+        &d3d,
+        lumapane_overlay::d2d::PixelSize {
+            width: cw,
+            height: ch,
+        },
+    )
+    .map_err(|e| format!("GpuTextureSurface::new: {e}"))?;
+    let src_box = D3D11_BOX {
+        left: cl as u32,
+        top: ct as u32,
+        front: 0,
+        right: cr as u32,
+        bottom: cb as u32,
+        back: 1,
+    };
+    unsafe {
+        d3d.device_context()
+            .CopySubresourceRegion(crop_gpu.texture(), 0, 0, 0, 0, &tex, 0, Some(&src_box));
+    }
+    let bgra = d3d
+        .readback_texture_bgra(crop_gpu.texture())
+        .map_err(|e| format!("readback_texture_bgra: {e}"))?;
+    let _ = frame.Close();
+    let _ = session.Close();
+    let _ = pool.Close();
+
+    let mut rgba = Vec::with_capacity(bgra.len());
+    let mut sum_r = 0.0_f64;
+    let mut sum_g = 0.0_f64;
+    let mut sum_b = 0.0_f64;
+    let mut non_black = 0_usize;
+    for px in bgra.chunks_exact(4) {
+        let (b, g, r) = (px[0], px[1], px[2]);
+        rgba.extend_from_slice(&[r, g, b, 255]);
+        sum_r += f64::from(r);
+        sum_g += f64::from(g);
+        sum_b += f64::from(b);
+        if r > 0 || g > 0 || b > 0 {
+            non_black += 1;
+        }
+    }
+    let n = ((cw * ch) as f64).max(1.0);
+    let file = std::fs::File::create(out_path).map_err(|e| format!("create png: {e}"))?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), cw, ch);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| format!("png header: {e}"))?;
+    writer
+        .write_image_data(&rgba)
+        .map_err(|e| format!("png write: {e}"))?;
+
+    Ok((
+        cw,
+        ch,
+        (sum_r / n) as f32,
+        (sum_g / n) as f32,
+        (sum_b / n) as f32,
+        non_black,
+    ))
+}
+
+unsafe extern "system" fn visual_probe_colorful_bg_wnd_proc(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::{COLORREF, LRESULT};
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect, SetBkMode,
+        SetTextColor, DT_LEFT, DT_NOPREFIX, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DefWindowProcW, DestroyWindow, GetClientRect, PostQuitMessage, WM_APP, WM_ERASEBKGND,
+        WM_NCDESTROY, WM_PAINT,
+    };
+    const WM_PROBE_CLOSE: u32 = WM_APP + 333;
+
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            if !hdc.is_invalid() && !hdc.0.is_null() {
+                let mut rc = windows::Win32::Foundation::RECT::default();
+                let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+                let mid_x = (rc.left + rc.right) / 2;
+
+                // Left half: dark VS Code-style panel (#181C24) with colorful syntax lines
+                let dark_bg = unsafe { CreateSolidBrush(COLORREF(0x0024_1C18)) };
+                let left_rc = windows::Win32::Foundation::RECT {
+                    left: rc.left,
+                    top: rc.top,
+                    right: mid_x,
+                    bottom: rc.bottom,
+                };
+                if !dark_bg.is_invalid() && !dark_bg.0.is_null() {
+                    let _ = unsafe { FillRect(hdc, &left_rc, dark_bg) };
+                    let _ = unsafe { DeleteObject(HGDIOBJ(dark_bg.0)) };
+                }
+
+                // Right half: broad vivid Win11-style color blooms so both luminous glow and
+                // wide Gaussian blur diffusion (0px -> 6px -> 14px -> 32px -> 48px) show clearly.
+                let colors = [
+                    0x00F8_BD38_u32, // #38BDF8 sky blue
+                    0x00F7_55A8_u32, // #A855F7 violet
+                    0x000B_9EF5_u32, // #F59E0B amber
+                    0x005E_3FF4_u32, // #F43F5E coral rose
+                ];
+                let stripe_w = 90;
+                let mut x = mid_x;
+                let mut idx = 0_usize;
+                while x < rc.right {
+                    let stripe_rc = windows::Win32::Foundation::RECT {
+                        left: x,
+                        top: rc.top,
+                        right: (x + stripe_w).min(rc.right),
+                        bottom: rc.bottom,
+                    };
+                    let b = unsafe { CreateSolidBrush(COLORREF(colors[idx % colors.len()])) };
+                    if !b.is_invalid() && !b.0.is_null() {
+                        let _ = unsafe { FillRect(hdc, &stripe_rc, b) };
+                        let _ = unsafe { DeleteObject(HGDIOBJ(b.0)) };
+                    }
+                    idx += 1;
+                    x += stripe_w;
+                }
+
+                // Draw crisp bright code lines on the dark left half to test blur sharpness clearly
+                unsafe {
+                    let _ = SetBkMode(hdc, TRANSPARENT);
+                }
+                let lines: [(&str, u32); 10] = [
+                    ("pub enum WindowFilterKind {", 0x00FF_D27A),
+                    ("    SmartDark,", 0x0099_F6A7),
+                    ("    PaperTint,", 0x0099_F6A7),
+                    ("    Monochrome,", 0x0099_F6A7),
+                    ("    AcrylicBackdrop,", 0x00F8_BD38),
+                    ("}", 0x00FF_D27A),
+                    ("fn sync_acrylic(blur_px: u8) {", 0x00F7_A8F4),
+                    ("    // 0px sharp -> 14px frost", 0x00B8_C4D4),
+                    ("    host_backdrop.set_blur(blur);", 0x00FF_FFFF),
+                    ("}", 0x00F7_A8F4),
+                ];
+                for (i, (line, color)) in lines.iter().enumerate() {
+                    let mut wide: Vec<u16> = line.encode_utf16().collect();
+                    let mut text_rc = windows::Win32::Foundation::RECT {
+                        left: rc.left + 20,
+                        top: rc.top + 28 + (i as i32) * 34,
+                        right: mid_x - 10,
+                        bottom: rc.top + 60 + (i as i32) * 34,
+                    };
+                    unsafe {
+                        let _ = SetTextColor(hdc, COLORREF(*color));
+                        let _ = DrawTextW(hdc, &mut wide, &mut text_rc, DT_LEFT | DT_NOPREFIX);
+                    }
+                }
+            }
+            let _ = unsafe { EndPaint(hwnd, &ps) };
+            LRESULT(0)
+        }
+        WM_PROBE_CLOSE => {
+            let _ = unsafe { DestroyWindow(hwnd) };
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            unsafe { PostQuitMessage(0) };
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[test]
+#[ignore = "Interactive visual verification capturing real desktop PNG screenshots"]
+fn visual_probe_acrylic_blur_and_smart_dark() {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DispatchMessageW, GetMessageW, PostMessageW, RegisterClassW, ShowWindow,
+        TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, SW_SHOWNOACTIVATE, WM_APP, WNDCLASSW,
+        WS_POPUP,
+    };
+    const WM_PROBE_CLOSE: u32 = WM_APP + 333;
+
+    let _suite_lock = DESKTOP_SUITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ensure_per_monitor_v2_dpi();
+
+    let _cursor_guard = CursorRestoreGuard::capture();
+    let (scenario_dir, screenshots_dir) = prepare_scenario_dir("visual-probe-acrylic");
+
+    let mut cfg = isolated_base_config();
+    cfg.hover_toolbar.enabled = false;
+    cfg.general.allow_screen_capture = true;
+    cfg.filters.acrylic_opacity_percent = 55;
+    cfg.filters.acrylic_blur_radius = 0;
+    cfg.filters.acrylic_tone = lumapane_core::AcrylicTone::FrostedLight;
+
+    let bg_bounds = RectI32::new(720, 220, 1440, 680);
+    let fg_bounds = RectI32::new(830, 280, 1330, 620);
+
+    // Spawn a vibrant split dark-code + colorful-stripes topmost background window on its own thread.
+    let (bg_tx, bg_rx) = std::sync::mpsc::sync_channel::<HwndId>(1);
+    let bg_thread = thread::spawn(move || {
+        ensure_per_monitor_v2_dpi();
+        let cls: Vec<u16> = "LumaPaneVisualProbeBg\0".encode_utf16().collect();
+        let hinst = unsafe {
+            let m = windows::Win32::System::LibraryLoader::GetModuleHandleW(windows::core::PCWSTR::null()).unwrap();
+            windows::Win32::Foundation::HINSTANCE(m.0)
+        };
+        let wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(visual_probe_colorful_bg_wnd_proc),
+            hInstance: hinst,
+            lpszClassName: windows::core::PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        unsafe { let _ = RegisterClassW(&wc); }
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST,
+                windows::core::PCWSTR(cls.as_ptr()),
+                windows::core::PCWSTR::null(),
+                WS_POPUP,
+                bg_bounds.left,
+                bg_bounds.top,
+                bg_bounds.width(),
+                bg_bounds.height(),
+                HWND::default(),
+                None,
+                hinst,
+                None,
+            )
+            .expect("create colorful bg window")
+        };
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = InvalidateRect(hwnd, None, BOOL(1));
+            let _ = UpdateWindow(hwnd);
+        }
+        let _ = bg_tx.send(lumapane_win32::id_from_hwnd(hwnd));
+        let mut msg = MSG::default();
+        while unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0) }.0 > 0 {
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    });
+    let bg_hwnd_id = bg_rx.recv().expect("bg hwnd");
+    let bg_raw = lumapane_win32::hwnd_from_id(bg_hwnd_id);
+
+    let target_fg = TargetProcessGuard::spawn(TargetSpawnSpec {
+        title: "LumaPane-VisualProbe-Foreground".to_string(),
+        bounds: fg_bounds,
+        state_file: scenario_dir.join("fg.json"),
+        pattern: TargetPatternMode::Standard,
+    })
+    .expect("spawn foreground target");
+
+    unsafe {
+        let _ = SetWindowPos(
+            target_fg.raw_hwnd(),
+            windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST,
+            fg_bounds.left,
+            fg_bounds.top,
+            fg_bounds.width(),
+            fg_bounds.height(),
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+    sleep_pumping(Duration::from_millis(200));
+
+    let hwnd_fg = target_fg.hwnd();
+    let capture_rect = expand_rect_clamped(bg_bounds, 8);
+
+    let harness = ScopedKernelSession::acquire(cfg.clone());
+
+    harness
+        .kernel()
+        .act_on_window(
+            hwnd_fg,
+            WindowAction::SetWindowFilter(WindowFilterToggleKind::Acrylic, true),
+        )
+        .expect("enable Acrylic");
+
+    let backdrop_hwnd = wait_until(Duration::from_secs(3), Duration::from_millis(40), || {
+        harness
+            .eval_overlay(move |mgr, _, _| mgr.acrylic().backdrop_hwnd_for(hwnd_fg))
+            .filter(|&bh| is_window_visible(bh))
+    })
+    .expect("backdrop visible");
+
+    unsafe {
+        let _ = SetWindowPos(
+            bg_raw,
+            lumapane_win32::hwnd_from_id(backdrop_hwnd),
+            0,
+            0,
+            0,
+            0,
+            windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                | SWP_NOACTIVATE,
+        );
+    }
+
+    let cases: [(&str, lumapane_core::AcrylicTone, u8, u8); 10] = [
+        ("verify-01-acrylic-blur0.png", lumapane_core::AcrylicTone::FrostedLight, 0, 58),
+        ("verify-02-acrylic-blur6.png", lumapane_core::AcrylicTone::FrostedLight, 6, 58),
+        ("verify-03-acrylic-blur14.png", lumapane_core::AcrylicTone::FrostedLight, 14, 58),
+        ("verify-04-acrylic-blur32.png", lumapane_core::AcrylicTone::FrostedLight, 32, 58),
+        ("verify-05-acrylic-blur48.png", lumapane_core::AcrylicTone::FrostedLight, 48, 58),
+        ("verify-06-acrylic-aurora.png", lumapane_core::AcrylicTone::AuroraBlue, 14, 62),
+        ("verify-07-acrylic-dark.png", lumapane_core::AcrylicTone::FrostedDark, 14, 62),
+        ("verify-liquid-01-blur0.png", lumapane_core::AcrylicTone::LiquidGlass, 0, 48),
+        ("verify-liquid-02-blur8.png", lumapane_core::AcrylicTone::LiquidGlass, 8, 52),
+        ("verify-liquid-03-blur14.png", lumapane_core::AcrylicTone::LiquidGlass, 14, 56),
+    ];
+
+    for (file_name, tone, blur_px, opacity_pct) in cases {
+        let mut next_cfg = cfg.clone();
+        next_cfg.filters.acrylic_tone = tone;
+        next_cfg.filters.acrylic_blur_radius = blur_px;
+        next_cfg.filters.acrylic_opacity_percent = opacity_pct;
+        harness
+            .kernel()
+            .update_config(Arc::new(next_cfg))
+            .expect("update_config");
+        sleep_pumping(Duration::from_millis(320));
+        let path = screenshots_dir.join(file_name);
+        let stats = save_wgc_monitor_crop_png(capture_rect, &path);
+        log_e2e_line(&format!(
+            "[VisualProbe-Live] {file_name}: stats={stats:?} -> {}",
+            path.display()
+        ));
+    }
+
+    // Restore foreground Acrylic and drop `target_fg` (which is HWND_TOPMOST) before spawning
+    // `target_dark` so it doesn't occlude the SmartDark window.
+    let _ = harness
+        .kernel()
+        .act_on_window(hwnd_fg, WindowAction::Restore);
+    drop(target_fg);
+    unsafe {
+        let _ = PostMessageW(bg_raw, WM_PROBE_CLOSE, WPARAM(0), LPARAM(0));
+    }
+    let _ = bg_thread.join();
+    sleep_pumping(Duration::from_millis(120));
+
+    let dark_bounds = RectI32::new(780, 240, 1420, 660);
+    let target_dark = TargetProcessGuard::spawn(TargetSpawnSpec {
+        title: "LumaPane-VisualProbe-SmartDark".to_string(),
+        bounds: dark_bounds,
+        state_file: scenario_dir.join("smart_dark.json"),
+        pattern: TargetPatternMode::Standard,
+    })
+    .expect("spawn SmartDark target");
+    let hwnd_dark = target_dark.hwnd();
+    harness
+        .kernel()
+        .act_on_window(hwnd_dark, WindowAction::SetTopmost(true))
+        .expect("SetTopmost(true) on SmartDark target");
+    sleep_pumping(Duration::from_millis(220));
+    let dark_ext = get_extended_frame_bounds(hwnd_dark).unwrap_or(dark_bounds);
+    let dark_before_path = screenshots_dir.join("verify-08a-smartdark-before.png");
+    let before_stats = save_wgc_monitor_crop_png(dark_ext, &dark_before_path);
+    log_e2e_line(&format!(
+        "[VisualProbe-Live] verify-08a-smartdark-before.png: stats={before_stats:?} -> {}",
+        dark_before_path.display()
+    ));
+
+    harness
+        .kernel()
+        .act_on_window(hwnd_dark, WindowAction::SetDark(true))
+        .expect("SetDark(true)");
+    let _filter_hwnd = wait_until(Duration::from_secs(3), Duration::from_millis(40), || {
+        let fh = harness.eval_overlay(move |mgr, _, _| {
+            mgr.filters()
+                .and_then(|f| f.filter_overlay_hwnd_for(hwnd_dark))
+        })?;
+        is_window_visible(fh).then_some(fh)
+    })
+    .expect("FilterOverlay visible");
+
+    let dark_after_path = screenshots_dir.join("verify-08b-smartdark-after.png");
+    let dark_capture = wait_until(Duration::from_secs(4), Duration::from_millis(120), || {
+        unsafe {
+            let _ = InvalidateRect(target_dark.raw_hwnd(), None, BOOL(1));
+            let _ = UpdateWindow(target_dark.raw_hwnd());
+        }
+        sleep_pumping(Duration::from_millis(90));
+        let img = CapturedDesktopImage::capture_screen_rect(dark_ext).ok()?;
+        let center = RectI32::new(
+            dark_ext.left + 40,
+            dark_ext.top + 80,
+            dark_ext.left + 220,
+            dark_ext.top + 200,
+        );
+        let stats = img.sample_sub_rect(center).ok()?;
+        (stats.avg_luma_255 < 95.0).then_some((img, stats))
+    })
+    .expect("SmartDark overlay rendered dark frame");
+    dark_capture
+        .0
+        .save_png(&dark_after_path)
+        .expect("save verify-08b-smartdark-after.png");
+    log_e2e_line(&format!(
+        "[VisualProbe-Live] verify-08b-smartdark-after.png: center={:?} -> {}",
+        dark_capture.1,
+        dark_after_path.display()
+    ));
+
+    let _ = harness
+        .kernel()
+        .act_on_window(hwnd_dark, WindowAction::Restore);
+}
