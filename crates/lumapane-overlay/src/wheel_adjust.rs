@@ -352,10 +352,8 @@ impl WheelAdjustOverlay {
                 LayeredInputEvent::MouseDown {
                     button: OverlayMouseButton::Left | OverlayMouseButton::Right,
                     ..
-                } => {
-                    if config.wheel_adjust.trigger_mode == WheelTriggerMode::Toggle {
-                        should_dismiss = true;
-                    }
+                } if config.wheel_adjust.trigger_mode == WheelTriggerMode::Toggle => {
+                    should_dismiss = true;
                 }
                 _ => {}
             }
