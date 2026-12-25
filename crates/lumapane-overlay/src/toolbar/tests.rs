@@ -4,7 +4,6 @@ use lumapane_core::{
 use lumapane_win32::{SystemAppearance, BASE_DPI};
 
 use super::layout::*;
-use super::probe::*;
 use super::render_capsule::*;
 use super::render_subpanel::*;
 use super::types::*;
