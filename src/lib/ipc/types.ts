@@ -53,7 +53,7 @@ export interface WindowShaderEffects {
 
 export type PaperPreset = 'kindle' | 'sage' | 'amber';
 
-export type AcrylicTone = 'frostedLight' | 'auroraBlue' | 'frostedDark' | 'warmAmber';
+export type AcrylicTone = 'frostedLight' | 'liquidGlass' | 'auroraBlue' | 'frostedDark' | 'warmAmber';
 
 export type SpotlightScope = 'window' | 'desktop';
 
@@ -78,6 +78,8 @@ export const DIMMER_LEVEL_MIN = 5;
 export const DIMMER_LEVEL_MAX = 65;
 export const ACRYLIC_OPACITY_MIN_PERCENT = 35;
 export const ACRYLIC_OPACITY_MAX_PERCENT = 95;
+export const ACRYLIC_BLUR_RADIUS_MIN_PX = 0;
+export const ACRYLIC_BLUR_RADIUS_MAX_PX = 48;
 
 export const SPOTLIGHT_DIM_OPACITY_MIN_PERCENT = 20;
 export const SPOTLIGHT_DIM_OPACITY_MAX_PERCENT = 88;
@@ -230,6 +232,7 @@ export interface FiltersConfig {
   dimmerLevel: number;
   acrylicTone: AcrylicTone;
   acrylicOpacityPercent: number;
+  acrylicBlurRadius: number;
 }
 
 export interface SpotlightConfig {
@@ -622,6 +625,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     dimmerLevel: 32,
     acrylicTone: 'frostedLight',
     acrylicOpacityPercent: 78,
+    acrylicBlurRadius: 14,
   },
   spotlight: {
     defaultScope: 'window',

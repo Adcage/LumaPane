@@ -29,6 +29,8 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import {
+  ACRYLIC_BLUR_RADIUS_MAX_PX,
+  ACRYLIC_BLUR_RADIUS_MIN_PX,
   ACRYLIC_OPACITY_MAX_PERCENT,
   ACRYLIC_OPACITY_MIN_PERCENT,
   DIMMER_LEVEL_MAX,
@@ -89,6 +91,11 @@ const ACRYLIC_TONE_OPTIONS: ReadonlyArray<{
     value: 'frostedLight',
     titleKey: 'filters.acrylicToneFrostedLightTitle',
     descKey: 'filters.acrylicToneFrostedLightDesc',
+  },
+  {
+    value: 'liquidGlass',
+    titleKey: 'filters.acrylicToneLiquidGlassTitle',
+    descKey: 'filters.acrylicToneLiquidGlassDesc',
   },
   {
     value: 'auroraBlue',
@@ -233,14 +240,17 @@ export function FiltersFocusPage({ requestedTab }: FiltersFocusPageProps) {
 
   // Acrylic preview palette
   const acrylicOpacityFactor = filters.acrylicOpacityPercent / 100;
+  const isLiquidGlass = filters.acrylicTone === 'liquidGlass';
   const acrylicSurface =
     filters.acrylicTone === 'frostedLight'
       ? { bg: `rgba(255,255,255,${(acrylicOpacityFactor * 0.78).toFixed(2)})`, fg: '#111827' }
-      : filters.acrylicTone === 'auroraBlue'
-        ? { bg: `rgba(186,230,253,${(acrylicOpacityFactor * 0.52).toFixed(2)})`, fg: '#0c4a6e' }
-        : filters.acrylicTone === 'warmAmber'
-          ? { bg: `rgba(254,243,199,${(acrylicOpacityFactor * 0.56).toFixed(2)})`, fg: '#451a03' }
-          : { bg: `rgba(24,24,30,${(acrylicOpacityFactor * 0.8).toFixed(2)})`, fg: '#f8fafc' };
+      : filters.acrylicTone === 'liquidGlass'
+        ? { bg: `rgba(244,250,255,${(acrylicOpacityFactor * 0.34).toFixed(2)})`, fg: '#ffffff' }
+        : filters.acrylicTone === 'auroraBlue'
+          ? { bg: `rgba(186,230,253,${(acrylicOpacityFactor * 0.52).toFixed(2)})`, fg: '#0c4a6e' }
+          : filters.acrylicTone === 'warmAmber'
+            ? { bg: `rgba(254,243,199,${(acrylicOpacityFactor * 0.56).toFixed(2)})`, fg: '#451a03' }
+            : { bg: `rgba(24,24,30,${(acrylicOpacityFactor * 0.8).toFixed(2)})`, fg: '#f8fafc' };
 
   // Spotlight preview mask
   const dimAlpha = (spotlight.dimOpacityPercent / 100).toFixed(2);
@@ -673,7 +683,12 @@ export function FiltersFocusPage({ requestedTab }: FiltersFocusPageProps) {
           <StickyPreviewStage
             title={t('filters.acrylicPreviewTitle')}
             testId="filters-acrylic-preview"
-            badge={<Badge variant="default">{filters.acrylicOpacityPercent}%</Badge>}
+            badge={
+              <div className="flex items-center gap-1.5">
+                <Badge variant="secondary">{filters.acrylicBlurRadius} px</Badge>
+                <Badge variant="default">{filters.acrylicOpacityPercent}%</Badge>
+              </div>
+            }
           >
             <div className="space-y-2.5">
               <div
@@ -688,8 +703,21 @@ export function FiltersFocusPage({ requestedTab }: FiltersFocusPageProps) {
                   style={{
                     backgroundColor: acrylicSurface.bg,
                     color: acrylicSurface.fg,
+                    backdropFilter: isLiquidGlass
+                      ? `blur(${Math.round(filters.acrylicBlurRadius * 0.75)}px) saturate(175%) brightness(1.06)`
+                      : `blur(${filters.acrylicBlurRadius}px) saturate(140%)`,
+                    backgroundImage: isLiquidGlass
+                      ? 'linear-gradient(135deg, rgba(255,255,255,0.34) 0%, rgba(165,232,255,0.08) 38%, rgba(255,255,255,0.02) 60%, rgba(255,196,225,0.16) 100%)'
+                      : undefined,
+                    boxShadow: isLiquidGlass
+                      ? 'inset 1.5px 1.5px 0 rgba(255,255,255,0.88), inset -1.5px -1.5px 0 rgba(255,255,255,0.62), inset 0 0 12px rgba(186,238,255,0.28), 0 10px 28px rgba(15,23,42,0.35)'
+                      : undefined,
+                    borderColor: isLiquidGlass ? 'rgba(255,255,255,0.62)' : undefined,
                   }}
-                  className="flex h-24 w-4/5 max-w-md flex-col justify-between rounded-lg border border-white/30 p-3 shadow-lg backdrop-blur-lg transition-all duration-150"
+                  className={cn(
+                    'flex h-24 w-4/5 max-w-md flex-col justify-between border p-3 shadow-lg transition-all duration-150',
+                    isLiquidGlass ? 'rounded-2xl' : 'rounded-lg border-white/30',
+                  )}
                 >
                   <span className="text-xs font-bold">{t('filters.acrylicPreviewWinTitle')}</span>
                   <span className="text-[11px] opacity-90">
@@ -746,6 +774,30 @@ export function FiltersFocusPage({ requestedTab }: FiltersFocusPageProps) {
                 })}
               </div>
             </SettingCard>
+
+            <SettingCard
+              title={t('filters.acrylicBlurRadiusTitle')}
+              description={t('filters.acrylicBlurRadiusDesc')}
+              icon={<Sparkles className="h-4 w-4" />}
+              badge={<Badge variant="secondary">{filters.acrylicBlurRadius} px</Badge>}
+              control={
+                <div className="w-44">
+                  <Slider
+                    min={ACRYLIC_BLUR_RADIUS_MIN_PX}
+                    max={ACRYLIC_BLUR_RADIUS_MAX_PX}
+                    step={1}
+                    value={[filters.acrylicBlurRadius]}
+                    aria-label={t('filters.acrylicBlurRadiusTitle')}
+                    data-testid="filters-acrylic-blur-slider"
+                    onValueChange={([acrylicBlurRadius]) => {
+                      if (typeof acrylicBlurRadius === 'number') {
+                        updateFilters({ acrylicBlurRadius });
+                      }
+                    }}
+                  />
+                </div>
+              }
+            />
 
             <SettingCard
               title={t('filters.acrylicOpacityTitle')}

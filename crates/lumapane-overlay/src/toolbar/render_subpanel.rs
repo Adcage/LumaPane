@@ -1,9 +1,10 @@
 use lumapane_core::{
     RectI32,
-    SpotlightScope, SpotlightShape, ACRYLIC_OPACITY_MAX_PERCENT,
-    ACRYLIC_OPACITY_MIN_PERCENT, OPACITY_MAX_PERCENT, OPACITY_MIN_PERCENT, PAPER_WARMTH_MAX,
-    PAPER_WARMTH_MIN, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX, SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
-    SPOTLIGHT_DIM_OPACITY_MAX_PERCENT, SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
+    SpotlightScope, SpotlightShape, ACRYLIC_BLUR_RADIUS_MAX_PX, ACRYLIC_BLUR_RADIUS_MIN_PX,
+    ACRYLIC_OPACITY_MAX_PERCENT, ACRYLIC_OPACITY_MIN_PERCENT, OPACITY_MAX_PERCENT,
+    OPACITY_MIN_PERCENT, PAPER_WARMTH_MAX, PAPER_WARMTH_MIN, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX,
+    SPOTLIGHT_CIRCLE_RADIUS_MIN_PX, SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+    SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
 };
 use lumapane_win32::{
     scale_dip_to_px, scale_dip_to_px_f32, Win32Result,
@@ -190,6 +191,9 @@ pub(super) fn draw_subpanel_frame(
             slider_label_client,
             slider_value_client,
             track_client,
+            blur_label_client,
+            blur_value_client,
+            blur_track_client,
             ..
         } => {
             let shader_inactive_muted = state.acrylic_active;
@@ -328,6 +332,36 @@ pub(super) fn draw_subpanel_frame(
                 rt,
                 *track_client,
                 slider_ratio,
+                layout.dpi,
+                &track_bg_brush,
+                &track_fill_brush,
+                &thumb_brush,
+                &border_brush,
+            );
+
+            let blur_px = state
+                .acrylic_blur_radius
+                .clamp(ACRYLIC_BLUR_RADIUS_MIN_PX, ACRYLIC_BLUR_RADIUS_MAX_PX);
+            let blur_ratio = f32::from(blur_px - ACRYLIC_BLUR_RADIUS_MIN_PX)
+                / f32::from(ACRYLIC_BLUR_RADIUS_MAX_PX - ACRYLIC_BLUR_RADIUS_MIN_PX);
+            draw_text_line(
+                rt,
+                "窗后模糊",
+                label_format,
+                to_d2d_rect(*blur_label_client),
+                &muted_brush,
+            );
+            draw_text_line(
+                rt,
+                &format!("{blur_px}px"),
+                value_format,
+                to_d2d_rect(*blur_value_client),
+                &fg_brush,
+            );
+            draw_slider_control(
+                rt,
+                *blur_track_client,
+                blur_ratio,
                 layout.dpi,
                 &track_bg_brush,
                 &track_fill_brush,

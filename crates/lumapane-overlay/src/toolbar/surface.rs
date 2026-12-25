@@ -166,6 +166,7 @@ impl HoverToolbarOverlay {
             acrylic_active: state.acrylic_active,
             paper_warmth: state.paper_warmth,
             acrylic_opacity_percent: state.acrylic_opacity_percent,
+            acrylic_blur_radius: state.acrylic_blur_radius,
             spotlight_scope: state.spotlight_scope,
             spotlight_shape: state.spotlight_shape,
             spotlight_circle_radius_px: state.spotlight_circle_radius_px,

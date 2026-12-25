@@ -1,10 +1,11 @@
 use lumapane_core::{
     parse_hex_rgb, AppConfig, HoverToolbarConfig, HwndId, RectI32,
     SpotlightScope, SpotlightShape, ToolbarButtonId, ToolbarTheme, ToolbarTriggerMode,
-    WindowAction, WindowShaderEffects, ACRYLIC_OPACITY_MAX_PERCENT,
-    ACRYLIC_OPACITY_MIN_PERCENT, PAPER_WARMTH_MAX,
-    PAPER_WARMTH_MIN, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX, SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
-    SPOTLIGHT_DIM_OPACITY_MAX_PERCENT, SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
+    WindowAction, WindowShaderEffects, ACRYLIC_BLUR_RADIUS_MAX_PX, ACRYLIC_BLUR_RADIUS_MIN_PX,
+    ACRYLIC_OPACITY_MAX_PERCENT, ACRYLIC_OPACITY_MIN_PERCENT, DEFAULT_ACRYLIC_BLUR_RADIUS_PX,
+    PAPER_WARMTH_MAX, PAPER_WARMTH_MIN, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX,
+    SPOTLIGHT_CIRCLE_RADIUS_MIN_PX, SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+    SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
 };
 use lumapane_win32::{
     alpha_to_percent, query_system_appearance_cached, SystemAppearance,
@@ -101,6 +102,8 @@ pub enum ToolbarCommand {
     SetPaperWarmth(u8),
     /// Updates global true-acrylic host opacity percentage (`35..=95`).
     SetAcrylicOpacity(u8),
+    /// Updates global true-acrylic behind-window Gaussian blur radius (`0..=48` px).
+    SetAcrylicBlurRadius(u8),
     /// Updates global Focus Spotlight scope (`Window` / `Desktop`).
     SetSpotlightScope(SpotlightScope),
     /// Updates global Focus Spotlight shape (`Circle` / `ReadingRuler` / `WindowCutout`).
@@ -202,6 +205,8 @@ pub struct OverlayFeatureFlags {
     pub paper_warmth_override: Option<u8>,
     /// Live override for `filters.acrylic_opacity_percent` before host config roundtrip completes.
     pub acrylic_opacity_override: Option<u8>,
+    /// Live override for `filters.acrylic_blur_radius` before host config roundtrip completes.
+    pub acrylic_blur_radius_override: Option<u8>,
     /// Live override for `spotlight.default_scope` before host config roundtrip completes.
     pub spotlight_scope_override: Option<SpotlightScope>,
     /// Live override for `spotlight.default_shape` before host config roundtrip completes.
@@ -239,6 +244,8 @@ pub struct ToolbarTargetState {
     pub paper_warmth: u8,
     /// Current `filters.acrylic_opacity_percent` (`35..=95`).
     pub acrylic_opacity_percent: u8,
+    /// Current `filters.acrylic_blur_radius` (`0..=48` px).
+    pub acrylic_blur_radius: u8,
     /// Current `spotlight.default_scope`.
     pub spotlight_scope: SpotlightScope,
     /// Current `spotlight.default_shape`.
@@ -264,6 +271,7 @@ impl Default for ToolbarTargetState {
             pip_hide_original: true,
             paper_warmth: 40,
             acrylic_opacity_percent: 78,
+            acrylic_blur_radius: DEFAULT_ACRYLIC_BLUR_RADIUS_PX,
             spotlight_scope: SpotlightScope::Window,
             spotlight_shape: SpotlightShape::Circle,
             spotlight_circle_radius_px: 150,
@@ -312,6 +320,10 @@ impl ToolbarTargetState {
             .acrylic_opacity_override
             .unwrap_or(config.filters.acrylic_opacity_percent)
             .clamp(ACRYLIC_OPACITY_MIN_PERCENT, ACRYLIC_OPACITY_MAX_PERCENT);
+        let acrylic_blur_radius = overlays
+            .acrylic_blur_radius_override
+            .unwrap_or(config.filters.acrylic_blur_radius)
+            .clamp(ACRYLIC_BLUR_RADIUS_MIN_PX, ACRYLIC_BLUR_RADIUS_MAX_PX);
         let spotlight_scope = overlays
             .spotlight_scope_override
             .unwrap_or(config.spotlight.default_scope);
@@ -346,6 +358,7 @@ impl ToolbarTargetState {
             pip_hide_original,
             paper_warmth,
             acrylic_opacity_percent,
+            acrylic_blur_radius,
             spotlight_scope,
             spotlight_shape,
             spotlight_circle_radius_px,
@@ -416,6 +429,7 @@ pub(super) enum SliderDragKind {
     Opacity,
     PaperWarmth,
     AcrylicOpacity,
+    AcrylicBlurRadius,
     SpotlightRadius,
     SpotlightDimOpacity,
 }
@@ -444,6 +458,10 @@ pub(super) enum SubPanelControls {
         slider_value_client: RectI32,
         slider_hit_client: RectI32,
         track_client: RectI32,
+        blur_label_client: RectI32,
+        blur_value_client: RectI32,
+        blur_hit_client: RectI32,
+        blur_track_client: RectI32,
     },
     Spotlight {
         scope_window_chip: RectI32,
@@ -509,17 +527,22 @@ impl SubPanelLayout {
             SubPanelControls::Filters {
                 slider_hit_client,
                 track_client,
+                blur_hit_client,
+                blur_track_client,
                 ..
             } => {
-                if !slider_hit_client.contains_point(x, y) {
-                    return None;
-                }
-                let kind = if state.acrylic_active {
-                    SliderDragKind::AcrylicOpacity
+                if slider_hit_client.contains_point(x, y) {
+                    let kind = if state.acrylic_active {
+                        SliderDragKind::AcrylicOpacity
+                    } else {
+                        SliderDragKind::PaperWarmth
+                    };
+                    Some((kind, *track_client))
+                } else if blur_hit_client.contains_point(x, y) {
+                    Some((SliderDragKind::AcrylicBlurRadius, *blur_track_client))
                 } else {
-                    SliderDragKind::PaperWarmth
-                };
-                Some((kind, *track_client))
+                    None
+                }
             }
             SubPanelControls::Spotlight {
                 radius_hit_client,
@@ -549,6 +572,12 @@ impl SubPanelLayout {
                 SubPanelControls::Filters { track_client, .. },
                 SliderDragKind::PaperWarmth | SliderDragKind::AcrylicOpacity,
             ) => Some(*track_client),
+            (
+                SubPanelControls::Filters {
+                    blur_track_client, ..
+                },
+                SliderDragKind::AcrylicBlurRadius,
+            ) => Some(*blur_track_client),
             (
                 SubPanelControls::Spotlight {
                     radius_track_client, ..
@@ -774,6 +803,7 @@ pub(super) struct SubPanelCacheKey {
     pub(super) acrylic_active: bool,
     pub(super) paper_warmth: u8,
     pub(super) acrylic_opacity_percent: u8,
+    pub(super) acrylic_blur_radius: u8,
     pub(super) spotlight_scope: SpotlightScope,
     pub(super) spotlight_shape: SpotlightShape,
     pub(super) spotlight_circle_radius_px: u32,

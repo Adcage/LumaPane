@@ -109,6 +109,7 @@ use crate::d2d::{PixelSize, PremultipliedDibSurface};
             pip_hide_original: true,
             paper_warmth: 40,
             acrylic_opacity_percent: 78,
+            acrylic_blur_radius: 14,
             spotlight_scope: SpotlightScope::Window,
             spotlight_shape: SpotlightShape::Circle,
             spotlight_circle_radius_px: 150,

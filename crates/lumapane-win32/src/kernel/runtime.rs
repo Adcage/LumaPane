@@ -4,7 +4,8 @@ use std::time::Instant;
 
 use lumapane_core::{
     AppConfig, CompiledAppRules, HotkeyModifiers, HwndId, KernelCommand,
-    ManagedWindowProfileSnapshot, OverlayConfigMutation, ACRYLIC_OPACITY_MAX_PERCENT, ACRYLIC_OPACITY_MIN_PERCENT,
+    ManagedWindowProfileSnapshot, OverlayConfigMutation, ACRYLIC_BLUR_RADIUS_MAX_PX,
+    ACRYLIC_BLUR_RADIUS_MIN_PX, ACRYLIC_OPACITY_MAX_PERCENT, ACRYLIC_OPACITY_MIN_PERCENT,
     DIMMER_LEVEL_MAX, DIMMER_LEVEL_MIN, PAPER_WARMTH_MAX, PAPER_WARMTH_MIN, SPOTLIGHT_BAND_HEIGHT_MAX_PX,
     SPOTLIGHT_BAND_HEIGHT_MIN_PX, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX, SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
     SPOTLIGHT_DIM_OPACITY_MAX_PERCENT, SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
@@ -356,6 +357,12 @@ impl KernelRuntime {
                                     );
                                     updated.filters.acrylic_opacity_percent = clamped;
                                     acrylic_opacity_changed = Some(clamped);
+                                }
+                                OverlayConfigMutation::SetAcrylicBlurRadius(radius) => {
+                                    updated.filters.acrylic_blur_radius = radius.clamp(
+                                        ACRYLIC_BLUR_RADIUS_MIN_PX,
+                                        ACRYLIC_BLUR_RADIUS_MAX_PX,
+                                    );
                                 }
                             }
                         }

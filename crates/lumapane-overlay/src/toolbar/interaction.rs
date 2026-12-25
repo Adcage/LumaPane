@@ -1,10 +1,11 @@
 use lumapane_core::{
     AppConfig, HwndId, RectI32,
     SpotlightScope, SpotlightShape, ToolbarButtonId,
-    WindowAction, WindowFilterToggleKind, WindowShaderEffects, ACRYLIC_OPACITY_MAX_PERCENT,
-    ACRYLIC_OPACITY_MIN_PERCENT, PAPER_WARMTH_MAX,
-    PAPER_WARMTH_MIN, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX, SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
-    SPOTLIGHT_DIM_OPACITY_MAX_PERCENT, SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
+    WindowAction, WindowFilterToggleKind, WindowShaderEffects, ACRYLIC_BLUR_RADIUS_MAX_PX,
+    ACRYLIC_BLUR_RADIUS_MIN_PX, ACRYLIC_OPACITY_MAX_PERCENT, ACRYLIC_OPACITY_MIN_PERCENT,
+    PAPER_WARMTH_MAX, PAPER_WARMTH_MIN, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX,
+    SPOTLIGHT_CIRCLE_RADIUS_MIN_PX, SPOTLIGHT_DIM_OPACITY_MAX_PERCENT,
+    SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
 };
 use lumapane_win32::{
     get_dpi_for_hwnd, get_extended_frame_bounds, is_window_maximized, percent_to_alpha,
@@ -1065,6 +1066,20 @@ impl HoverToolbarOverlay {
                     self.last_drag_u8 = Some(opacity);
                     live_state.acrylic_opacity_percent = opacity;
                     commands.push(ToolbarCommand::SetAcrylicOpacity(opacity));
+                }
+            }
+            SliderDragKind::AcrylicBlurRadius => {
+                let radius = map_x_to_u8_range(
+                    client_x,
+                    track_rect.left,
+                    track_rect.right,
+                    ACRYLIC_BLUR_RADIUS_MIN_PX,
+                    ACRYLIC_BLUR_RADIUS_MAX_PX,
+                );
+                if force_emit || self.last_drag_u8 != Some(radius) {
+                    self.last_drag_u8 = Some(radius);
+                    live_state.acrylic_blur_radius = radius;
+                    commands.push(ToolbarCommand::SetAcrylicBlurRadius(radius));
                 }
             }
             SliderDragKind::SpotlightRadius => {

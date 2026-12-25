@@ -19,9 +19,10 @@ use std::collections::HashMap;
 use lumapane_core::{
     AppConfig, BatchMacroAction, CompiledAppRules, CoreError, GpuAdapterInfo, HwndId, KernelStats,
     ManagedWindowProfileSnapshot, OverlayConfigMutation, WheelAdjustTarget, WheelPrecision,
-    WindowAction, WindowFilterToggleKind, WindowShaderEffects, ACRYLIC_OPACITY_MAX_PERCENT,
-    ACRYLIC_OPACITY_MIN_PERCENT, OPACITY_MAX_PERCENT, OPACITY_MIN_PERCENT, PAPER_WARMTH_MAX,
-    PAPER_WARMTH_MIN, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX, SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
+    WindowAction, WindowFilterToggleKind, WindowShaderEffects, ACRYLIC_BLUR_RADIUS_MAX_PX,
+    ACRYLIC_BLUR_RADIUS_MIN_PX, ACRYLIC_OPACITY_MAX_PERCENT, ACRYLIC_OPACITY_MIN_PERCENT,
+    OPACITY_MAX_PERCENT, OPACITY_MIN_PERCENT, PAPER_WARMTH_MAX, PAPER_WARMTH_MIN,
+    SPOTLIGHT_CIRCLE_RADIUS_MAX_PX, SPOTLIGHT_CIRCLE_RADIUS_MIN_PX,
     SPOTLIGHT_DIM_OPACITY_MAX_PERCENT, SPOTLIGHT_DIM_OPACITY_MIN_PERCENT,
 };
 use lumapane_win32::{
@@ -482,6 +483,7 @@ fn compute_feature_flags_from_parts(
         pip_hide_original_override: pip.hide_original_override(),
         paper_warmth_override,
         acrylic_opacity_override: acrylic.opacity_override(),
+        acrylic_blur_radius_override: acrylic.blur_radius_override(),
         spotlight_scope_override: spotlight.scope_override(),
         spotlight_shape_override: spotlight.shape_override(),
         spotlight_radius_override: spotlight.radius_override(),
@@ -921,6 +923,15 @@ impl OverlayController for OverlayManager {
                             let _ = self.acrylic.set_opacity_override(Some(clamped), registry);
                             self.pending_config_mutations
                                 .push(OverlayConfigMutation::SetAcrylicOpacity(clamped));
+                        }
+                        ToolbarCommand::SetAcrylicBlurRadius(radius) => {
+                            let clamped = radius
+                                .clamp(ACRYLIC_BLUR_RADIUS_MIN_PX, ACRYLIC_BLUR_RADIUS_MAX_PX);
+                            let _ = self
+                                .acrylic
+                                .set_blur_radius_override(Some(clamped), config, registry);
+                            self.pending_config_mutations
+                                .push(OverlayConfigMutation::SetAcrylicBlurRadius(clamped));
                         }
                         ToolbarCommand::SetSpotlightScope(scope) => {
                             let target_hwnd = self.toolbar.active_target_hwnd();

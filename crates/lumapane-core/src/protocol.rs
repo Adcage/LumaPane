@@ -155,6 +155,8 @@ pub enum OverlayConfigMutation {
     SetDimmerLevel(u8),
     /// Updates `filters.acrylic_opacity_percent` (`35..=95`).
     SetAcrylicOpacity(u8),
+    /// Updates `filters.acrylic_blur_radius` (`0..=48` px).
+    SetAcrylicBlurRadius(u8),
 }
 
 /// Desktop-wide batch macro operations.

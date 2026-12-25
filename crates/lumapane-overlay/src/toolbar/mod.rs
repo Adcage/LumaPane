@@ -526,6 +526,7 @@ impl HoverToolbarOverlay {
                             && prev.acrylic_active == live_state.acrylic_active
                             && prev.paper_warmth == live_state.paper_warmth
                             && prev.acrylic_opacity_percent == live_state.acrylic_opacity_percent
+                            && prev.acrylic_blur_radius == live_state.acrylic_blur_radius
                             && prev.spotlight_scope == live_state.spotlight_scope
                             && prev.spotlight_shape == live_state.spotlight_shape
                             && prev.spotlight_circle_radius_px == live_state.spotlight_circle_radius_px

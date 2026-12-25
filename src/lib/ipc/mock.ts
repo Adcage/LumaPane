@@ -1,4 +1,6 @@
 import {
+  ACRYLIC_BLUR_RADIUS_MAX_PX,
+  ACRYLIC_BLUR_RADIUS_MIN_PX,
   ACRYLIC_OPACITY_MAX_PERCENT,
   ACRYLIC_OPACITY_MIN_PERCENT,
   CURRENT_SCHEMA_VERSION,
@@ -596,6 +598,7 @@ const REQUIRED_CONFIG_SECTIONS = [
 const VALID_PAPER_PRESETS: readonly PaperPreset[] = ['kindle', 'sage', 'amber'];
 const VALID_ACRYLIC_TONES: readonly AcrylicTone[] = [
   'frostedLight',
+  'liquidGlass',
   'auroraBlue',
   'frostedDark',
   'warmAmber',
@@ -773,6 +776,12 @@ function validateAndClampConfig(rawConfig: unknown): AppConfig {
     DEFAULT_APP_CONFIG.filters.acrylicOpacityPercent,
     ACRYLIC_OPACITY_MIN_PERCENT,
     ACRYLIC_OPACITY_MAX_PERCENT,
+  );
+  next.filters.acrylicBlurRadius = clampInteger(
+    next.filters.acrylicBlurRadius,
+    DEFAULT_APP_CONFIG.filters.acrylicBlurRadius,
+    ACRYLIC_BLUR_RADIUS_MIN_PX,
+    ACRYLIC_BLUR_RADIUS_MAX_PX,
   );
 
   if (!VALID_SPOTLIGHT_SCOPES.includes(next.spotlight.defaultScope)) {

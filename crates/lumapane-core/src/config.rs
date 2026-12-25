@@ -379,6 +379,13 @@ pub const ACRYLIC_OPACITY_MIN_PERCENT: u8 = 35;
 /// Maximum allowed true-acrylic host opacity percentage (`95`).
 pub const ACRYLIC_OPACITY_MAX_PERCENT: u8 = 95;
 
+/// Minimum allowed true-acrylic behind-window Gaussian blur radius in pixels (`0`).
+pub const ACRYLIC_BLUR_RADIUS_MIN_PX: u8 = 0;
+/// Maximum allowed true-acrylic behind-window Gaussian blur radius in pixels (`48`).
+pub const ACRYLIC_BLUR_RADIUS_MAX_PX: u8 = 48;
+/// Default true-acrylic behind-window Gaussian blur radius in pixels (`14`).
+pub const DEFAULT_ACRYLIC_BLUR_RADIUS_PX: u8 = 14;
+
 /// Minimum allowed spotlight dim overlay opacity percentage (`20`).
 pub const SPOTLIGHT_DIM_OPACITY_MIN_PERCENT: u8 = 20;
 /// Maximum allowed spotlight dim overlay opacity percentage (`88`).
@@ -479,6 +486,7 @@ pub enum PaperPreset {
 pub enum AcrylicTone {
     #[default]
     FrostedLight,
+    LiquidGlass,
     AuroraBlue,
     FrostedDark,
     WarmAmber,
@@ -499,6 +507,7 @@ pub struct FiltersConfig {
     pub dimmer_level: u8,
     pub acrylic_tone: AcrylicTone,
     pub acrylic_opacity_percent: u8,
+    pub acrylic_blur_radius: u8,
 }
 
 impl Default for FiltersConfig {
@@ -520,6 +529,7 @@ impl Default for FiltersConfig {
             dimmer_level: 32,
             acrylic_tone: AcrylicTone::FrostedLight,
             acrylic_opacity_percent: 78,
+            acrylic_blur_radius: DEFAULT_ACRYLIC_BLUR_RADIUS_PX,
         }
     }
 }
@@ -1141,6 +1151,10 @@ impl AppConfig {
             .filters
             .acrylic_opacity_percent
             .clamp(ACRYLIC_OPACITY_MIN_PERCENT, ACRYLIC_OPACITY_MAX_PERCENT);
+        self.filters.acrylic_blur_radius = self
+            .filters
+            .acrylic_blur_radius
+            .clamp(ACRYLIC_BLUR_RADIUS_MIN_PX, ACRYLIC_BLUR_RADIUS_MAX_PX);
 
         // Spotlight bounds
         self.spotlight.dim_opacity_percent = self

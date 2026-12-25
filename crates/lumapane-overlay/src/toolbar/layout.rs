@@ -238,7 +238,7 @@ pub(super) fn compute_subpanel_layout(
         }
         ToolbarSubPanelKind::Filters => {
             let w = scale_dip_to_px(228.0, dpi).max(140);
-            let h = scale_dip_to_px(156.0, dpi).max(110);
+            let h = scale_dip_to_px(194.0, dpi).max(142);
             let pad_x = scale_dip_to_px(10.0, dpi);
             let gap_x = scale_dip_to_px(6.0, dpi);
             let chip_w = ((w - pad_x * 2 - gap_x).max(40)) / 2;
@@ -261,15 +261,15 @@ pub(super) fn compute_subpanel_layout(
                 scale_dip_to_px(12.0, dpi),
                 slider_label_top,
                 w / 2 + scale_dip_to_px(20.0, dpi),
-                slider_label_top.saturating_add(scale_dip_to_px(18.0, dpi)),
+                slider_label_top.saturating_add(scale_dip_to_px(16.0, dpi)),
             );
             let slider_value_client = RectI32::new(
                 w / 2,
                 slider_label_top,
                 w.saturating_sub(scale_dip_to_px(12.0, dpi)),
-                slider_label_top.saturating_add(scale_dip_to_px(18.0, dpi)),
+                slider_label_top.saturating_add(scale_dip_to_px(16.0, dpi)),
             );
-            let track_top = slider_label_top.saturating_add(scale_dip_to_px(24.0, dpi));
+            let track_top = slider_label_top.saturating_add(scale_dip_to_px(22.0, dpi));
             let track_client = RectI32::new(
                 scale_dip_to_px(16.0, dpi),
                 track_top,
@@ -278,7 +278,34 @@ pub(super) fn compute_subpanel_layout(
             );
             let slider_hit_client = RectI32::new(
                 scale_dip_to_px(10.0, dpi),
-                slider_label_top.saturating_add(scale_dip_to_px(14.0, dpi)),
+                slider_label_top.saturating_add(scale_dip_to_px(12.0, dpi)),
+                w.saturating_sub(scale_dip_to_px(10.0, dpi)),
+                track_top.saturating_add(scale_dip_to_px(14.0, dpi)),
+            );
+
+            let blur_label_top = track_top.saturating_add(scale_dip_to_px(14.0, dpi));
+            let blur_label_client = RectI32::new(
+                scale_dip_to_px(12.0, dpi),
+                blur_label_top,
+                w / 2 + scale_dip_to_px(20.0, dpi),
+                blur_label_top.saturating_add(scale_dip_to_px(16.0, dpi)),
+            );
+            let blur_value_client = RectI32::new(
+                w / 2,
+                blur_label_top,
+                w.saturating_sub(scale_dip_to_px(12.0, dpi)),
+                blur_label_top.saturating_add(scale_dip_to_px(16.0, dpi)),
+            );
+            let blur_track_top = blur_label_top.saturating_add(scale_dip_to_px(22.0, dpi));
+            let blur_track_client = RectI32::new(
+                scale_dip_to_px(16.0, dpi),
+                blur_track_top,
+                w.saturating_sub(scale_dip_to_px(16.0, dpi)),
+                blur_track_top.saturating_add(scale_dip_to_px(6.0, dpi)),
+            );
+            let blur_hit_client = RectI32::new(
+                scale_dip_to_px(10.0, dpi),
+                blur_label_top.saturating_add(scale_dip_to_px(12.0, dpi)),
                 w.saturating_sub(scale_dip_to_px(10.0, dpi)),
                 h.saturating_sub(scale_dip_to_px(4.0, dpi)),
             );
@@ -295,6 +322,10 @@ pub(super) fn compute_subpanel_layout(
                     slider_value_client,
                     slider_hit_client,
                     track_client,
+                    blur_label_client,
+                    blur_value_client,
+                    blur_hit_client,
+                    blur_track_client,
                 },
             )
         }

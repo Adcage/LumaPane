@@ -303,6 +303,16 @@ impl ThreadedTargetWindow {
         style: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE,
         wnd_proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
     ) -> Self {
+        Self::spawn_with_ex_style(title, bounds, style, WINDOW_EX_STYLE(0), wnd_proc)
+    }
+
+    fn spawn_with_ex_style(
+        title: &str,
+        bounds: RectI32,
+        style: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE,
+        ex_style: WINDOW_EX_STYLE,
+        wnd_proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+    ) -> Self {
         ensure_dpi_aware();
         let title_owned = title.to_string();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<HwndId>(1);
@@ -332,7 +342,7 @@ impl ThreadedTargetWindow {
 
                 let hwnd = unsafe {
                     CreateWindowExW(
-                        WINDOW_EX_STYLE(0),
+                        ex_style,
                         PCWSTR(class_wide.as_ptr()),
                         PCWSTR(title_wide.as_ptr()),
                         style,
@@ -1988,4 +1998,474 @@ fn smart_dark_hlsl_cleartype_subpixel_text_and_yellow_cell_glare_regression() {
             "[{label}] dark text inside yellow cell must remain dark and readable, got luma={yellow_text_luma:.4} ({yellow_text:?})"
         );
     }
+}
+
+#[test]
+fn acrylic_backdrop_uses_non_layered_dwm_surface_and_switches_tones_cleanly() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ensure_dpi_aware();
+
+    let temp_dir = TempDirGuard::new("acrylic_dwm_surface_check");
+    let mut registry =
+        WindowStateRegistry::new(temp_dir.ledger_store()).expect("WindowStateRegistry::new");
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let mut acrylic_mgr = AcrylicBackdropManager::new();
+    let mut config = AppConfig::default();
+
+    let target = ThreadedTargetWindow::spawn(
+        "Acrylic NonLayered Verification Target",
+        RectI32::new(200, 180, 620, 460),
+    );
+
+    assert!(
+        acrylic_mgr
+            .set_acrylic(&mut d2d, target.id(), true, &config, &mut registry)
+            .expect("enable AcrylicBackdrop")
+    );
+    let backdrop_hwnd = acrylic_mgr
+        .backdrop_hwnd_for(target.id())
+        .expect("backdrop hwnd");
+    let backdrop_ex = unsafe { GetWindowLongPtrW(hwnd_from_id(backdrop_hwnd), GWL_EXSTYLE) } as u32;
+
+    assert_eq!(
+        backdrop_ex & WS_EX_LAYERED.0,
+        0,
+        "LumaPane.AcrylicBackdrop must NOT use WS_EX_LAYERED/UpdateLayeredWindow so DWM Acrylic blur composes live"
+    );
+    assert_ne!(
+        backdrop_ex & windows::Win32::UI::WindowsAndMessaging::WS_EX_TRANSPARENT.0,
+        0
+    );
+    assert_ne!(
+        backdrop_ex & windows::Win32::UI::WindowsAndMessaging::WS_EX_NOACTIVATE.0,
+        0
+    );
+    assert_ne!(
+        backdrop_ex & windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW.0,
+        0
+    );
+
+    assert_eq!(
+        acrylic_mgr.is_composition_acrylic_active_for(target.id()),
+        Some(true),
+        "Windows.UI.Composition HostBackdropBrush + GaussianBlur must activate on Win10/11"
+    );
+    let initial_redraws = acrylic_mgr
+        .redraw_count_for(target.id())
+        .expect("initial redraw count");
+    assert!(initial_redraws >= 1);
+
+    // Pure sync with unchanged geometry, blur radius, & tone must not redundantly rebuild brush.
+    acrylic_mgr
+        .sync_window(&mut d2d, target.id(), &config, &registry)
+        .expect("idempotent sync_window");
+    assert_eq!(acrylic_mgr.redraw_count_for(target.id()), Some(initial_redraws));
+
+    // Switching AcrylicBlurRadius across 0px (clear glass), 8px (native light frost), and
+    // 32px (incremental GaussianBlur) must refresh Composition visuals cleanly.
+    for (radius, expected_redraws) in [
+        (0_u8, initial_redraws + 1),
+        (8_u8, initial_redraws + 2),
+        (32_u8, initial_redraws + 3),
+    ] {
+        config.filters.acrylic_blur_radius = radius;
+        acrylic_mgr
+            .on_config_updated(&mut d2d, &config, &mut registry)
+            .expect("switch acrylic_blur_radius");
+        assert_eq!(
+            acrylic_mgr.redraw_count_for(target.id()),
+            Some(expected_redraws)
+        );
+        assert_eq!(
+            acrylic_mgr.is_composition_acrylic_active_for(target.id()),
+            Some(true)
+        );
+    }
+    let after_32_blur = initial_redraws + 3;
+
+    // Switching AcrylicTone must refresh the backdrop composition tint cleanly.
+    config.filters.acrylic_tone = lumapane_core::AcrylicTone::AuroraBlue;
+    acrylic_mgr
+        .on_config_updated(&mut d2d, &config, &mut registry)
+        .expect("switch to AuroraBlue");
+    let after_blue = acrylic_mgr
+        .redraw_count_for(target.id())
+        .expect("redraw count after AuroraBlue");
+    assert_eq!(after_blue, after_32_blur + 1);
+
+    config.filters.acrylic_tone = lumapane_core::AcrylicTone::FrostedDark;
+    acrylic_mgr
+        .on_config_updated(&mut d2d, &config, &mut registry)
+        .expect("switch to FrostedDark");
+    assert_eq!(
+        acrylic_mgr.redraw_count_for(target.id()),
+        Some(after_blue + 1)
+    );
+    assert!(
+        acrylic_mgr.liquid_rim_hwnd_for(target.id()).is_none(),
+        "Non-LiquidGlass tone must not spawn LumaPane.AcrylicLiquidRim"
+    );
+
+    // Switching to LiquidGlass spawns the click-through Direct2D specular bevel rim above target,
+    // caches its DIB across pure sync/move ticks, and destroys it immediately when switching away.
+    config.filters.acrylic_tone = lumapane_core::AcrylicTone::LiquidGlass;
+    acrylic_mgr
+        .on_config_updated(&mut d2d, &config, &mut registry)
+        .expect("switch to LiquidGlass");
+    let rim_hwnd = acrylic_mgr
+        .liquid_rim_hwnd_for(target.id())
+        .expect("LiquidGlass must spawn LumaPane.AcrylicLiquidRim");
+    assert!(is_valid_window(rim_hwnd));
+    assert_eq!(
+        acrylic_mgr.liquid_rim_redraw_count_for(target.id()),
+        Some(1),
+        "LiquidGlass specular rim must render once on creation"
+    );
+    acrylic_mgr
+        .sync_window(&mut d2d, target.id(), &config, &registry)
+        .expect("steady-state sync_window must hit rim cache");
+    assert_eq!(
+        acrylic_mgr.liquid_rim_redraw_count_for(target.id()),
+        Some(1),
+        "Steady-state sync must skip Direct2D rim redraw"
+    );
+
+    config.filters.acrylic_tone = lumapane_core::AcrylicTone::FrostedLight;
+    acrylic_mgr
+        .on_config_updated(&mut d2d, &config, &mut registry)
+        .expect("switch back to FrostedLight");
+    assert!(acrylic_mgr.liquid_rim_hwnd_for(target.id()).is_none());
+    assert!(!is_valid_window(rim_hwnd));
+
+    acrylic_mgr.shutdown_all(&mut registry);
+    assert!(!is_valid_window(backdrop_hwnd));
+    assert!(registry.is_empty());
+}
+
+unsafe extern "system" fn striped_bg_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            if !hdc.is_invalid() && !hdc.0.is_null() {
+                let mut rc = RECT::default();
+                let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+                // Alternating 8px high-contrast vertical crimson (#FF2040) and cyan (#00E5FF) stripes
+                let red_brush = unsafe { CreateSolidBrush(COLORREF(0x0040_20FF)) };
+                let cyan_brush = unsafe { CreateSolidBrush(COLORREF(0x00FF_E500)) };
+                let mut x = rc.left;
+                let mut toggle = false;
+                while x < rc.right {
+                    let stripe = RECT {
+                        left: x,
+                        top: rc.top,
+                        right: (x + 8).min(rc.right),
+                        bottom: rc.bottom,
+                    };
+                    let brush = if toggle { cyan_brush } else { red_brush };
+                    if !brush.is_invalid() && !brush.0.is_null() {
+                        let _ = unsafe { FillRect(hdc, &stripe, brush) };
+                    }
+                    toggle = !toggle;
+                    x += 8;
+                }
+                if !red_brush.is_invalid() && !red_brush.0.is_null() {
+                    let _ = unsafe { DeleteObject(HGDIOBJ(red_brush.0)) };
+                }
+                if !cyan_brush.is_invalid() && !cyan_brush.0.is_null() {
+                    let _ = unsafe { DeleteObject(HGDIOBJ(cyan_brush.0)) };
+                }
+            }
+            let _ = unsafe { EndPaint(hwnd, &ps) };
+            LRESULT(0)
+        }
+        WM_TEST_DESTROY => {
+            let _ = unsafe { DestroyWindow(hwnd) };
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            unsafe {
+                PostQuitMessage(0);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+fn capture_desktop_region_bgra(rect: RectI32) -> Option<Vec<u8>> {
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, GetDC, ReleaseDC, SelectObject,
+        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+    };
+
+    let w = rect.width();
+    let h = rect.height();
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+
+    let screen_dc = unsafe { GetDC(HWND::default()) };
+    if screen_dc.is_invalid() || screen_dc.0.is_null() {
+        return None;
+    }
+    let mem_dc = unsafe { CreateCompatibleDC(screen_dc) };
+    if mem_dc.is_invalid() || mem_dc.0.is_null() {
+        let _ = unsafe { ReleaseDC(HWND::default(), screen_dc) };
+        return None;
+    }
+
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+    let dib = unsafe { CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) }.ok();
+    let out = if let (Some(hbm), false) = (dib, bits.is_null()) {
+        let old = unsafe { SelectObject(mem_dc, HGDIOBJ(hbm.0)) };
+        let ok = unsafe {
+            BitBlt(
+                mem_dc,
+                0,
+                0,
+                w,
+                h,
+                screen_dc,
+                rect.left,
+                rect.top,
+                SRCCOPY,
+            )
+        }
+        .is_ok();
+        let bytes = if ok {
+            let len = (w as usize) * (h as usize) * 4;
+            Some(unsafe { std::slice::from_raw_parts(bits.cast::<u8>(), len) }.to_vec())
+        } else {
+            None
+        };
+        let _ = unsafe { SelectObject(mem_dc, old) };
+        let _ = unsafe { DeleteObject(HGDIOBJ(hbm.0)) };
+        bytes
+    } else {
+        None
+    };
+
+    let _ = unsafe { DeleteDC(mem_dc) };
+    let _ = unsafe { ReleaseDC(HWND::default(), screen_dc) };
+    out
+}
+
+fn measure_stripe_red_contrast_and_luma(bgra: &[u8], w: u32, h: u32) -> (f32, f32, f32, f32) {
+    let mut diff_sum = 0.0_f64;
+    let mut diff_cnt = 0_usize;
+    let mut luma_sum = 0.0_f64;
+    let mut r_sum = 0.0_f64;
+    let mut b_sum = 0.0_f64;
+    let mut px_cnt = 0_usize;
+
+    for y in 0..h {
+        for x in 0..w {
+            let px = pixel_bgra(bgra, w, x, y);
+            luma_sum += f64::from(srgb_luminance(px));
+            r_sum += f64::from(px[2]);
+            b_sum += f64::from(px[0]);
+            px_cnt += 1;
+            if x + 8 < w {
+                let px2 = pixel_bgra(bgra, w, x + 8, y);
+                diff_sum += f64::from((i32::from(px[2]) - i32::from(px2[2])).abs());
+                diff_cnt += 1;
+            }
+        }
+    }
+    let avg_diff = if diff_cnt == 0 {
+        0.0
+    } else {
+        (diff_sum / diff_cnt as f64) as f32
+    };
+    let avg_luma = if px_cnt == 0 {
+        0.0
+    } else {
+        (luma_sum / px_cnt as f64) as f32
+    };
+    let avg_r = if px_cnt == 0 {
+        0.0
+    } else {
+        (r_sum / px_cnt as f64) as f32
+    };
+    let avg_b = if px_cnt == 0 {
+        0.0
+    } else {
+        (b_sum / px_cnt as f64) as f32
+    };
+    (avg_diff, avg_luma, avg_r, avg_b)
+}
+
+#[test]
+fn acrylic_backdrop_live_dwm_gaussian_blur_pixel_verification() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ensure_dpi_aware();
+
+    // Spawn a topmost striped colorful background window directly with WS_EX_TOPMOST.
+    let bg_rect = RectI32::new(420, 220, 820, 500);
+    let bg_win = ThreadedTargetWindow::spawn_with_ex_style(
+        "Acrylic Striped Background",
+        bg_rect,
+        WS_POPUP,
+        WS_EX_TOPMOST,
+        striped_bg_wnd_proc,
+    );
+    thread::sleep(Duration::from_millis(140));
+    let sample_rect = RectI32::new(
+        bg_rect.left + 80,
+        bg_rect.top + 80,
+        bg_rect.right - 80,
+        bg_rect.bottom - 80,
+    );
+    let sw = sample_rect.width() as u32;
+    let sh = sample_rect.height() as u32;
+
+    let Some(base_bytes) = capture_desktop_region_bgra(sample_rect) else {
+        return;
+    };
+    let (base_contrast, base_luma, base_r, base_b) =
+        measure_stripe_red_contrast_and_luma(&base_bytes, sw, sh);
+    if base_contrast < 100.0 {
+        return;
+    }
+
+    let temp_dir = TempDirGuard::new("acrylic_live_dwm_blur");
+    let mut registry =
+        WindowStateRegistry::new(temp_dir.ledger_store()).expect("WindowStateRegistry::new");
+    let mut d2d = D2dContext::new().expect("D2dContext::new");
+    let mut acrylic_mgr = AcrylicBackdropManager::new();
+    let mut config = AppConfig::default();
+    config.filters.acrylic_opacity_percent = 35;
+    config.filters.acrylic_tone = lumapane_core::AcrylicTone::FrostedLight;
+    config.filters.acrylic_blur_radius = 0;
+
+    let target = ThreadedTargetWindow::spawn_with_ex_style(
+        "Acrylic Live Blur Target",
+        bg_rect,
+        WS_POPUP,
+        WS_EX_TOPMOST,
+        multi_region_target_wnd_proc,
+    );
+    thread::sleep(Duration::from_millis(100));
+
+    acrylic_mgr
+        .set_acrylic(&mut d2d, target.id(), true, &config, &mut registry)
+        .expect("enable AcrylicBackdrop for live DWM blur check");
+    // Ensure Z-order is target -> backdrop -> bg_win, and pump the STA thread message loop so
+    // Windows.UI.Composition DispatcherQueue commits its visual tree immediately.
+    if let Some(bh) = acrylic_mgr.backdrop_hwnd_for(target.id()) {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                bg_win.raw(),
+                hwnd_from_id(bh),
+                0,
+                0,
+                0,
+                0,
+                windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+            );
+        }
+    }
+    let pump_sleep = |ms: u64| {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(ms) {
+            pump_thread_messages();
+            thread::sleep(Duration::from_millis(12));
+        }
+    };
+    pump_sleep(220);
+
+    let blur0_bytes = capture_desktop_region_bgra(sample_rect).expect("capture blur=0 region");
+    let (b0_contrast, b0_luma, b0_r, b0_b) =
+        measure_stripe_red_contrast_and_luma(&blur0_bytes, sw, sh);
+
+    config.filters.acrylic_blur_radius = 6;
+    acrylic_mgr
+        .on_config_updated(&mut d2d, &config, &mut registry)
+        .expect("switch to blur=6px");
+    pump_sleep(220);
+    let b6_bytes = capture_desktop_region_bgra(sample_rect).expect("capture blur=6px region");
+    let (b6_contrast, b6_luma, b6_r, b6_b) =
+        measure_stripe_red_contrast_and_luma(&b6_bytes, sw, sh);
+
+    config.filters.acrylic_blur_radius = 14;
+    acrylic_mgr
+        .on_config_updated(&mut d2d, &config, &mut registry)
+        .expect("switch to blur=14px");
+    pump_sleep(220);
+    let light_bytes =
+        capture_desktop_region_bgra(sample_rect).expect("capture FrostedLight 14px region");
+    let (light_contrast, light_luma, light_r, light_b) =
+        measure_stripe_red_contrast_and_luma(&light_bytes, sw, sh);
+
+    config.filters.acrylic_blur_radius = 36;
+    acrylic_mgr
+        .on_config_updated(&mut d2d, &config, &mut registry)
+        .expect("switch to blur=36px");
+    pump_sleep(220);
+    let b36_bytes = capture_desktop_region_bgra(sample_rect).expect("capture blur=36px region");
+    let (b36_contrast, b36_luma, b36_r, b36_b) =
+        measure_stripe_red_contrast_and_luma(&b36_bytes, sw, sh);
+
+    config.filters.acrylic_tone = lumapane_core::AcrylicTone::FrostedDark;
+    config.filters.acrylic_blur_radius = 14;
+    acrylic_mgr
+        .on_config_updated(&mut d2d, &config, &mut registry)
+        .expect("switch to FrostedDark");
+    pump_sleep(220);
+
+    let dark_bytes = capture_desktop_region_bgra(sample_rect).expect("capture FrostedDark region");
+    let (dark_contrast, dark_luma, dark_r, dark_b) =
+        measure_stripe_red_contrast_and_luma(&dark_bytes, sw, sh);
+
+    acrylic_mgr.shutdown_all(&mut registry);
+
+    // Proof of genuine monotonic adjustable blur (0px -> 6px -> 14px -> 36px):
+    // 0px clear glass preserves high-frequency stripe contrast, 6px lightly softens it,
+    // 14px frosted glass softens further, and 36px collapses high-frequency stripes completely.
+    assert!(
+        b0_contrast > b6_contrast * 1.15 && b6_contrast > light_contrast * 1.15 && light_contrast >= b36_contrast,
+        "Acrylic blur must monotonically soften from 0px -> 6px -> 14px -> 36px! blur0=(c={b0_contrast:.1}, l={b0_luma:.3}, R={b0_r:.1}, B={b0_b:.1}) vs blur6=(c={b6_contrast:.1}, l={b6_luma:.3}, R={b6_r:.1}, B={b6_b:.1}) vs blur14=(c={light_contrast:.1}, l={light_luma:.3}, R={light_r:.1}, B={light_b:.1}) vs blur36=(c={b36_contrast:.1}, l={b36_luma:.3}, R={b36_r:.1}, B={b36_b:.1})"
+    );
+
+    // Proof of genuine DWM Gaussian blur:
+    // Without DWM blur (unblurred 35% white target + flat tint over 8px crimson/cyan stripes),
+    // horizontal 8px red-channel contrast remains > 100. Real DWM Acrylic Gaussian blur smears
+    // 8px stripes smoothly so contrast collapses dramatically while still transmitting color/light.
+    assert!(
+        light_contrast < base_contrast * 0.25,
+        "FrostedLight AcrylicBackdrop must genuinely DWM-blur 8px stripes! base=(contrast={base_contrast:.1}, luma={base_luma:.3}, R={base_r:.1}, B={base_b:.1}) vs light=(contrast={light_contrast:.1}, luma={light_luma:.3}, R={light_r:.1}, B={light_b:.1})"
+    );
+    assert!(
+        dark_contrast < base_contrast * 0.25,
+        "FrostedDark AcrylicBackdrop must genuinely DWM-blur 8px stripes! dark=(contrast={dark_contrast:.1}, luma={dark_luma:.3}, R={dark_r:.1}, B={dark_b:.1})"
+    );
+    assert!(
+        light_luma > dark_luma + 0.05,
+        "FrostedLight must be measurably brighter than FrostedDark: light_luma={light_luma:.3} vs dark_luma={dark_luma:.3} (light R={light_r:.1}/B={light_b:.1}, dark R={dark_r:.1}/B={dark_b:.1})"
+    );
 }

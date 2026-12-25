@@ -488,6 +488,15 @@ fn apply_json_patch_deep_merges_and_validates_without_mutating_original() {
     assert_eq!(patched.filters.paper_warmth, PAPER_WARMTH_MAX);
     assert_eq!(patched.filters.acrylic_tone, AcrylicTone::WarmAmber);
     assert_eq!(patched.filters.acrylic_opacity_percent, ACRYLIC_OPACITY_MIN_PERCENT);
+
+    let liquid_patched = patched
+        .apply_json_patch(&json!({
+            "filters": {
+                "acrylicTone": "liquidGlass"
+            }
+        }))
+        .expect("liquidGlass acrylic tone patch should succeed");
+    assert_eq!(liquid_patched.filters.acrylic_tone, AcrylicTone::LiquidGlass);
     assert_eq!(patched.spotlight.default_scope, SpotlightScope::Desktop);
     assert_eq!(patched.spotlight.default_shape, SpotlightShape::ReadingRuler);
     assert_eq!(patched.spotlight.circle_radius_px, SPOTLIGHT_CIRCLE_RADIUS_MAX_PX);

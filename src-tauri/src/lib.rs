@@ -374,6 +374,9 @@ pub fn run() {
                     OverlayConfigMutation::SetAcrylicOpacity(p) => {
                         json!({ "filters": { "acrylicOpacityPercent": p } })
                     }
+                    OverlayConfigMutation::SetAcrylicBlurRadius(r) => {
+                        json!({ "filters": { "acrylicBlurRadius": r } })
+                    }
                 };
                 match coordinator.patch_with_hooks(
                     &patch,

@@ -1822,7 +1822,37 @@ fn scenario_09_d3d11_composable_filters_acrylic_backdrop_and_spotlight_e2e() {
         .save_png(&paper_shot)
         .expect("save 09b-paper-eink-shader.png");
 
-    // 4. Switch to True Acrylic (exclusive with shader filters) + stack Focus Spotlight simultaneously!
+    // 4. Switch to True Acrylic (exclusive with shader filters) over a vivid colorful background
+    //    window so we can capture and verify real live DWM Gaussian blur + luminous glass tones!
+    let bg_bounds = RectI32::new(
+        (ext_a.left - 48).max(work.left),
+        (ext_a.top - 36).max(work.top),
+        (ext_a.right + 48).min(work.right),
+        (ext_a.bottom + 36).min(work.bottom),
+    );
+    let target_bg = TargetProcessGuard::spawn(TargetSpawnSpec {
+        title: "LumaPaneE2E-S09-ColorfulBackdrop".to_string(),
+        bounds: bg_bounds,
+        state_file: scenario_dir.join("target_bg.json"),
+        pattern: TargetPatternMode::Standard,
+    })
+    .expect("spawn colorful background target");
+    sleep_pumping(Duration::from_millis(120));
+    unsafe {
+        let _ = SetWindowPos(
+            target_bg.raw_hwnd(),
+            target_a.raw_hwnd(),
+            0,
+            0,
+            0,
+            0,
+            windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                | SWP_NOACTIVATE,
+        );
+    }
+    sleep_pumping(Duration::from_millis(120));
+
     harness
         .kernel()
         .act_on_window(
@@ -1858,6 +1888,52 @@ fn scenario_09_d3d11_composable_filters_acrylic_backdrop_and_spotlight_e2e() {
         is_window_ordered_behind(hwnd_a, backdrop_hwnd),
         "LumaPane.AcrylicBackdrop must sit strictly behind target window"
     );
+    sleep_pumping(Duration::from_millis(180));
+
+    let acrylic_capture_rect = expand_rect_clamped(ext_a, 44);
+    let acrylic_light_shot = screenshots_dir.join("09c-acrylic-frosted-light.png");
+    let acrylic_light_img = CapturedDesktopImage::capture_screen_rect(acrylic_capture_rect)
+        .expect("capture 09c-acrylic-frosted-light.png");
+    acrylic_light_img
+        .save_png(&acrylic_light_shot)
+        .expect("save 09c-acrylic-frosted-light.png");
+
+    // Capture AuroraBlue and FrostedDark at 62% opacity to showcase luminous frosted glass transmission.
+    let mut cfg_aurora = cfg.clone();
+    cfg_aurora.filters.acrylic_tone = lumapane_core::AcrylicTone::AuroraBlue;
+    cfg_aurora.filters.acrylic_opacity_percent = 62;
+    harness
+        .kernel()
+        .update_config(Arc::new(cfg_aurora.clone()))
+        .expect("update_config AuroraBlue");
+    sleep_pumping(Duration::from_millis(220));
+    let acrylic_aurora_shot = screenshots_dir.join("09d-acrylic-aurora-blue.png");
+    let acrylic_aurora_img = CapturedDesktopImage::capture_screen_rect(acrylic_capture_rect)
+        .expect("capture 09d-acrylic-aurora-blue.png");
+    acrylic_aurora_img
+        .save_png(&acrylic_aurora_shot)
+        .expect("save 09d-acrylic-aurora-blue.png");
+
+    let mut cfg_dark_glass = cfg_aurora;
+    cfg_dark_glass.filters.acrylic_tone = lumapane_core::AcrylicTone::FrostedDark;
+    harness
+        .kernel()
+        .update_config(Arc::new(cfg_dark_glass))
+        .expect("update_config FrostedDark");
+    sleep_pumping(Duration::from_millis(220));
+    let acrylic_dark_shot = screenshots_dir.join("09e-acrylic-frosted-dark.png");
+    let acrylic_dark_img = CapturedDesktopImage::capture_screen_rect(acrylic_capture_rect)
+        .expect("capture 09e-acrylic-frosted-dark.png");
+    acrylic_dark_img
+        .save_png(&acrylic_dark_shot)
+        .expect("save 09e-acrylic-frosted-dark.png");
+
+    // Restore original config before Spotlight assertion.
+    harness
+        .kernel()
+        .update_config(Arc::new(cfg.clone()))
+        .expect("restore baseline config");
+    drop(target_bg);
 
     // Stack Focus Spotlight on top of Acrylic cleanly.
     harness
@@ -1888,14 +1964,17 @@ fn scenario_09_d3d11_composable_filters_acrylic_backdrop_and_spotlight_e2e() {
         .expect("Restore target A");
 
     log_e2e_line(&format!(
-        "Scenario 9: SmartDark white luma {:.1}->{:.1}, Paper+EInk white R={:.1}/B={:.1}, crimson chroma={:.1}; Acrylic backdrop={backdrop_hwnd} behind {hwnd_a}; Spotlight={spot_hwnd} -> {}, {}",
+        "Scenario 9: SmartDark white luma {:.1}->{:.1}, Paper+EInk white R={:.1}/B={:.1}, crimson chroma={:.1}; Acrylic backdrop={backdrop_hwnd} behind {hwnd_a}; Spotlight={spot_hwnd} -> {}, {}, {}, {}, {}",
         base_white.avg_luma_255,
         dark_white.avg_luma_255,
         paper_white.avg_r,
         paper_white.avg_b,
         paper_crimson.avg_chroma_255,
         dark_shot.display(),
-        paper_shot.display()
+        paper_shot.display(),
+        acrylic_light_shot.display(),
+        acrylic_aurora_shot.display(),
+        acrylic_dark_shot.display(),
     ));
 }
 
