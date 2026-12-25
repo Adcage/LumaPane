@@ -27,8 +27,7 @@ use crate::registry::{
     WindowStateRegistry,
 };
 use crate::window::{
-    is_valid_window, is_window_fullscreen,
-    is_window_visible,
+    is_screenshot_capture_window, is_valid_window, is_window_fullscreen, is_window_visible,
 };
 
 use super::pump::{query_cursor_pos, set_win32_timer_state, PendingKernelEvent};
@@ -394,6 +393,15 @@ impl KernelRuntime {
 
         match notification.event {
             EVENT_SYSTEM_FOREGROUND => {
+                if self.config.general.allow_screen_capture && is_screenshot_capture_window(hwnd) {
+                    trace!(
+                        module = MODULE_NAME,
+                        action = "ignore_screenshot_foreground",
+                        hwnd = hwnd.as_i64(),
+                        "Preserved active overlays while screenshot capture overlay is foreground"
+                    );
+                    return;
+                }
                 let fullscreen_active =
                     self.config.general.pause_in_fullscreen && is_window_fullscreen(hwnd);
                 let fg_hwnd = if self.is_window_allowed_by_rules(hwnd) {

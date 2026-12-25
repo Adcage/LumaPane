@@ -71,7 +71,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LoadCursorW, RegisterClassW, SetWindowDisplayAffinity, SetWindowPos, GWL_EXSTYLE, GW_HWNDPREV,
     HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE,
     SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    WDA_EXCLUDEFROMCAPTURE, WM_ACTIVATE, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCACTIVATE,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ACTIVATE, WM_ERASEBKGND, WM_MOUSEACTIVATE,
+    WM_NCACTIVATE,
     WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -1007,13 +1008,18 @@ pub struct FilterOverlaySurface {
     pos_px: (i32, i32),
     size_px: PixelSize,
     visible: bool,
+    exclude_from_capture: bool,
 }
 
 impl FilterOverlaySurface {
     /// Registers `"LumaPane.FilterOverlay"` (idempotent), creates a hidden click-through popup
-    /// `HWND` with `WDA_EXCLUDEFROMCAPTURE`, allocates a 2-buffer premultiplied flip-model
+    /// `HWND` with optional `WDA_EXCLUDEFROMCAPTURE`, allocates a 2-buffer premultiplied flip-model
     /// composition swapchain, and commits it as the DirectComposition root visual.
-    pub fn create(d3d_ctx: &D3d11Context, initial_size: PixelSize) -> Win32Result<Self> {
+    pub fn create_with_capture_exclusion(
+        d3d_ctx: &D3d11Context,
+        initial_size: PixelSize,
+        exclude_from_capture: bool,
+    ) -> Win32Result<Self> {
         let valid_size = initial_size.validate()?;
         let class_wide: Vec<u16> = FILTER_OVERLAY_CLASS_NAME
             .encode_utf16()
@@ -1052,12 +1058,17 @@ impl FilterOverlaySurface {
 
         let mut hwnd_guard = OwnedHwndInitGuard::new(raw_hwnd);
 
-        unsafe { SetWindowDisplayAffinity(raw_hwnd, WDA_EXCLUDEFROMCAPTURE) }.map_err(
-            |source| Win32Error::WinApi {
-                context: "SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)",
+        let affinity = if exclude_from_capture {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        unsafe { SetWindowDisplayAffinity(raw_hwnd, affinity) }.map_err(|source| {
+            Win32Error::WinApi {
+                context: "SetWindowDisplayAffinity(FilterOverlaySurface)",
                 source,
-            },
-        )?;
+            }
+        })?;
 
         let swap_desc = DXGI_SWAP_CHAIN_DESC1 {
             Width: valid_size.width.max(1),
@@ -1155,13 +1166,60 @@ impl FilterOverlaySurface {
             pos_px: (0, 0),
             size_px: valid_size,
             visible: false,
+            exclude_from_capture,
         })
     }
 
-    /// Convenience constructor initializing a `1x1` hidden [`FilterOverlaySurface`] ready to be
-    /// sized by [`Self::sync_geometry_above_target`].
+    /// Registers `"LumaPane.FilterOverlay"` (idempotent) and creates a capturable (`WDA_NONE`)
+    /// click-through filter overlay surface.
+    pub fn create(d3d_ctx: &D3d11Context, initial_size: PixelSize) -> Win32Result<Self> {
+        Self::create_with_capture_exclusion(d3d_ctx, initial_size, false)
+    }
+
+    /// Convenience constructor initializing a `1x1` hidden capturable [`FilterOverlaySurface`]
+    /// ready to be sized by [`Self::sync_geometry_above_target`].
     pub fn new(d3d_ctx: &D3d11Context) -> Win32Result<Self> {
         Self::create(d3d_ctx, PixelSize::new_clamped(1, 1))
+    }
+
+    /// Convenience constructor initializing a `1x1` hidden [`FilterOverlaySurface`] with
+    /// explicit capture exclusion affinity.
+    pub fn new_with_capture_exclusion(
+        d3d_ctx: &D3d11Context,
+        exclude_from_capture: bool,
+    ) -> Win32Result<Self> {
+        Self::create_with_capture_exclusion(
+            d3d_ctx,
+            PixelSize::new_clamped(1, 1),
+            exclude_from_capture,
+        )
+    }
+
+    /// Returns `true` when `WDA_EXCLUDEFROMCAPTURE` display affinity is active on this surface.
+    #[must_use]
+    pub const fn is_excluded_from_capture(&self) -> bool {
+        self.exclude_from_capture
+    }
+
+    /// Applies `WDA_EXCLUDEFROMCAPTURE` (when `exclude == true`) or `WDA_NONE` on this filter overlay `HWND`.
+    pub fn set_exclude_from_capture(&mut self, exclude: bool) -> Win32Result<()> {
+        if self.exclude_from_capture == exclude {
+            return Ok(());
+        }
+        self.ensure_valid_hwnd()?;
+        let affinity = if exclude {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        unsafe { SetWindowDisplayAffinity(self.hwnd, affinity) }.map_err(|source| {
+            Win32Error::WinApi {
+                context: "SetWindowDisplayAffinity(FilterOverlaySurface)",
+                source,
+            }
+        })?;
+        self.exclude_from_capture = exclude;
+        Ok(())
     }
 
     /// Returns the raw Win32 `HWND` of this filter overlay window.

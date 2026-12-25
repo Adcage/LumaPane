@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassW, SendMessageW, SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW,
     CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOP, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
     MA_ACTIVATE, MA_NOACTIVATE, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CHAR,
+    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CHAR,
     WM_IME_CHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
     WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
@@ -344,7 +344,17 @@ fn dwm_thumbnail_keepalive_hide_and_exact_original_placement_restore() {
     let mut affinity: u32 = 0;
     unsafe { GetWindowDisplayAffinity(pip_raw, &mut affinity) }
         .expect("GetWindowDisplayAffinity on PipHost");
+    assert_eq!(affinity, WDA_NONE.0);
+
+    pip_mgr.set_exclude_from_capture(true);
+    unsafe { GetWindowDisplayAffinity(pip_raw, &mut affinity) }
+        .expect("GetWindowDisplayAffinity on PipHost after exclude");
     assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+
+    pip_mgr.set_exclude_from_capture(false);
+    unsafe { GetWindowDisplayAffinity(pip_raw, &mut affinity) }
+        .expect("GetWindowDisplayAffinity on PipHost after restore");
+    assert_eq!(affinity, WDA_NONE.0);
 
     let ma = unsafe { SendMessageW(pip_raw, WM_MOUSEACTIVATE, WPARAM(0), LPARAM(0)) };
     assert_eq!(ma.0, MA_NOACTIVATE as isize);

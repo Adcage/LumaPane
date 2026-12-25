@@ -70,6 +70,11 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   await fullscreenSwitch.click();
   await expect(fullscreenSwitch).toHaveAttribute('data-state', 'unchecked');
 
+  const captureSwitch = page.getByTestId('general-allow-screen-capture');
+  await expect(captureSwitch).toHaveAttribute('data-state', 'checked');
+  await captureSwitch.click();
+  await expect(captureSwitch).toHaveAttribute('data-state', 'unchecked');
+
   // 1b. 设置窗主题、强调色与五语种真实点击切换（位于“外观与语言”标签）
   await page.getByTestId('tab-general-appearance').click();
   await page.getByTestId('general-settings-theme-select').click();
@@ -118,11 +123,16 @@ test('settings-all-pages-mocked', async ({ page, evidence, diagnostics }) => {
   const exportedRaw = await page.getByTestId('json-export-textarea').inputValue();
   const exportedJson = JSON.parse(exportedRaw) as {
     schemaVersion?: number;
-    general?: { launchAtStartup?: boolean; pauseInFullscreen?: boolean };
+    general?: {
+      launchAtStartup?: boolean;
+      pauseInFullscreen?: boolean;
+      allowScreenCapture?: boolean;
+    };
   };
   expect(exportedJson.schemaVersion).toBe(1);
   expect(exportedJson.general?.launchAtStartup).toBe(true);
   expect(exportedJson.general?.pauseInFullscreen).toBe(false);
+  expect(exportedJson.general?.allowScreenCapture).toBe(false);
   await page.keyboard.press('Escape');
   await expect(exportDialog).toBeHidden();
 

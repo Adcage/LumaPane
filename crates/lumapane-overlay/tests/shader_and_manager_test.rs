@@ -45,7 +45,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PeekMessageW,
     PostMessageW, PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage, UnregisterClassW,
     CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, GW_HWNDNEXT, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
-    MSG, PM_REMOVE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_APP,
+    MSG, PM_REMOVE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE, WM_APP,
     WM_ERASEBKGND, WM_NCDESTROY, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOPMOST,
     WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
@@ -842,7 +842,21 @@ fn live_filter_overlay_manager_acrylic_and_unified_kernel_overlay_manager_full_l
             GetWindowDisplayAffinity(hwnd_from_id(overlay_hwnd), &mut affinity)
                 .expect("GetWindowDisplayAffinity");
         }
+        assert_eq!(affinity, WDA_NONE.0);
+
+        filter_mgr.set_exclude_from_capture(true);
+        unsafe {
+            GetWindowDisplayAffinity(hwnd_from_id(overlay_hwnd), &mut affinity)
+                .expect("GetWindowDisplayAffinity after exclude");
+        }
         assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+
+        filter_mgr.set_exclude_from_capture(false);
+        unsafe {
+            GetWindowDisplayAffinity(hwnd_from_id(overlay_hwnd), &mut affinity)
+                .expect("GetWindowDisplayAffinity after restore");
+        }
+        assert_eq!(affinity, WDA_NONE.0);
 
         let target_ext = get_extended_frame_bounds(target.id()).expect("target extended bounds");
         let overlay_raw = get_window_rect_raw(overlay_hwnd).expect("overlay raw rect");
@@ -1731,4 +1745,103 @@ fn cutout_clears_monitors_without_owner_and_toggle_dark_uses_quick_preset_or_cle
 
         kernel.shutdown().expect("shutdown quick preset kernel");
     }
+}
+
+#[test]
+fn overlay_manager_live_toggles_allow_screen_capture_across_overlays() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    ensure_dpi_aware();
+
+    let temp_dir = TempDirGuard::new("allow_screen_capture_toggle");
+    let mut registry = WindowStateRegistry::new(temp_dir.ledger_store()).expect("WindowStateRegistry");
+
+    let mut config = AppConfig::default();
+    assert!(config.general.allow_screen_capture);
+    config.hover_toolbar.enabled = false;
+    config.pip.hide_original_window = false;
+
+    let target =
+        ThreadedTargetWindow::spawn("Capture Toggle Target", RectI32::new(220, 180, 700, 520));
+    let _occluder = ThreadedTargetWindow::spawn(
+        "Capture Toggle Occluder",
+        RectI32::new(200, 160, 720, 540),
+    );
+
+    let mut manager = OverlayManager::new(None, &config).expect("OverlayManager::new");
+    let d3d_ok = manager.query_gpu_adapter().is_some_and(|g| g.d3d11_supported);
+
+    if d3d_ok {
+        manager
+            .handle_window_filter_action(
+                target.id(),
+                WindowFilterToggleKind::SmartDark,
+                lumapane_win32::ToggleOrSet::Set(true),
+                &config,
+                &mut registry,
+            )
+            .expect("enable SmartDark filter");
+    }
+    manager
+        .handle_pip_action(
+            target.id(),
+            lumapane_win32::PipOverlayAction::Toggle { crop: None },
+            &config,
+            &mut registry,
+        )
+        .expect("enable PiP overlay");
+    manager
+        .handle_anchor_toggle(target.id(), &config, &mut registry)
+        .expect("enable manual anchor");
+
+    let pip_hwnd = manager
+        .pip()
+        .pip_session_snapshot(target.id())
+        .expect("pip snapshot")
+        .pip_hwnd;
+    let anchor_hwnd = manager
+        .anchors()
+        .anchor_hwnd_for(target.id());
+    let filter_hwnd = manager
+        .filters()
+        .and_then(|f| f.filter_overlay_hwnd_for(target.id()));
+
+    let query_affinity = |id: HwndId| -> u32 {
+        let mut aff = 0_u32;
+        unsafe { GetWindowDisplayAffinity(hwnd_from_id(id), &mut aff) }
+            .expect("GetWindowDisplayAffinity");
+        aff
+    };
+
+    assert_eq!(query_affinity(pip_hwnd), WDA_NONE.0);
+    if let Some(ah) = anchor_hwnd {
+        assert_eq!(query_affinity(ah), WDA_NONE.0);
+    }
+    if let Some(fh) = filter_hwnd {
+        assert_eq!(query_affinity(fh), WDA_NONE.0);
+    }
+
+    config.general.allow_screen_capture = false;
+    manager.on_config_updated(&config, &mut registry);
+    assert_eq!(query_affinity(pip_hwnd), WDA_EXCLUDEFROMCAPTURE.0);
+    if let Some(ah) = anchor_hwnd {
+        assert_eq!(query_affinity(ah), WDA_EXCLUDEFROMCAPTURE.0);
+    }
+    if let Some(fh) = filter_hwnd {
+        assert_eq!(query_affinity(fh), WDA_EXCLUDEFROMCAPTURE.0);
+    }
+
+    config.general.allow_screen_capture = true;
+    manager.on_config_updated(&config, &mut registry);
+    assert_eq!(query_affinity(pip_hwnd), WDA_NONE.0);
+    if let Some(ah) = anchor_hwnd {
+        assert_eq!(query_affinity(ah), WDA_NONE.0);
+    }
+    if let Some(fh) = filter_hwnd {
+        assert_eq!(query_affinity(fh), WDA_NONE.0);
+    }
+
+    manager.shutdown_all(&mut registry);
+    let _ = registry.restore_all_windows();
 }

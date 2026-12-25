@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowDisplayAffinity, GetWindowLongPtrW, IsWindow, IsWindowVisible, PeekMessageW,
     RegisterClassW, SendMessageW, SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW,
     CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOP, MA_NOACTIVATE, MSG, PM_REMOVE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE,
+    SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE,
     WM_CAPTURECHANGED, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
     WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
@@ -570,7 +570,21 @@ fn child_hwnd_magnetic_block_discovery_hover_snap_eight_handle_finetune_and_conf
     unsafe {
         GetWindowDisplayAffinity(overlay_raw, &mut affinity).expect("GetWindowDisplayAffinity");
     }
+    assert_eq!(affinity, WDA_NONE.0);
+
+    crop_overlay.set_exclude_from_capture(true);
+    unsafe {
+        GetWindowDisplayAffinity(overlay_raw, &mut affinity)
+            .expect("GetWindowDisplayAffinity after exclude");
+    }
     assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+
+    crop_overlay.set_exclude_from_capture(false);
+    unsafe {
+        GetWindowDisplayAffinity(overlay_raw, &mut affinity)
+            .expect("GetWindowDisplayAffinity after restore");
+    }
+    assert_eq!(affinity, WDA_NONE.0);
 
     // Candidate blocks must discover both semantic child panels and exclude tiny noise.
     let candidates = crop_overlay.candidate_blocks().to_vec();

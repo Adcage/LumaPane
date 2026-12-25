@@ -48,7 +48,7 @@ pub(super) const ANCHOR_WINDOW_OPTIONS: LayeredWindowOptions = LayeredWindowOpti
     class_suffix: "FloatingAnchor",
     click_through: false,
     topmost: true,
-    exclude_from_capture: true,
+    exclude_from_capture: false,
 };
 
 /// Minimum covered grid ratio (`50%`) required to spawn an occlusion anchor for a window.
@@ -225,8 +225,15 @@ pub(super) struct AnchorEntry {
 }
 
 impl AnchorEntry {
-    pub(super) fn create(target_hwnd: HwndId, is_pip_minimized: bool) -> Win32Result<Self> {
-        let window = LayeredSurfaceWindow::create(ANCHOR_WINDOW_OPTIONS)?;
+    pub(super) fn create(
+        target_hwnd: HwndId,
+        is_pip_minimized: bool,
+        exclude_from_capture: bool,
+    ) -> Win32Result<Self> {
+        let window = LayeredSurfaceWindow::create(LayeredWindowOptions {
+            exclude_from_capture,
+            ..ANCHOR_WINDOW_OPTIONS
+        })?;
         let hover_state = Arc::new(Mutex::new(AnchorDropHoverState {
             is_pip_minimized,
             ..Default::default()

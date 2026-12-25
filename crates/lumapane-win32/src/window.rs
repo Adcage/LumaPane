@@ -492,6 +492,44 @@ pub fn is_eligible_target_window(hwnd: HwndId, current_pid: u32) -> bool {
     is_eligible_target_window_with_pid_policy(hwnd, Some(current_pid))
 }
 
+/// Returns `true` if `class_name` or `exe_name` identifies a known Windows screenshot capture overlay.
+#[must_use]
+pub fn is_screenshot_capture_signature(class_name: &str, exe_name: &str) -> bool {
+    if matches!(
+        class_name,
+        "ScreenClippingHost" | "WeChatCapture" | "QQScreenshot" | "SnipasteSnipWnd"
+    ) {
+        return true;
+    }
+
+    let normalized_exe = exe_name.trim().to_ascii_lowercase();
+    matches!(
+        normalized_exe.as_str(),
+        "screenclippinghost.exe"
+            | "snippingtool.exe"
+            | "snipaste.exe"
+            | "pixpin.exe"
+            | "sharex.exe"
+            | "flameshot.exe"
+            | "fscapture.exe"
+            | "picpick.exe"
+    )
+}
+
+/// Returns `true` if `hwnd` belongs to a known Windows screenshot capture overlay window.
+#[must_use]
+pub fn is_screenshot_capture_window(hwnd: HwndId) -> bool {
+    if !is_valid_window(hwnd) {
+        return false;
+    }
+    let class_name = get_window_class_name(hwnd);
+    if is_screenshot_capture_signature(&class_name, "") {
+        return true;
+    }
+    get_window_process_info(hwnd)
+        .is_some_and(|info| is_screenshot_capture_signature(&class_name, &info.exe_name))
+}
+
 /// Returns `true` if `hwnd` is a visible, non-shell window covering its monitor's entire display area
 /// (excluding normal maximized windows bounded by a visible taskbar).
 #[must_use]

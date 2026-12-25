@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use crate::d2d::D2dContext;
 use crate::layered_hwnd::{
-    LayeredInputEvent, LayeredSurfaceWindow, OverlayMouseButton,
+    LayeredInputEvent, LayeredSurfaceWindow, LayeredWindowOptions, OverlayMouseButton,
 };
 use crate::pip::PipManager;
 
@@ -54,6 +54,7 @@ use types::{PendingGestureCommand, CROP_WINDOW_OPTIONS, MODULE_NAME};
 #[derive(Default)]
 pub struct CropSelectorOverlay {
     active: Option<ActiveCropSession>,
+    exclude_from_capture: bool,
 }
 
 impl CropSelectorOverlay {
@@ -61,6 +62,15 @@ impl CropSelectorOverlay {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Updates capture exclusion affinity (`WDA_EXCLUDEFROMCAPTURE` / `WDA_NONE`) for the
+    /// current and future crop selector overlay windows.
+    pub fn set_exclude_from_capture(&mut self, exclude: bool) {
+        self.exclude_from_capture = exclude;
+        if let Some(session) = self.active.as_mut() {
+            let _ = session.window.set_exclude_from_capture(exclude);
+        }
     }
 
     /// Returns `true` when an interactive crop session is currently open.
@@ -180,7 +190,10 @@ impl CropSelectorOverlay {
             let (snap_x_edges, snap_y_edges) =
                 ActiveCropSession::build_snap_edges(visible_bounds, &candidates);
 
-            let window = LayeredSurfaceWindow::create(CROP_WINDOW_OPTIONS)?;
+            let window = LayeredSurfaceWindow::create(LayeredWindowOptions {
+                exclude_from_capture: self.exclude_from_capture,
+                ..CROP_WINDOW_OPTIONS
+            })?;
             // Register scoped non-repeating Enter/Escape hotkeys on the crop overlay HWND so
             // confirming or cancelling never leaks Enter/Esc into the underlying foreground app.
             let registered_enter_hotkey = unsafe {

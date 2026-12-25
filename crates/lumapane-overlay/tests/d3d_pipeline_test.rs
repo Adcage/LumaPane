@@ -37,7 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassW, SendMessageW, SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW,
     CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, GW_HWNDNEXT, HTTRANSPARENT, HWND_TOPMOST, MA_NOACTIVATE,
     MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_MOUSEACTIVATE,
+    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE, WM_ERASEBKGND,
+    WM_MOUSEACTIVATE,
     WM_NCACTIVATE, WM_NCHITTEST, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     WS_OVERLAPPEDWINDOW, WS_POPUP,
@@ -414,7 +415,21 @@ fn filter_overlay_surface_dcomp_lifecycle_styles_affinity_resize_and_teardown() 
     let mut affinity = 0u32;
     unsafe { GetWindowDisplayAffinity(overlay_hwnd, &mut affinity) }
         .expect("GetWindowDisplayAffinity");
+    assert_eq!(affinity, WDA_NONE.0);
+
+    surface
+        .set_exclude_from_capture(true)
+        .expect("enable WDA_EXCLUDEFROMCAPTURE");
+    unsafe { GetWindowDisplayAffinity(overlay_hwnd, &mut affinity) }
+        .expect("GetWindowDisplayAffinity after exclude");
     assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+
+    surface
+        .set_exclude_from_capture(false)
+        .expect("restore WDA_NONE");
+    unsafe { GetWindowDisplayAffinity(overlay_hwnd, &mut affinity) }
+        .expect("GetWindowDisplayAffinity after allow capture");
+    assert_eq!(affinity, WDA_NONE.0);
 
     let ma_res = unsafe { SendMessageW(overlay_hwnd, WM_MOUSEACTIVATE, WPARAM(0), LPARAM(0)) };
     assert_eq!(ma_res, LRESULT(MA_NOACTIVATE as isize));

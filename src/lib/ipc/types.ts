@@ -162,6 +162,7 @@ export interface GeneralConfig {
   launchAtStartup: boolean;
   runAsAdmin: boolean;
   pauseInFullscreen: boolean;
+  allowScreenCapture: boolean;
   language: string;
   settingsTheme: SettingsThemeMode;
   settingsAccent: SettingsAccentColor;
@@ -554,6 +555,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     launchAtStartup: false,
     runAsAdmin: false,
     pauseInFullscreen: true,
+    allowScreenCapture: true,
     language: 'zh-CN',
     settingsTheme: 'system',
     settingsAccent: 'blue',

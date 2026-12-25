@@ -35,6 +35,8 @@
   "general.adminPendingOnly": "已儲存「管理員常駐」偏好，但目前處理程序尚未提權：點擊上方「立即提權重啟」即可立即取得跨 UIPI 操控權限。",
   "general.pauseFullscreenTitle": "全螢幕遊戲 / 影片自動免打擾",
   "general.pauseFullscreenDesc": "偵測到獨佔全螢幕遊戲或全螢幕播放器時，自動暫停頂部工具列感應與懸浮錨點彈出。",
+  "general.allowScreenCaptureTitle": "允許截圖與錄影擷取視窗效果",
+  "general.allowScreenCaptureDesc": "預設開啟，使護眼濾鏡、子母畫面、懸浮錨點與聚光燈等效果在截圖／錄影中完整可見；關閉後將啟用系統防截圖隱藏（僅對底層自動避讓取樣維持穿透）。",
   "general.storageModeTitle": "設定儲存執行模式",
   "general.storageModeDesc": "在程式根目錄放置 portable.flag 檔案即可切換為綠色可攜模式，所有設定與帳本隨目錄攜帶。",
   "general.standardModeBadge": "標準 AppData 模式",

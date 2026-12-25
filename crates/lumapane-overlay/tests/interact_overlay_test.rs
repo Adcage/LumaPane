@@ -31,7 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterClassW, SendMessageTimeoutW, SendMessageW, SetWindowLongPtrW,
     ShowWindow, TranslateMessage, UnregisterClassW, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW,
     GWLP_USERDATA, GWL_EXSTYLE, HMENU, IDC_ARROW, IDC_IBEAM, MA_NOACTIVATE, MSG, PM_REMOVE,
-    SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WINDOW_STYLE,
+    SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE,
+    WINDOW_STYLE,
     WM_APP, WM_CHAR, WM_COMMAND, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW,
     WS_BORDER, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
@@ -881,7 +882,17 @@ fn smart_drag_distinguishes_text_selection_from_pip_window_move_with_magnifier_l
     let mut affinity: u32 = 0;
     unsafe { GetWindowDisplayAffinity(mag_raw, &mut affinity) }
         .expect("GetWindowDisplayAffinity on PipMagnifier");
+    assert_eq!(affinity, WDA_NONE.0);
+
+    interact.set_exclude_from_capture(true);
+    unsafe { GetWindowDisplayAffinity(mag_raw, &mut affinity) }
+        .expect("GetWindowDisplayAffinity on PipMagnifier after exclude");
     assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+
+    interact.set_exclude_from_capture(false);
+    unsafe { GetWindowDisplayAffinity(mag_raw, &mut affinity) }
+        .expect("GetWindowDisplayAffinity on PipMagnifier after restore");
+    assert_eq!(affinity, WDA_NONE.0);
 
     let ma = unsafe { SendMessageW(mag_raw, WM_MOUSEACTIVATE, WPARAM(0), LPARAM(0)) };
     assert_eq!(ma.0, MA_NOACTIVATE as isize);

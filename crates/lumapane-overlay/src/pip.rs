@@ -49,7 +49,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetCursor, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
     SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HTCLIENT, HWND_TOPMOST,
     IDC_ARROW, IDC_SIZENESW, IDC_SIZENWSE, LWA_ALPHA, MA_ACTIVATE, MA_NOACTIVATE, SWP_FRAMECHANGED,
-    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WDA_EXCLUDEFROMCAPTURE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_ERASEBKGND,
+    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_ERASEBKGND,
     WM_IME_CHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
     WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCDESTROY,
     WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
@@ -201,13 +202,14 @@ pub struct PipHostWindow {
     visible: bool,
     alpha: u8,
     click_through: bool,
+    exclude_from_capture: bool,
 }
 
 impl PipHostWindow {
     /// Registers `"LumaPane.PipHost"` (idempotent) and creates a hidden non-activating popup window
-    /// configured with `SetLayeredWindowAttributes(..., 255, LWA_ALPHA)`, `WDA_EXCLUDEFROMCAPTURE`,
-    /// and Windows 11 `DWMWCP_ROUND` hardware rounded corners.
-    pub fn create() -> Win32Result<Self> {
+    /// configured with `SetLayeredWindowAttributes(..., 255, LWA_ALPHA)`, configurable display
+    /// capture affinity, and Windows 11 `DWMWCP_ROUND` hardware rounded corners.
+    pub fn create_with_capture_exclusion(exclude_from_capture: bool) -> Win32Result<Self> {
         let class_wide: Vec<u16> = PIP_HOST_CLASS_NAME
             .encode_utf16()
             .chain(std::iter::once(0))
@@ -254,7 +256,12 @@ impl PipHostWindow {
             });
         }
 
-        if let Err(err) = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) } {
+        let affinity = if exclude_from_capture {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        if let Err(err) = unsafe { SetWindowDisplayAffinity(hwnd, affinity) } {
             unregister_pip_host_tls(hwnd);
             unsafe {
                 let _ = DestroyWindow(hwnd);
@@ -283,7 +290,43 @@ impl PipHostWindow {
             visible: false,
             alpha: PIP_OPAQUE_ALPHA,
             click_through: false,
+            exclude_from_capture,
         })
+    }
+
+    /// Registers `"LumaPane.PipHost"` (idempotent) and creates a hidden capturable (`WDA_NONE`)
+    /// PiP host window.
+    pub fn create() -> Win32Result<Self> {
+        Self::create_with_capture_exclusion(false)
+    }
+
+    /// Returns `true` when `WDA_EXCLUDEFROMCAPTURE` is currently active on this `PipHostWindow`.
+    #[must_use]
+    pub const fn is_excluded_from_capture(&self) -> bool {
+        self.exclude_from_capture
+    }
+
+    /// Applies `WDA_EXCLUDEFROMCAPTURE` (when `exclude == true`) or `WDA_NONE` on this `PipHostWindow`.
+    pub fn set_exclude_from_capture(&mut self, exclude: bool) -> Win32Result<()> {
+        if self.exclude_from_capture == exclude {
+            return Ok(());
+        }
+        if !is_valid_window(self.hwnd_id()) {
+            return Err(Win32Error::InvalidWindow(self.hwnd_id()));
+        }
+        let affinity = if exclude {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        unsafe { SetWindowDisplayAffinity(self.hwnd, affinity) }.map_err(|source| {
+            Win32Error::WinApi {
+                context: "SetWindowDisplayAffinity(LumaPane.PipHost)",
+                source,
+            }
+        })?;
+        self.exclude_from_capture = exclude;
+        Ok(())
     }
 
     /// Returns the raw Win32 `HWND` of this owned PiP host window.

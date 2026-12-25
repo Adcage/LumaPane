@@ -69,7 +69,7 @@ pub(super) const PIP_MINIBAR_WINDOW_OPTIONS: LayeredWindowOptions = LayeredWindo
     class_suffix: PIP_MINIBAR_CLASS_SUFFIX,
     click_through: false,
     topmost: true,
-    exclude_from_capture: true,
+    exclude_from_capture: false,
 };
 
 /// Four-corner resize handle identifiers on a [`PipHostWindow`].

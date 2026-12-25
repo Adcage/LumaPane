@@ -37,7 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, IsWindow, PeekMessageW, RegisterClassW, SendMessageW, SetWindowPos,
     ShowWindow, TranslateMessage, UnregisterClassW, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOP,
     MA_NOACTIVATE, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
-    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE,
+    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
     WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
@@ -405,7 +405,21 @@ fn multi_window_z_order_3d_hierarchy_title_modes_pip_badge_and_max_count() {
         GetWindowDisplayAffinity(anchor_b_hwnd, &mut affinity)
             .expect("GetWindowDisplayAffinity on anchor");
     }
+    assert_eq!(affinity, WDA_NONE.0);
+
+    manager.set_exclude_from_capture(true);
+    unsafe {
+        GetWindowDisplayAffinity(anchor_b_hwnd, &mut affinity)
+            .expect("GetWindowDisplayAffinity on anchor after exclude");
+    }
     assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+
+    manager.set_exclude_from_capture(false);
+    unsafe {
+        GetWindowDisplayAffinity(anchor_b_hwnd, &mut affinity)
+            .expect("GetWindowDisplayAffinity on anchor after restore");
+    }
+    assert_eq!(affinity, WDA_NONE.0);
 
     // External target windows' GWL_EXSTYLE must remain 100% untouched.
     assert_eq!(

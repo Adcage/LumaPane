@@ -104,6 +104,7 @@ pub struct WheelAdjustOverlay {
     session: Option<ActiveWheelSession>,
     last_render_key: Option<WheelBubbleRenderKey>,
     last_origin: Option<(i32, i32)>,
+    exclude_from_capture: bool,
 }
 
 impl Default for WheelAdjustOverlay {
@@ -121,6 +122,15 @@ impl WheelAdjustOverlay {
             session: None,
             last_render_key: None,
             last_origin: None,
+            exclude_from_capture: false,
+        }
+    }
+
+    /// Synchronizes `WDA_EXCLUDEFROMCAPTURE` / `WDA_NONE` on future and existing HUD windows.
+    pub fn set_exclude_from_capture(&mut self, exclude: bool) {
+        self.exclude_from_capture = exclude;
+        if let Some(win) = self.window.as_mut() {
+            let _ = win.set_exclude_from_capture(exclude);
         }
     }
 
@@ -201,6 +211,7 @@ impl WheelAdjustOverlay {
             activated_effect: false,
         };
         self.session = Some(session);
+        self.exclude_from_capture = !config.general.allow_screen_capture;
         self.ensure_window(false)?;
         self.present_current(d2d, cursor, config)?;
 
@@ -256,6 +267,7 @@ impl WheelAdjustOverlay {
             is_reading_ruler: false,
             activated_effect: true,
         });
+        self.exclude_from_capture = !config.general.allow_screen_capture;
         self.ensure_window(true)?;
         self.present_current(d2d, cursor, config)?;
         Ok(())
@@ -448,13 +460,14 @@ impl WheelAdjustOverlay {
                 class_suffix: WHEEL_CLASS_SUFFIX,
                 click_through,
                 topmost: true,
-                exclude_from_capture: true,
+                exclude_from_capture: self.exclude_from_capture,
             })?;
             self.window = Some(win);
             self.last_render_key = None;
             self.last_origin = None;
         } else if let Some(win) = self.window.as_mut() {
             win.set_click_through(click_through)?;
+            let _ = win.set_exclude_from_capture(self.exclude_from_capture);
         }
         Ok(())
     }

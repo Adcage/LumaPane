@@ -49,7 +49,7 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetForegroundWindow, GetWindowDisplayAffinity, PostMessageW, SetWindowPos,
     ShowWindow, HWND_TOP, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_MAXIMIZE, SW_RESTORE,
-    WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_CLOSE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT,
 };
 
@@ -1199,10 +1199,15 @@ fn scenario_07_floating_anchor_occlusion_spawn_left_click_wakeup_and_middle_clic
         "LumaPane.FloatingAnchor"
     );
 
+    let mut anchor_affinity = 0_u32;
+    unsafe {
+        GetWindowDisplayAffinity(hwnd_from_id(anchor_hwnd_1), &mut anchor_affinity)
+            .expect("GetWindowDisplayAffinity(anchor_hwnd_1)");
+    }
+    assert_eq!(anchor_affinity, WDA_NONE.0);
+
     let shot_path = screenshots_dir.join("07-floating-anchor-occluded.png");
     {
-        let _cap_guard = ScopedCaptureAffinityGuard::temporarily_allow_capture(anchor_hwnd_1)
-            .expect("temporarily allow capture of floating anchor for screenshot");
         let b_ext = get_extended_frame_bounds(hwnd_b).unwrap_or(anchor_rect_1);
         capture_and_save_desktop_png(
             expand_rect_clamped(union_rects(anchor_rect_1, b_ext), 24),
@@ -1353,13 +1358,16 @@ fn scenario_08_cropped_pip_non_sw_hide_keepalive_interact_mapped_click_and_autom
         "original window A must remain IsWindowVisible == true (parked off-center, never frozen via SW_HIDE)"
     );
 
-    let shot_pip = screenshots_dir.join("08-pip-cropped-window.png");
-    {
-        let _cap_guard = ScopedCaptureAffinityGuard::temporarily_allow_capture(snap.pip_hwnd)
-            .expect("temporarily allow capture of PipHost for screenshot");
-        capture_and_save_desktop_png(expand_rect_clamped(snap.base_rect, 28), &shot_pip)
-            .expect("save 08-pip-cropped-window.png");
+    let mut pip_affinity = 0_u32;
+    unsafe {
+        GetWindowDisplayAffinity(hwnd_from_id(snap.pip_hwnd), &mut pip_affinity)
+            .expect("GetWindowDisplayAffinity(pip_hwnd)");
     }
+    assert_eq!(pip_affinity, WDA_NONE.0);
+
+    let shot_pip = screenshots_dir.join("08-pip-cropped-window.png");
+    capture_and_save_desktop_png(expand_rect_clamped(snap.base_rect, 28), &shot_pip)
+        .expect("save 08-pip-cropped-window.png");
 
     // Enable Interact mode and send a real physical click onto the mapped shrunken button coordinate!
     harness
@@ -1468,13 +1476,21 @@ fn scenario_08_cropped_pip_non_sw_hide_keepalive_interact_mapped_click_and_autom
         })
         .expect("position PiP window over dense right half");
 
-    // Ensure WDA_EXCLUDEFROMCAPTURE is intact so DesktopDensitySampler sees straight through PipHost.
-    let mut affinity = 0_u32;
-    unsafe {
-        GetWindowDisplayAffinity(hwnd_from_id(interact_snap.pip_hwnd), &mut affinity)
-            .expect("GetWindowDisplayAffinity(pip_hwnd)");
-    }
-    assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+    // Enable capture exclusion (`allow_screen_capture = false`) so DesktopDensitySampler sees straight through PipHost.
+    cfg.general.allow_screen_capture = false;
+    harness.update_config(cfg.clone());
+
+    let excluded_ok = wait_until(Duration::from_secs(2), Duration::from_millis(30), || {
+        let mut aff = 0_u32;
+        unsafe {
+            GetWindowDisplayAffinity(hwnd_from_id(interact_snap.pip_hwnd), &mut aff).ok()?;
+        }
+        (aff == WDA_EXCLUDEFROMCAPTURE.0).then_some(())
+    });
+    assert!(
+        excluded_ok.is_some(),
+        "PipHost must switch to WDA_EXCLUDEFROMCAPTURE when allow_screen_capture = false"
+    );
 
     // Park cursor well outside the 20px hover-freeze guard around PipHost.
     move_cursor_to(work_mid_x, work_rect.bottom - 8)
@@ -1699,8 +1715,6 @@ fn scenario_09_d3d11_composable_filters_acrylic_backdrop_and_spotlight_e2e() {
             }
             sleep_pumping(Duration::from_millis(90));
 
-            let _cap_guard =
-                ScopedCaptureAffinityGuard::temporarily_allow_capture(filter_hwnd).ok()?;
             let img = CapturedDesktopImage::capture_screen_rect(ext_a).ok()?;
             let w_stats = img.sample_sub_rect(white_screen_rect).ok()?;
             let c_stats = img.sample_sub_rect(crimson_screen_rect).ok()?;
@@ -1783,8 +1797,6 @@ fn scenario_09_d3d11_composable_filters_acrylic_backdrop_and_spotlight_e2e() {
             }
             sleep_pumping(Duration::from_millis(90));
 
-            let _cap_guard =
-                ScopedCaptureAffinityGuard::temporarily_allow_capture(paper_hwnd).ok()?;
             let img =
                 CapturedDesktopImage::capture_screen_rect(expand_rect_clamped(ext_a, 16)).ok()?;
             let w_stats = img.sample_sub_rect(white_screen_rect).ok()?;

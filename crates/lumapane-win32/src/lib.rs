@@ -60,6 +60,7 @@ pub use window::{
     enumerate_visible_top_level_windows, get_caption_minimize_rect, get_extended_frame_bounds,
     get_window_class_name, get_window_pid, get_window_process_info, get_window_rect_raw,
     get_window_title, is_eligible_target_window, is_eligible_target_window_with_pid_policy,
+    is_screenshot_capture_signature, is_screenshot_capture_window,
     is_shell_or_system_blacklisted_class, is_valid_window, is_window_cloaked, is_window_fullscreen,
     is_window_maximized, is_window_minimized, is_window_visible, is_windows_11_or_newer,
     query_system_appearance, query_system_appearance_cached, query_window_corner_kind,

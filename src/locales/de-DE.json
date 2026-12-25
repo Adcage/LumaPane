@@ -35,6 +35,8 @@
   "general.adminPendingOnly": "Admin-Modus ist gespeichert, diese Instanz ist aber noch nicht erhöht. Klicken Sie oben auf „Als Admin neu starten“, um sofortigen UIPI-Zugriff zu erhalten.",
   "general.pauseFullscreenTitle": "Bei Vollbild-Spielen / -Videos pausieren",
   "general.pauseFullscreenDesc": "Pausiert Hover-Symbolleiste und schwebende Anker automatisch, solange eine exklusive Vollbild-App aktiv ist.",
+  "general.allowScreenCaptureTitle": "Screenshots & Bildschirmaufnahmen erlauben",
+  "general.allowScreenCaptureDesc": "Standardmäßig aktiviert, damit Augenschutz-Filter, PiP, schwebende Anker und Spotlight in Screenshots/Aufnahmen sichtbar bleiben. Deaktivieren blendet Overlays vor Aufnahmen aus (für durchscheinendes Auto-Move-Sampling).",
   "general.storageModeTitle": "Konfigurations-Speichermodus",
   "general.storageModeDesc": "Legen Sie eine portable.flag-Datei neben lumapane.exe ab, um Einstellungen und Ledger portabel zu speichern.",
   "general.standardModeBadge": "Standard-AppData-Modus",

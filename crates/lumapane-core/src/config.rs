@@ -80,13 +80,14 @@ pub enum SettingsAccentColor {
     Violet,
 }
 
-/// General startup, elevation, fullscreen pause, localization, and settings window appearance.
+/// General startup, elevation, fullscreen pause, screen capture visibility, localization, and settings window appearance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GeneralConfig {
     pub launch_at_startup: bool,
     pub run_as_admin: bool,
     pub pause_in_fullscreen: bool,
+    pub allow_screen_capture: bool,
     pub language: String,
     pub settings_theme: SettingsThemeMode,
     pub settings_accent: SettingsAccentColor,
@@ -98,6 +99,7 @@ impl Default for GeneralConfig {
             launch_at_startup: false,
             run_as_admin: false,
             pause_in_fullscreen: true,
+            allow_screen_capture: true,
             language: "zh-CN".to_string(),
             settings_theme: SettingsThemeMode::System,
             settings_accent: SettingsAccentColor::Blue,

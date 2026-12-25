@@ -268,10 +268,19 @@ impl AnchorOverlayManager {
             let dpi = get_dpi_for_hwnd(cand.hwnd);
             let is_pip_min = self.pip_minimized_anchors.contains(&cand.hwnd);
 
+            let exclude_from_capture = !config.general.allow_screen_capture;
             let custom_pos = self.custom_positions.get(&cand.hwnd).copied();
             let entry = match self.entries.entry(cand.hwnd) {
-                Entry::Occupied(occ) => occ.into_mut(),
-                Entry::Vacant(vac) => vac.insert(AnchorEntry::create(cand.hwnd, is_pip_min)?),
+                Entry::Occupied(occ) => {
+                    let entry = occ.into_mut();
+                    let _ = entry.window.set_exclude_from_capture(exclude_from_capture);
+                    entry
+                }
+                Entry::Vacant(vac) => vac.insert(AnchorEntry::create(
+                    cand.hwnd,
+                    is_pip_min,
+                    exclude_from_capture,
+                )?),
             };
             if let Ok(mut hover_guard) = entry.hover_state.lock() {
                 hover_guard.is_pip_minimized = is_pip_min;
@@ -712,6 +721,13 @@ impl AnchorOverlayManager {
     #[must_use]
     pub fn active_target_hwnds(&self) -> Vec<HwndId> {
         self.entries.keys().copied().collect()
+    }
+
+    /// Synchronizes `WDA_EXCLUDEFROMCAPTURE` / `WDA_NONE` across all active floating anchors.
+    pub fn set_exclude_from_capture(&mut self, exclude: bool) {
+        for entry in self.entries.values_mut() {
+            let _ = entry.window.set_exclude_from_capture(exclude);
+        }
     }
 
     /// Returns `true` if `target_hwnd`'s active anchor is being dragged or has its inline menu open.

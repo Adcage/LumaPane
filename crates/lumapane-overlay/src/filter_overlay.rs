@@ -522,13 +522,16 @@ impl FilterOverlayManager {
         let applied_effects = registry.set_shader_effects(target_hwnd, effects)?;
 
         if let Entry::Vacant(vacant) = self.sessions.entry(target_hwnd) {
-            let overlay = match FilterOverlaySurface::new(d3d_ctx) {
-                Ok(surface) => surface,
-                Err(err) => {
-                    let _ = registry.set_shader_effects(target_hwnd, prev_effects);
-                    return Err(err);
-                }
-            };
+            let exclude_from_capture = !config.general.allow_screen_capture;
+            let overlay =
+                match FilterOverlaySurface::new_with_capture_exclusion(d3d_ctx, exclude_from_capture)
+                {
+                    Ok(surface) => surface,
+                    Err(err) => {
+                        let _ = registry.set_shader_effects(target_hwnd, prev_effects);
+                        return Err(err);
+                    }
+                };
             let wgc = match WgcWindowCaptureSession::start(d3d_ctx, target_hwnd) {
                 Ok(session) => Some(session),
                 Err(err) => {
@@ -636,6 +639,13 @@ impl FilterOverlayManager {
     #[must_use]
     pub fn paper_warmth_override(&self) -> Option<u8> {
         self.paper_warmth_override
+    }
+
+    /// Synchronizes `WDA_EXCLUDEFROMCAPTURE` / `WDA_NONE` across all active filter overlays.
+    pub fn set_exclude_from_capture(&mut self, exclude: bool) {
+        for session in self.sessions.values_mut() {
+            let _ = session.overlay.set_exclude_from_capture(exclude);
+        }
     }
 
     /// Synchronizes geometry, Z-order, visibility, and swapchain rendering for `target_hwnd`.
@@ -795,6 +805,11 @@ impl FilterOverlayManager {
             return Ok(());
         }
 
+        let exclude_from_capture = !config.general.allow_screen_capture;
+        if let Some(session) = self.sessions.get_mut(&target_hwnd) {
+            let _ = session.overlay.set_exclude_from_capture(exclude_from_capture);
+        }
+
         let paper_warmth_override = self.paper_warmth_override;
 
         let Some(session) = self.sessions.get_mut(&target_hwnd) else {
@@ -837,9 +852,14 @@ impl FilterOverlayManager {
                 Some(last_ms) => now_ms.saturating_sub(last_ms) >= FALLBACK_CAPTURE_INTERVAL_MS,
             };
             if due || session.fallback_gpu_tex.is_none() {
-                if let Ok(tex) =
-                    capture_target_via_print_window(d3d_ctx, &mut self.fallback_dib, target_hwnd)
-                {
+                let allow_window_dc_fallback =
+                    session.overlay.is_excluded_from_capture() || !session.overlay.is_visible();
+                if let Ok(tex) = capture_target_via_print_window(
+                    d3d_ctx,
+                    &mut self.fallback_dib,
+                    target_hwnd,
+                    allow_window_dc_fallback,
+                ) {
                     session.fallback_gpu_tex = Some(tex);
                     session.last_fallback_capture_ms = Some(now_ms);
                 }
@@ -945,6 +965,7 @@ fn capture_target_via_print_window(
     d3d_ctx: &D3d11Context,
     dib: &mut PremultipliedDibSurface,
     target_hwnd: HwndId,
+    allow_window_dc_fallback: bool,
 ) -> Win32Result<GpuTextureSurface> {
     let raw_rect = get_window_rect_raw(target_hwnd)?;
     let vis_rect = get_extended_frame_bounds(target_hwnd).unwrap_or(raw_rect);
@@ -959,7 +980,7 @@ fn capture_target_via_print_window(
     dib.clear_zero();
 
     let raw_hwnd = hwnd_from_id(target_hwnd);
-    let printed = unsafe {
+    let mut printed = unsafe {
         PrintWindow(
             raw_hwnd,
             dib.hdc(),
@@ -967,6 +988,12 @@ fn capture_target_via_print_window(
         )
     };
     if !printed.as_bool() {
+        printed = unsafe { PrintWindow(raw_hwnd, dib.hdc(), PRINT_WINDOW_FLAGS(0)) };
+    }
+    if !printed.as_bool() {
+        if !allow_window_dc_fallback {
+            return Err(Win32Error::InvalidWindow(target_hwnd));
+        }
         if let Some(win_dc) = WindowDcGuard::acquire(raw_hwnd) {
             let _ = unsafe {
                 BitBlt(

@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::anchors::AnchorOverlayManager;
 use crate::d2d::D2dContext;
-use crate::layered_hwnd::LayeredSurfaceWindow;
+use crate::layered_hwnd::{LayeredSurfaceWindow, LayeredWindowOptions};
 
 
 use super::geometry::*;
@@ -179,6 +179,14 @@ impl PipManager {
             ox.saturating_add(client_rc.right),
             oy.saturating_add(client_rc.bottom),
         ))
+    }
+
+    /// Synchronizes `WDA_EXCLUDEFROMCAPTURE` / `WDA_NONE` across all active PiP windows and mini-bars.
+    pub fn set_exclude_from_capture(&mut self, exclude: bool) {
+        for session in self.sessions.values_mut() {
+            let _ = session.host.set_exclude_from_capture(exclude);
+            let _ = session.minibar.set_exclude_from_capture(exclude);
+        }
     }
 
     /// Updates the runtime `hide_original_window` override (`ToolbarCommand::SetPipHideOriginal(bool)`)
@@ -817,8 +825,12 @@ impl PipManager {
             c
         });
 
-        let mut host = PipHostWindow::create()?;
-        let minibar = LayeredSurfaceWindow::create(PIP_MINIBAR_WINDOW_OPTIONS)?;
+        let exclude_from_capture = !config.general.allow_screen_capture;
+        let mut host = PipHostWindow::create_with_capture_exclusion(exclude_from_capture)?;
+        let minibar = LayeredSurfaceWindow::create(LayeredWindowOptions {
+            exclude_from_capture,
+            ..PIP_MINIBAR_WINDOW_OPTIONS
+        })?;
         let thumbnail = DwmThumbnailGuard::register(host.hwnd(), hwnd_from_id(target_hwnd))?;
         let source_size = thumbnail.query_source_size(target_hwnd)?;
         let crop_pixel_rect =

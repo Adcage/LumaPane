@@ -27,10 +27,10 @@ use lumapane_core::{
 use lumapane_win32::{
     alpha_to_percent, get_dpi_for_hwnd, get_monitor_bounds_for_hwnd, get_virtual_screen_bounds,
     get_window_process_info, id_from_hwnd, is_eligible_target_window_with_pid_policy,
-    is_valid_window, is_window_fullscreen, is_window_minimized, is_window_visible, scale_dip_to_px,
-    AutoMoveEngine, AutoMoveItemDescriptor, AutoMoveItemKey, HoverOpacityAnimator,
-    OverlayController, PipOverlayAction, ToggleOrSet, WheelHoldKeySpec, Win32Result,
-    WindowStateRegistry,
+    is_screenshot_capture_window, is_valid_window, is_window_fullscreen, is_window_minimized,
+    is_window_visible, scale_dip_to_px, AutoMoveEngine, AutoMoveItemDescriptor, AutoMoveItemKey,
+    HoverOpacityAnimator, OverlayController, PipOverlayAction, ToggleOrSet, WheelHoldKeySpec,
+    Win32Result, WindowStateRegistry,
 };
 use tracing::{debug, warn};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
@@ -109,6 +109,9 @@ impl OverlayManager {
         let mut toolbar = HoverToolbarOverlay::new();
         toolbar.set_rules_filter(excluded_pid, Some(compiled_rules.clone()));
 
+        let mut crop = CropSelectorOverlay::new();
+        crop.set_exclude_from_capture(!initial_config.general.allow_screen_capture);
+
         Ok(Self {
             excluded_pid,
             compiled_rules,
@@ -118,7 +121,7 @@ impl OverlayManager {
             toolbar,
             anchors: AnchorOverlayManager::new(),
             pip: PipManager::new(),
-            crop: CropSelectorOverlay::new(),
+            crop,
             interact: PipInteractController::new(),
             d3d_filters: None,
             d3d_init_attempted: false,
@@ -356,6 +359,17 @@ impl OverlayManager {
         let raw_fg = unsafe { GetForegroundWindow() };
         if !raw_fg.0.is_null() {
             let live_fg = id_from_hwnd(raw_fg);
+            if config.general.allow_screen_capture && is_screenshot_capture_window(live_fg) {
+                if let Some(cached) = self.foreground_hwnd {
+                    if !is_valid_window(cached)
+                        || !is_window_visible(cached)
+                        || is_window_minimized(cached)
+                    {
+                        self.foreground_hwnd = None;
+                    }
+                }
+                return (self.foreground_hwnd, self.fullscreen_paused);
+            }
             let fullscreen = config.general.pause_in_fullscreen && is_window_fullscreen(live_fg);
             if is_eligible_target_window_with_pid_policy(live_fg, self.excluded_pid)
                 && self.is_allowed_by_app_rules(live_fg)
@@ -504,8 +518,16 @@ impl OverlayController for OverlayManager {
             self.auto_move.cancel_all_anchors();
         }
 
+        let exclude_from_capture = !config.general.allow_screen_capture;
+        self.pip.set_exclude_from_capture(exclude_from_capture);
+        self.anchors.set_exclude_from_capture(exclude_from_capture);
+        self.crop.set_exclude_from_capture(exclude_from_capture);
+        self.interact.set_exclude_from_capture(exclude_from_capture);
+        self.wheel_adjust.set_exclude_from_capture(exclude_from_capture);
+
         self.pending_paper_warmth_override = None;
         if let Some((ref d3d_ctx, ref mut filters)) = self.d3d_filters {
+            filters.set_exclude_from_capture(exclude_from_capture);
             filters.set_paper_warmth_override(None);
             if filters.active_filter_count() > 0 {
                 let _ = filters.tick(d3d_ctx, self.last_tick_ms, config, registry);
@@ -1001,6 +1023,8 @@ impl OverlayController for OverlayManager {
                                 .pip
                                 .pip_session_snapshot(target_hwnd)
                                 .and_then(|s| s.crop_rect);
+                            self.crop
+                                .set_exclude_from_capture(!config.general.allow_screen_capture);
                             let _ = self.crop.start_for_window(
                                 &mut self.d2d,
                                 target_hwnd,
@@ -1252,6 +1276,8 @@ impl OverlayController for OverlayManager {
                     .pip
                     .pip_session_snapshot(hwnd)
                     .and_then(|s| s.crop_rect);
+                self.crop
+                    .set_exclude_from_capture(!config.general.allow_screen_capture);
                 self.crop
                     .start_for_window(&mut self.d2d, hwnd, initial_crop, registry)
             }

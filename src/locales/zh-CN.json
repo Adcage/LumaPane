@@ -35,6 +35,8 @@
   "general.adminPendingOnly": "已保存「管理员常驻」偏好，但当前进程尚未提权：点击上方「立即提权重启」即可立即获得跨 UIPI 操控权限。",
   "general.pauseFullscreenTitle": "全屏游戏 / 视频自动免打扰",
   "general.pauseFullscreenDesc": "检测到独占全屏游戏或全屏播放器时，自动暂停顶部工具栏感应与悬浮锚点弹出。",
+  "general.allowScreenCaptureTitle": "允许截图与录屏捕获窗口效果",
+  "general.allowScreenCaptureDesc": "默认开启，使护眼滤镜、画中画、悬浮锚点及聚光灯等效果在截屏/录屏中完整可见；关闭后将启用系统防截屏隐藏（仅对底层自动避让采样保持穿透）。",
   "general.storageModeTitle": "配置存储运行模式",
   "general.storageModeDesc": "在程序根目录放置 portable.flag 文件即可切换为绿色便携模式，所有配置与账本随目录携带。",
   "general.standardModeBadge": "标准 AppData 模式",

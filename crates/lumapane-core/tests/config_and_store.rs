@@ -64,6 +64,7 @@ fn empty_json_object_deserializes_to_full_v1_defaults() {
     assert!(!cfg.general.launch_at_startup);
     assert!(!cfg.general.run_as_admin);
     assert!(cfg.general.pause_in_fullscreen);
+    assert!(cfg.general.allow_screen_capture);
     assert_eq!(cfg.general.language, "zh-CN");
     assert_eq!(cfg.general.settings_theme, SettingsThemeMode::System);
     assert_eq!(cfg.general.settings_accent, SettingsAccentColor::Blue);

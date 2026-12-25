@@ -39,7 +39,7 @@ pub(super) const CROP_WINDOW_OPTIONS: LayeredWindowOptions = LayeredWindowOption
     class_suffix: CROP_OVERLAY_CLASS_SUFFIX,
     click_through: false,
     topmost: true,
-    exclude_from_capture: true,
+    exclude_from_capture: false,
 };
 
 /// Eight resize handles rendered around the active selection cutout in [`CropInteractionPhase::FineTune`].

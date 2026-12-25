@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  Camera,
   Check,
   Copy,
   Download,
@@ -369,6 +370,20 @@ export function GeneralPage({ requestedTab }: GeneralPageProps) {
               aria-label={t('general.pauseFullscreenTitle')}
               data-testid="general-pause-fullscreen"
               onCheckedChange={(pauseInFullscreen) => updateGeneral({ pauseInFullscreen })}
+            />
+          }
+        />
+
+        <SettingCard
+          title={t('general.allowScreenCaptureTitle')}
+          description={t('general.allowScreenCaptureDesc')}
+          icon={<Camera className="h-4 w-4" />}
+          control={
+            <Switch
+              checked={general.allowScreenCapture}
+              aria-label={t('general.allowScreenCaptureTitle')}
+              data-testid="general-allow-screen-capture"
+              onCheckedChange={(allowScreenCapture) => updateGeneral({ allowScreenCapture })}
             />
           }
         />

@@ -35,6 +35,8 @@
   "general.adminPendingOnly": "Admin mode is saved, but this instance is not yet elevated. Click \"Restart as Admin\" above to gain cross-UIPI access now.",
   "general.pauseFullscreenTitle": "Pause in Fullscreen Games / Video",
   "general.pauseFullscreenDesc": "Automatically suspends hover toolbar detection and floating anchors while an exclusive fullscreen app is active.",
+  "general.allowScreenCaptureTitle": "Allow Screenshots & Screen Recording",
+  "general.allowScreenCaptureDesc": "Enabled by default so eye-care filters, PiP, floating anchors, and spotlight remain visible in screenshots/recordings. Disable to hide overlays from screen capture (used for see-through Auto-Move sampling).",
   "general.storageModeTitle": "Configuration Storage Mode",
   "general.storageModeDesc": "Place a portable.flag file beside lumapane.exe to store configs and recovery ledgers portably.",
   "general.standardModeBadge": "Standard AppData Mode",

@@ -222,15 +222,18 @@ describe('useConfigStore', () => {
     await useConfigStore.getState().deleteAppProfile('prof-code');
     expect(useConfigStore.getState().config.appRules.savedProfiles).toHaveLength(0);
 
-    useConfigStore.getState().updateGeneral({ pauseInFullscreen: false });
+    useConfigStore.getState().updateGeneral({ pauseInFullscreen: false, allowScreenCapture: false });
     await useConfigStore.getState().flushPendingPatch();
     expect(useConfigStore.getState().config.general.pauseInFullscreen).toBe(false);
+    expect(useConfigStore.getState().config.general.allowScreenCapture).toBe(false);
 
     const exported = await useConfigStore.getState().exportConfigJson();
     expect(exported).toContain('"pauseInFullscreen": false');
+    expect(exported).toContain('"allowScreenCapture": false');
 
     await useConfigStore.getState().resetConfig();
     expect(useConfigStore.getState().config.general.pauseInFullscreen).toBe(true);
+    expect(useConfigStore.getState().config.general.allowScreenCapture).toBe(true);
 
     const restored = await useConfigStore.getState().restoreAllWindows();
     expect(restored?.restoredCount).toBeGreaterThanOrEqual(0);

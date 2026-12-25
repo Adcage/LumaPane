@@ -35,6 +35,8 @@
   "general.adminPendingOnly": "관리자 모드가 저장되었지만 아직 권한이 상승되지 않았습니다. 위 \"관리자 권한 재시작\"을 눌러 즉시 UIPI 제어 권한을 얻으세요.",
   "general.pauseFullscreenTitle": "전체 화면 게임 / 동영상 방해 금지",
   "general.pauseFullscreenDesc": "독점 전체 화면 게임 또는 플레이어가 활성화된 동안 상단 툴바 감지와 플로팅 앵커를 자동으로 일시 중지합니다.",
+  "general.allowScreenCaptureTitle": "스크린샷 및 화면 녹화 캡처 허용",
+  "general.allowScreenCaptureDesc": "기본으로 켜져 있어 시력 보호 필터, PiP, 플로팅 앵커, 스포트라이트 효과가 스크린샷/녹화에 그대로 표시됩니다. 끄면 시스템 캡처 제외(투과형 자동 회피 샘플링용)가 활성화됩니다.",
   "general.storageModeTitle": "설정 저장 모드",
   "general.storageModeDesc": "실행 파일 옆에 portable.flag 파일을 두면 설정과 복구 장부를 이동식 폴더에 함께 보관합니다.",
   "general.standardModeBadge": "표준 AppData 모드",

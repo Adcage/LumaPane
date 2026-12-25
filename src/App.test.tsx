@@ -74,6 +74,10 @@ describe('LumaPane Settings Center', () => {
     fireEvent.click(fullscreenSwitch);
     expect(useConfigStore.getState().config.general.pauseInFullscreen).toBe(false);
 
+    const captureSwitch = screen.getByTestId('general-allow-screen-capture');
+    fireEvent.click(captureSwitch);
+    expect(useConfigStore.getState().config.general.allowScreenCapture).toBe(false);
+
     // Switch to Appearance & Backup tab for export, restore, and reset actions
     const appearanceTab = screen.getByTestId('tab-general-appearance');
     fireEvent.mouseDown(appearanceTab);
@@ -104,6 +108,7 @@ describe('LumaPane Settings Center', () => {
     await waitFor(() => {
       expect(useConfigStore.getState().config.general.launchAtStartup).toBe(false);
       expect(useConfigStore.getState().config.general.pauseInFullscreen).toBe(true);
+      expect(useConfigStore.getState().config.general.allowScreenCapture).toBe(true);
     });
   });
 

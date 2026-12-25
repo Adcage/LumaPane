@@ -106,7 +106,7 @@ const MAGNIFIER_WINDOW_OPTIONS: LayeredWindowOptions = LayeredWindowOptions {
     class_suffix: MAGNIFIER_OVERLAY_CLASS_SUFFIX,
     click_through: true,
     topmost: true,
-    exclude_from_capture: true,
+    exclude_from_capture: false,
 };
 
 /// Source-window offset and virtual-desktop coordinate mapped from a PiP client-space point.
@@ -705,8 +705,14 @@ impl MagnifierOverlay {
             capture_generation,
         };
 
+        let exclude_from_capture = !config.general.allow_screen_capture;
         if self.window.is_none() {
-            self.window = Some(LayeredSurfaceWindow::create(MAGNIFIER_WINDOW_OPTIONS)?);
+            self.window = Some(LayeredSurfaceWindow::create(LayeredWindowOptions {
+                exclude_from_capture,
+                ..MAGNIFIER_WINDOW_OPTIONS
+            })?);
+        } else if let Some(ref mut win) = self.window {
+            let _ = win.set_exclude_from_capture(exclude_from_capture);
         }
 
         // Fast 0-pixel SetWindowPos path when lens image has not changed.
@@ -809,6 +815,13 @@ impl PipInteractController {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Synchronizes `WDA_EXCLUDEFROMCAPTURE` / `WDA_NONE` on the magnifier window if created.
+    pub fn set_exclude_from_capture(&mut self, exclude: bool) {
+        if let Some(ref mut win) = self.magnifier.window {
+            let _ = win.set_exclude_from_capture(exclude);
+        }
     }
 
     /// Queries live `GetCursorPos` and processes queued Interact input events and magnifier rendering.
