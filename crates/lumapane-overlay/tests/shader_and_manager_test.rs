@@ -1845,3 +1845,147 @@ fn overlay_manager_live_toggles_allow_screen_capture_across_overlays() {
     manager.shutdown_all(&mut registry);
     let _ = registry.restore_all_windows();
 }
+
+#[test]
+fn smart_dark_hlsl_cleartype_subpixel_text_and_yellow_cell_glare_regression() {
+    let _guard = SHADER_MANAGER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let hw_ctx = D3d11Context::new().expect("hardware D3d11Context");
+    let warp_ctx = D3d11Context::new_warp_for_test().expect("WARP D3d11Context");
+
+    let size = PixelSize {
+        width: 128,
+        height: 64,
+    };
+    let mut bgra = vec![0xFF_u8; (size.width * size.height * 4) as usize];
+    let set_rgb = |buf: &mut [u8], x: u32, y: u32, r: u8, g: u8, b: u8| {
+        let idx = ((y * size.width + x) * 4) as usize;
+        buf[idx] = b;
+        buf[idx + 1] = g;
+        buf[idx + 2] = r;
+        buf[idx + 3] = 0xFF;
+    };
+
+    // Region A (y = 4..28): Realistic ClearType black vertical stems on #FFFFFF background:
+    // 1) 1px dark core at x=20 with warm left fringe x=19 and cool right fringe x=21
+    // 2) Subpixel-shifted 1px thin stem at x=36 (warm orange) + x=37 (cool blue)
+    // 3) Bold 5px black bar at x=52..57 with single-sided warm left fringe x=51 and cool right fringe x=57
+    // 4) Green active tab stem (#107C41) at x=76..78 on #FFFFFF
+    for y in 4..28 {
+        set_rgb(&mut bgra, 19, y, 242, 184, 122);
+        set_rgb(&mut bgra, 20, y, 20, 16, 14);
+        set_rgb(&mut bgra, 21, y, 122, 184, 242);
+
+        set_rgb(&mut bgra, 36, y, 217, 64, 26);
+        set_rgb(&mut bgra, 37, y, 26, 64, 217);
+
+        set_rgb(&mut bgra, 51, y, 230, 140, 64);
+        for x in 52..57 {
+            set_rgb(&mut bgra, x, y, 12, 12, 12);
+        }
+        set_rgb(&mut bgra, 57, y, 64, 140, 230);
+
+        for x in 76..78 {
+            set_rgb(&mut bgra, x, y, 0x10, 0x7C, 0x41);
+        }
+    }
+
+    // Region B (x = 12..100, y = 36..60): Bright yellow spreadsheet highlight cell (#F5F078)
+    // containing a 2px dark glyph stem (#202020) at x = 50..52, y = 42..54.
+    for y in 36..60 {
+        for x in 12..100 {
+            set_rgb(&mut bgra, x, y, 0xF5, 0xF0, 0x78);
+        }
+    }
+    for y in 42..54 {
+        for x in 50..52 {
+            set_rgb(&mut bgra, x, y, 0x20, 0x20, 0x20);
+        }
+    }
+
+    let smart_dark_fx = WindowShaderEffects {
+        smart_dark: true,
+        ..WindowShaderEffects::default()
+    };
+    let dark_cfg = FiltersConfig {
+        dark_smart_preserve_images: true,
+        ..Default::default()
+    };
+
+    for (label, ctx) in [("hardware", &hw_ctx), ("warp", &warp_ctx)] {
+        let filter_mgr = FilterOverlayManager::new(ctx).expect("FilterOverlayManager::new");
+        let src = ctx
+            .create_texture_from_bgra_bytes(size, &bgra)
+            .expect("upload ClearType synthetic texture");
+        let dst = GpuTextureSurface::new(ctx, size).expect("allocate dst texture");
+
+        filter_mgr
+            .render_effects_offscreen(ctx, &src, &dst, smart_dark_fx, &dark_cfg, false, None)
+            .expect("render SmartDark on ClearType synthetic surface");
+        let out = ctx
+            .readback_texture_bgra(dst.texture())
+            .expect("readback ClearType dark output");
+
+        // 1. Thin 1px ClearType stroke core must become solid bright off-white (never hollow black).
+        let core_1px = pixel_bgra(&out, size.width, 20, 16);
+        let core_1px_luma = srgb_luminance(core_1px);
+        assert!(
+            core_1px_luma > 0.78,
+            "[{label}] ClearType 1px stroke core must invert cleanly (> 0.78), got {core_1px_luma:.4} ({core_1px:?})"
+        );
+
+        // 2. Left ClearType fringe (R>G>B on white) must invert to B>G>R dark-mode subpixel polarity.
+        let left_fringe = pixel_bgra(&out, size.width, 19, 16);
+        assert!(
+            left_fringe[0] > left_fringe[1] && left_fringe[1] > left_fringe[2],
+            "[{label}] inverted ClearType left fringe must flip to B > G > R, got BGRA={left_fringe:?}"
+        );
+        let right_fringe = pixel_bgra(&out, size.width, 21, 16);
+        assert!(
+            right_fringe[2] > right_fringe[1] && right_fringe[1] > right_fringe[0],
+            "[{label}] inverted ClearType right fringe must flip to R > G > B, got BGRA={right_fringe:?}"
+        );
+
+        // 3. Subpixel-shifted 1px thin stem must stay bright and readable instead of turning dark.
+        let thin_left = pixel_bgra(&out, size.width, 36, 16);
+        let thin_right = pixel_bgra(&out, size.width, 37, 16);
+        assert!(
+            srgb_luminance(thin_left) > 0.45 && srgb_luminance(thin_right) > 0.45,
+            "[{label}] subpixel-shifted ClearType stem must invert brightly, got left={thin_left:?} right={thin_right:?}"
+        );
+
+        // 4. Bold 5px stroke single-sided left ClearType fringe must also flip cleanly without bright halo.
+        let bold_fringe = pixel_bgra(&out, size.width, 51, 16);
+        let bold_core = pixel_bgra(&out, size.width, 54, 16);
+        assert!(
+            bold_fringe[0] > bold_fringe[2] && srgb_luminance(bold_core) > 0.80,
+            "[{label}] bold stroke ClearType edge & core must invert cleanly, got fringe={bold_fringe:?} core={bold_core:?}"
+        );
+
+        // 5. Green UI accent text (#107C41) must remain green (not inverted to magenta).
+        let green_tab = pixel_bgra(&out, size.width, 76, 16);
+        assert!(
+            green_tab[1] > green_tab[2] + 20 && green_tab[1] > green_tab[0] + 10,
+            "[{label}] green UI text must preserve green hue, got BGRA={green_tab:?}"
+        );
+
+        // 6. Bright yellow cell (#F5F078) must be glare-softened while keeping dark text inside readable.
+        let yellow_bg = pixel_bgra(&out, size.width, 28, 48);
+        let yellow_luma = srgb_luminance(yellow_bg);
+        let yellow_text = pixel_bgra(&out, size.width, 50, 48);
+        let yellow_text_luma = srgb_luminance(yellow_text);
+        assert!(
+            yellow_luma < 0.78
+                && yellow_luma > 0.45
+                && yellow_bg[2] > yellow_bg[0] + 40
+                && yellow_bg[1] > yellow_bg[0] + 40,
+            "[{label}] bright yellow cell should soften glare while preserving warm yellow, got luma={yellow_luma:.4} ({yellow_bg:?})"
+        );
+        assert!(
+            yellow_text_luma < 0.25,
+            "[{label}] dark text inside yellow cell must remain dark and readable, got luma={yellow_text_luma:.4} ({yellow_text:?})"
+        );
+    }
+}

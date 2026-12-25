@@ -56,54 +56,108 @@ float compute_luminance(float3 c)
     return dot(c, float3(0.2126, 0.7152, 0.0722));
 }
 
-float compute_saturation(float3 c)
+float compute_chroma(float3 c)
 {
     float c_max = max(c.r, max(c.g, c.b));
     float c_min = min(c.r, min(c.g, c.b));
-    return (c_max - c_min) / max(c_max, 0.001);
+    return c_max - c_min;
+}
+
+float3 map_dark_curve_channels(float3 inv_c, float3 slate_dark, float3 warm_light)
+{
+    float3 clamped = saturate(inv_c);
+    float3 curved = float3(
+        (clamped.r <= 0.0001) ? 0.0 : pow(clamped.r, 1.05),
+        (clamped.g <= 0.0001) ? 0.0 : pow(clamped.g, 1.05),
+        (clamped.b <= 0.0001) ? 0.0 : pow(clamped.b, 1.05)
+    );
+    return lerp(slate_dark, warm_light, curved);
 }
 
 float3 apply_smart_dark(float3 rgb, float2 uv)
 {
     float luma = compute_luminance(rgb);
-    float sat = compute_saturation(rgb);
+    float center_chroma = compute_chroma(rgb);
 
-    float sat_sum = 0.0;
+    // Vector-average RGB across a 5x3 neighborhood: 5 horizontal pixels cancel opposing
+    // ClearType RGB/BGR subpixel fringes cleanly, whereas real colored photos/icons/fills
+    // preserve strong regional chroma.
+    float3 mean_rgb = float3(0.0, 0.0, 0.0);
     [unroll]
     for (int dy = -1; dy <= 1; ++dy)
     {
         [unroll]
-        for (int dx = -1; dx <= 1; ++dx)
+        for (int dx = -2; dx <= 2; ++dx)
         {
             float2 n_uv = uv + float2((float)dx, (float)dy) * texel_size;
-            sat_sum += compute_saturation(sample_source_rgb(n_uv));
+            mean_rgb += sample_source_rgb(n_uv);
         }
     }
-    float sat_avg = sat_sum * (1.0 / 9.0);
+    mean_rgb *= (1.0 / 15.0);
+    float mean_chroma = compute_chroma(mean_rgb);
+
+    // Detect directional ClearType subpixel antialiasing ramps along horizontal luminance steps:
+    // left edge of a dark stroke on light bg has R >= G >= B with luma_l > luma_r;
+    // right edge has B >= G >= R with luma_r > luma_l.
+    float3 rgb_l = sample_source_rgb(uv - float2(texel_size.x, 0.0));
+    float3 rgb_r = sample_source_rgb(uv + float2(texel_size.x, 0.0));
+    float luma_l = compute_luminance(rgb_l);
+    float luma_r = compute_luminance(rgb_r);
+    float neighbor_chroma = max(compute_chroma(rgb_l), compute_chroma(rgb_r));
+    bool is_cleartype_ramp =
+        ((rgb.r >= rgb.g && rgb.g >= rgb.b) && (luma_l > luma_r + 0.12)) ||
+        ((rgb.b >= rgb.g && rgb.g >= rgb.r) && (luma_r > luma_l + 0.12));
 
     float image_mask = 0.0;
     if (preserve_images >= 0.5)
     {
-        image_mask = saturate(max(
-            smoothstep(0.22, 0.42, sat),
-            smoothstep(0.18, 0.35, sat_avg)
-        ));
+        image_mask = smoothstep(0.18, 0.28, mean_chroma);
+        if (is_cleartype_ramp && mean_chroma < 0.24)
+        {
+            image_mask *= smoothstep(0.18, 0.26, mean_chroma);
+        }
     }
 
     // Smooth eye-care dark curve:
     // L = 1.0 (#FFFFFF) -> ~0.12 deep slate gray (#1E1E22)
     // L <= 0.07 (#111111) -> ~0.87..0.92 crisp warm off-white
-    float inv = saturate(1.0 - luma);
-    float inv_curve = (inv <= 0.0001) ? 0.0 : pow(inv, 1.05);
     float3 slate_dark = float3(0.118, 0.118, 0.133);
     float3 warm_light = float3(0.925, 0.918, 0.902);
+
+    // Per-channel dark curve inversion matches native dark-mode ClearType subpixel geometry
+    // (uncovered background subpixels become dark; covered glyph subpixels become bright).
+    float3 per_channel_ui = map_dark_curve_channels(1.0 - rgb, slate_dark, warm_light);
+
+    // Hue-preserving luminance inversion keeps genuinely colored UI accents (green active tabs,
+    // blue links, tinted toolbars) recognizable instead of inverting their hue.
+    float inv = saturate(1.0 - luma);
+    float inv_curve = (inv <= 0.0001) ? 0.0 : pow(inv, 1.05);
     float3 base_ui = lerp(slate_dark, warm_light, inv_curve);
-
-    // Preserve subtle low-saturation UI tint differences smoothly.
     float3 chroma_delta = rgb - float3(luma, luma, luma);
-    float3 inverted_ui_rgb = saturate(base_ui + chroma_delta * 0.65);
+    float3 hue_preserved_ui = saturate(base_ui + chroma_delta * 0.72);
 
-    return saturate(lerp(inverted_ui_rgb, rgb, image_mask));
+    float cleartype_blend = 1.0 - smoothstep(0.03, 0.09, center_chroma);
+    if (is_cleartype_ramp)
+    {
+        float ramp_achromatic = max(
+            1.0 - smoothstep(0.08, 0.18, mean_chroma),
+            1.0 - smoothstep(0.04, 0.12, neighbor_chroma)
+        );
+        cleartype_blend = max(cleartype_blend, ramp_achromatic);
+    }
+    float3 inverted_ui_rgb = lerp(hue_preserved_ui, per_channel_ui, cleartype_blend);
+
+    // Softly attenuate blinding high-luminance preserved fills (such as neon yellow spreadsheet
+    // highlight cells) while leaving mid-tone photos/icons vivid and dark text inside cells sharp.
+    float3 preserved_rgb = rgb;
+    float glare_knee = lerp(0.82, 0.58, smoothstep(0.10, 0.30, center_chroma));
+    if (luma > glare_knee)
+    {
+        float damped_luma = glare_knee + (luma - glare_knee) * 0.28;
+        preserved_rgb = saturate(rgb * (damped_luma / max(luma, 0.001)));
+    }
+
+    return saturate(lerp(inverted_ui_rgb, preserved_rgb, image_mask));
 }
 
 float4 ps_main(VsOut input) : SV_Target
