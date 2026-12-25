@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LumaPane — 让 Windows 窗口为你所用</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header class="site-nav">
+    <div class="container nav-inner">
+      <button class="brand" data-go="home" type="button">
+        <img src="./assets/lumapane-logo.png" alt="LumaPane" />
+        <span>LumaPane</span>
+      </button>
+
+      <nav class="nav-menu" aria-label="Primary navigation">
+        <button class="nav-link active" data-go="home" type="button" data-t="navHome"></button>
+
+        <div class="nav-item-wrap" id="featMenuWrap">
+          <button class="nav-link" id="featMenuBtn" type="button">
+            <span data-t="navFeatures"></span>
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="dropdown-menu" id="featDropdown">
+            <button class="dd-item" data-feature="topmost" type="button">
+              <div class="dd-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></div>
+              <div><strong data-t="dd1t"></strong><span data-t="dd1d"></span></div>
+            </button>
+            <button class="dd-item" data-feature="opacity" type="button">
+              <div class="dd-icon"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M9 21h9a3 3 0 0 0 3-3V9"/></svg></div>
+              <div><strong data-t="dd2t"></strong><span data-t="dd2d"></span></div>
+            </button>
+            <button class="dd-item" data-feature="eyecare" type="button">
+              <div class="dd-icon"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-14.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></div>
+              <div><strong data-t="dd3t"></strong><span data-t="dd3d"></span></div>
+            </button>
+            <button class="dd-item" data-feature="pip" type="button">
+              <div class="dd-icon"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="9" width="8" height="6" rx="1"/></svg></div>
+              <div><strong data-t="dd4t"></strong><span data-t="dd4d"></span></div>
+            </button>
+          </div>
+        </div>
+
+        <button class="nav-link" data-go="changelog" type="button" data-t="navChangelog"></button>
+        <button class="nav-link" data-go="download" type="button" data-t="navDownload"></button>
+      </nav>
+
+      <div class="nav-right">
+        <button class="lang-btn" id="langBtn" type="button">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span id="langTxt">EN</span>
+        </button>
+        <button class="nav-dl-btn" data-go="download" type="button">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span data-t="navCta"></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ==================== VIEW 1: PRODUCT LANDING HOME ==================== -->
+    <section class="route active" id="route-home">
+      <div class="hero-section">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <div class="hero-tag">
+              <span style="width:7px;height:7px;border-radius:50%;background:var(--emerald);"></span>
+              <span data-t="heroTag"></span>
+            </div>
+            <h1 data-t="heroTitle"></h1>
+            <p class="lead" data-t="heroLead"></p>
+            <div class="hero-cta-row">
+              <button class="btn-primary" data-go="download" type="button">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span data-t="heroDlBtn"></span>
+              </button>
+              <button class="btn-secondary" id="heroCopyBtn" type="button" data-t="heroCopyLink"></button>
+            </div>
+            <div class="trust-line">
+              <span><svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg><span data-t="trust1"></span></span>
+              <span><svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg><span data-t="trust2"></span></span>
+              <span><svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg><span data-t="trust3"></span></span>
+            </div>
+          </div>
+
+          <!-- REAL DRAGGABLE WINDOWS SANDBOX (Inspired by WindowTop "Try it") -->
+          <div class="hero-sandbox-wrap">
+            <div class="try-hint">
+              <span data-t="tryItHint"></span>
+              <button class="learn-more-btn" id="resetWinsBtn" type="button" data-t="resetWins"></button>
+            </div>
+            <div class="sandbox-desktop" id="sandboxDesktop">
+              <!-- Draggable Window 1: Checklist App underneath -->
+              <div class="sim-win" id="simWinA" style="left:22px;top:24px;width:305px;height:330px;z-index:2;">
+                <div class="sim-titlebar" data-drag="simWinA">
+                  <span data-t="winATitle"></span>
+                  <div class="top-cue"></div>
+                  <div class="win-toolbar-float">
+                    <button class="tb-tool" data-act="pin" title="Topmost"><svg class="ico" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></button>
+                    <button class="tb-tool" data-act="alpha" title="Opacity"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg></button>
+                    <button class="tb-tool" data-act="dark" title="Dark Shader"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+                  </div>
+                  <span>— ×</span>
+                </div>
+                <div class="sim-body">
+                  <strong style="font-size:14px;" data-t="winAHeading"></strong>
+                  <div class="sim-note-list">
+                    <button class="sim-check" type="button" data-t="chk1"></button>
+                    <button class="sim-check done" type="button" data-t="chk2"></button>
+                    <button class="sim-check" type="button" data-t="chk3"></button>
+                    <button class="sim-check" type="button" data-t="chk4"></button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Draggable Window 2: LumaPane Topmost Document -->
+              <div class="sim-win is-topmost show-bar" id="simWinB" style="right:22px;top:52px;width:335px;height:348px;z-index:5;">
+                <div class="sim-titlebar" data-drag="simWinB">
+                  <span data-t="winBTitle"></span>
+                  <div class="top-cue"></div>
+                  <div class="win-toolbar-float">
+                    <button class="tb-tool on" data-act="pin" title="Topmost"><svg class="ico" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></button>
+                    <button class="tb-tool" data-act="alpha" title="Opacity"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg></button>
+                    <button class="tb-tool" data-act="pierce" title="Click-Through"><svg class="ico" viewBox="0 0 24 24"><path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/></svg></button>
+                    <button class="tb-tool" data-act="paper" title="Paper Filter"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></svg></button>
+                    <button class="tb-tool" data-act="dark" title="Smart Dark"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+                  </div>
+                  <span>— ×</span>
+                </div>
+                <div class="sim-body">
+                  <strong style="font-size:15px;" data-t="winBHeading"></strong>
+                  <p class="muted" style="margin:6px 0 12px;" data-t="winBP"></p>
+                  <div style="border-radius:10px;overflow:hidden;border:1px solid rgba(0,0,0,0.08);">
+                    <img src="./assets/06-hover-toolbar-expanded.png" alt="Real hover toolbar" style="height:152px;width:100%;object-fit:cover;" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="w11-taskbar">
+                <div class="w11-app-dot"><svg class="ico" style="width:13px;height:13px;" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/></svg></div>
+                <div class="w11-app-dot"><img src="./assets/lumapane-logo.png" alt="LumaPane Tray" style="width:15px;height:15px;border-radius:3px;" /></div>
+                <div class="w11-app-dot"><svg class="ico" style="width:13px;height:13px;" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CHAPTER 1: PIXPIN-STYLE AUTO-DEMO EYE-CARE STRIP ("自动演示中 · 点击工具即可切换") -->
+      <section class="feature-chapter">
+        <div class="container chapter-wrap">
+          <div class="chapter-copy">
+            <div class="chapter-icon"><svg class="ico ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-14.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></div>
+            <h2 data-t="c1Title"></h2>
+            <p data-t="c1Desc"></p>
+            <button class="learn-more-btn" data-feature="eyecare" type="button">
+              <span data-t="learnMore"></span>
+              <svg class="ico" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </button>
+          </div>
+
+          <div class="demo-board">
+            <div class="demo-bar">
+              <div class="tool-strip" id="eyeStrip">
+                <button class="strip-btn active" data-sh="normal" type="button" data-t="shNormal"></button>
+                <button class="strip-btn" data-sh="dark" type="button" data-t="shDark"></button>
+                <button class="strip-btn" data-sh="paper" type="button" data-t="shPaper"></button>
+                <button class="strip-btn" data-sh="mono" type="button" data-t="shMono"></button>
+                <button class="strip-btn" data-sh="spot" type="button" data-t="shSpot"></button>
+              </div>
+              <span style="font-size:12.5px;color:var(--ink-3);" id="eyeAutoLabel" data-t="autoStatus"></span>
+            </div>
+
+            <div class="eyecare-canvas" id="eyeCanvas">
+              <div>
+                <h3 style="margin:0 0 8px;font-size:17px;" data-t="eyeDocH"></h3>
+                <p style="margin:0 0 10px;font-size:13.5px;" data-t="eyeDocP1"></p>
+                <p style="margin:0;font-size:13.5px;" data-t="eyeDocP2"></p>
+              </div>
+              <div class="eyecare-photo">
+                <img src="./assets/09a-smart-dark-shader.png" alt="Real shader photo preservation" />
+              </div>
+              <div class="spot-overlay" id="spotOverlay"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 2: WGC PIP + AUTO-MOVE AVOIDANCE -->
+      <section class="feature-chapter tinted">
+        <div class="container chapter-wrap flip">
+          <div class="demo-board">
+            <div class="demo-bar">
+              <strong style="font-size:14px;" data-t="pipBoardTitle"></strong>
+              <span style="font-size:12.5px;color:var(--ink-3);" id="pipHintTxt" data-t="pipBoardSub"></span>
+            </div>
+            <div class="pip-board" id="pipBoard">
+              <div class="pip-obstacle" id="pipObs" data-t="pipObsTxt"></div>
+              <div class="pip-card" id="pipCard">
+                <div class="win-chrome"><span>PiP · 60fps</span><span>Auto-Move</span></div>
+                <img src="./assets/08-pip-cropped-window.png" alt="Real cropped PiP" />
+              </div>
+            </div>
+          </div>
+
+          <div class="chapter-copy">
+            <div class="chapter-icon"><svg class="ico ico-lg" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="9" width="8" height="6" rx="1"/></svg></div>
+            <h2 data-t="c2Title"></h2>
+            <p data-t="c2Desc"></p>
+            <button class="learn-more-btn" data-feature="pip" type="button">
+              <span data-t="learnMore"></span>
+              <svg class="ico" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 3: WINDOWTOP STYLE "EVERYTHING LUMAPANE DOES" REAL E2E SHOWCASE GRID -->
+      <section class="feature-chapter">
+        <div class="container">
+          <div style="text-align:center;max-width:640px;margin:0 auto;">
+            <h2 style="margin:0 0 10px;font-size:clamp(26px,3.2vw,36px);letter-spacing:-0.03em;" data-t="allTitle"></h2>
+            <p style="margin:0;color:var(--ink-2);" data-t="allSub"></p>
+          </div>
+          <div class="all-features-grid">
+            <button class="feat-mini-card" data-feature="topmost" type="button">
+              <img src="./assets/03-topmost-border-overlay.png" alt="Always on Top rounded border" />
+              <strong data-t="f1t"></strong>
+              <span data-t="f1d"></span>
+            </button>
+            <button class="feat-mini-card" data-feature="opacity" type="button">
+              <img src="./assets/01-settings-on-demand-webview2.png" alt="Zero idle WebView2 Settings UI" />
+              <strong data-t="f2t"></strong>
+              <span data-t="f2d"></span>
+            </button>
+            <button class="feat-mini-card" data-feature="eyecare" type="button">
+              <img src="./assets/09b-paper-eink-shader.png" alt="Paper tint and shaders" />
+              <strong data-t="f3t"></strong>
+              <span data-t="f3d"></span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- ==================== VIEW 2: DEDICATED FEATURE DETAIL PAGE (Like windowtop.info/features/...) ==================== -->
+    <section class="route" id="route-feature">
+      <div class="detail-hero">
+        <div class="container">
+          <button class="breadcrumb" data-go="home" type="button">
+            <svg class="ico" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+            <span data-t="backHome"></span>
+          </button>
+          <h1 id="featDetailTitle"></h1>
+          <p id="featDetailSub"></p>
+        </div>
+      </div>
+      <div class="container detail-body">
+        <div class="detail-grid">
+          <div class="detail-shot">
+            <img id="featDetailImg" src="./assets/03-topmost-border-overlay.png" alt="Feature real screenshot" />
+          </div>
+          <div>
+            <div class="spec-list" id="featDetailSpecs"></div>
+            <div style="margin-top:24px;display:flex;gap:12px;flex-wrap:wrap;">
+              <button class="btn-primary" data-go="download" type="button" data-t="heroDlBtn"></button>
+              <button class="btn-secondary" data-go="changelog" type="button" data-t="navChangelog"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: CHANGELOG ==================== -->
+    <section class="route" id="route-changelog">
+      <div class="container subpage-wrap">
+        <h1 style="margin:0 0 8px;font-size:clamp(30px,3.8vw,42px);letter-spacing:-0.03em;" data-t="chgTitle"></h1>
+        <p style="margin:0 0 28px;color:var(--ink-2);" data-t="chgSub"></p>
+        <div id="changelogBody"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: DOWNLOAD CENTER ==================== -->
+    <section class="route" id="route-download">
+      <div class="container subpage-wrap">
+        <h1 style="margin:0 0 8px;font-size:clamp(30px,3.8vw,42px);letter-spacing:-0.03em;" data-t="dlTitle"></h1>
+        <p style="margin:0;color:var(--ink-2);" data-t="dlSub"></p>
+
+        <div class="mirror-strip">
+          <div>
+            <strong style="display:block;font-size:15px;" data-t="mirrorTitle"></strong>
+            <span style="font-size:13.5px;color:var(--ink-2);" data-t="mirrorSub"></span>
+          </div>
+          <div class="mirror-pills" id="mirrorPills"></div>
+        </div>
+
+        <div class="dl-cards" id="dlCards"></div>
+
+        <div class="release-card">
+          <div>
+            <span class="ver-badge">SHA-256 Verify</span>
+            <p style="font-size:13.5px;color:var(--ink-2);margin-top:12px;" data-t="dlNote"></p>
+          </div>
+          <div>
+            <h3 style="margin:0 0 8px;" data-t="dlCmdTitle"></h3>
+            <div style="font-family:var(--mono);font-size:13px;padding:12px 14px;background:var(--bg-subtle);border-radius:10px;border:1px solid var(--line);">
+              Get-FileHash .\LumaPane_0.1.0_x64-setup.exe -Algorithm SHA256
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container site-footer">
+    <span>LumaPane · Native Windows 10 / 11 Utility</span>
+    <span data-t="footerTxt"></span>
+  </footer>
+</body>
+</html>

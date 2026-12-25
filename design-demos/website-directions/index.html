@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LumaPane · 让窗口，听你的</title>
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="fluent.css">
+  <script defer src="assets/icons.js"></script>
+  <script defer src="site.js"></script>
+</head>
+<body class="fluent">
+  <header></header>
+  <main>
+    <section class="hero">
+      <div class="intro">
+        <h1>让窗口，听你的</h1>
+        <p>置顶、半透明、画中画。给 Windows 窗口多一点自由。</p>
+        <div class="actions">
+          <button class="primary" data-download><i data-icon="Windows"></i>免费下载 Windows 版</button>
+          <button data-tour><i data-icon="CirclePlay"></i>观看演示</button>
+        </div>
+      </div>
+      <div class="scene" id="experience" aria-label="一边查旅行攻略，一边整理行程">
+        <div class="back browser">
+          <div class="tabs"><i data-icon="PanelLeft"></i><span><i data-icon="Mountain"></i>多洛米蒂 · 徒步指南<i data-icon="X"></i></span><i data-icon="Plus"></i><div class="caption"></div></div>
+          <div class="address"><i data-icon="ArrowLeft"></i><i data-icon="ArrowRight"></i><i data-icon="RotateCcw"></i><span><i data-icon="LockKeyhole"></i>atlas.example / dolomites<i data-icon="Star"></i></span><i data-icon="Ellipsis"></i></div>
+          <div class="album">
+            <img src="assets/lake.webp" alt="群山环绕的布莱埃斯湖">
+            <div class="location"><i data-icon="MapPin"></i>意大利 · 南蒂罗尔</div>
+            <strong lang="en">Dolomites</strong>
+            <div class="photos" aria-label="切换旅行照片">
+              <button aria-label="湖上泛舟" aria-pressed="true"><img src="assets/lake.webp" alt=""></button>
+              <button aria-label="湖边木屋" aria-pressed="false"><img src="assets/huts.webp" alt=""></button>
+              <button aria-label="山间徒步" aria-pressed="false"><img src="assets/trail.webp" alt=""></button>
+            </div>
+          </div>
+        </div>
+        <div class="floating">
+          <div class="tools"></div>
+          <section class="pane note">
+            <div class="handle"><i data-icon="NotebookPen"></i>旅行笔记<div class="caption"></div></div>
+            <div class="note-content">
+              <div class="kicker">TRAVEL PLAN</div>
+              <h2>多洛米蒂徒步清单</h2>
+              <label><input type="checkbox" checked>预订湖边小屋</label>
+              <label><input type="checkbox" checked>下载离线地图</label>
+              <label><input type="checkbox">确认登山巴士时刻</label>
+              <label><input type="checkbox">收拾相机和登山装备</label>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="hint"><i data-icon="MoveHorizontal"></i>拖动笔记，或用悬浮工具栏调整窗口<button data-reset>复位</button></div>
+    </section>
+  </main>
+  <footer></footer>
+</body>
+</html>

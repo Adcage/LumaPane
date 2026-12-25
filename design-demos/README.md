@@ -28,3 +28,6 @@
 | [example-preview](<example-preview/README.md>) | `/demo` 预览挂载连通性示例原型 | 示例（可随时替换或删除） |
 | [filter-alternatives](<filter-alternatives/README.md>) | 护眼与专注（Filters & Focus）双层交互原型：Paper 纸感 / E-Ink 墨水屏 / 真·亚克力 / 聚光灯（圆形聚焦+单窗与全桌面适配+自动压暗非活动窗） | 探索待定稿 |
 | [settings-ux-redesign](<settings-ux-redesign/README.md>) | 设置中心全量交互体验重塑原型：吸顶实时预览、分页标签、全站去黑话与交互演示、3%透明度与粗/细双步长、快捷键分区、统一数据模型应用自动记忆 | 探索待评审 |
+| [website-fusion](<website-fusion/README.md>) | 融合官网：明暗双主题分栏首屏、画中画、滚动滤镜对照、鼠标穿透与下载中心 | 独立原型，待评审 |
+| [website-directions](<website-directions/README.md>) | 官网首屏三方向交互对比：原生通透、沉浸工作台、极简阅读 | 待用户评审 |
+| [website-showcase](<website-showcase/README.md>) | 宣传与下载官网高保真多视图动画原型（真实四路由切换、3D 滚动展平 + 自动编排产品秀场、交互实验室、版本历程与 GitHub 多线路中转下载中心） | 待用户评审 |

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LumaPane · 沉浸工作台</title>
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="studio.css">
+  <script defer src="assets/icons.js"></script>
+  <script defer src="site.js"></script>
+</head>
+<body class="studio">
+  <header></header>
+  <main>
+    <section class="hero wrap">
+      <div class="intro">
+        <div class="platform"><i data-icon="Windows"></i>Windows 10 / 11</div>
+        <h1>窗口在前，<br>专注不变。</h1>
+        <p>把参考画面留在角落，继续手上的剪辑。<br>画中画挡住了时间线？让它自己让开。</p>
+        <div class="actions">
+          <button class="primary" data-download><i data-icon="Download"></i>免费下载</button>
+          <button data-tour><i data-icon="CirclePlay"></i>看它让位</button>
+        </div>
+      </div>
+      <div class="scene" id="experience" aria-label="剪辑夜景时对照参考画面">
+        <div class="back editor">
+          <div class="title"><i data-icon="Film"></i>Northbound<span>凌晨四点 · 剪辑</span><div class="caption"></div></div>
+          <div class="canvas">
+            <aside><i data-icon="Film"></i><i data-icon="Scissors"></i><i data-icon="Layers3"></i><i data-icon="SlidersHorizontal"></i><i data-icon="Aperture"></i></aside>
+            <div class="footage"><img src="assets/stars.webp" alt="星空下的雪山"><small>00:00:12:08</small></div>
+          </div>
+          <div class="playback"><span>4K &nbsp; / &nbsp; 24 fps</span><i data-icon="SkipBack"></i><i data-icon="Play"></i><i data-icon="SkipForward"></i><i data-icon="Maximize2"></i></div>
+          <div class="timeline">
+            <div class="ruler"><span>00:00</span><span>00:08</span><span>00:16</span><span>00:24</span><span>00:32</span></div>
+            <div class="strip"><i data-icon="Film"></i><span></span><span></span><span></span></div>
+            <div class="strip"><i data-icon="Music2"></i><div class="wave"></div></div>
+            <div class="playhead"></div>
+          </div>
+        </div>
+        <div class="floating">
+          <div class="tools"></div>
+          <div class="pane pip">
+            <div class="handle"><i data-icon="PictureInPicture2"></i>参考画面<div class="caption"></div></div>
+            <div class="pan"><img src="assets/sunset.webp" alt="山顶的最后一抹余晖"></div>
+            <div class="scrub"><button type="button" aria-label="暂停参考画面" data-motion><i data-icon="Pause"></i></button><div></div><i data-icon="Volume2"></i></div>
+          </div>
+        </div>
+      </div>
+      <div class="controls">
+        <div class="modes" aria-label="画中画体验模式">
+          <button data-mode="avoid" aria-pressed="true"><i data-icon="PictureInPicture2"></i>自动避让</button>
+          <button data-mode="focus" aria-pressed="false"><i data-icon="Focus"></i>聚光灯</button>
+          <button data-mode="fade" aria-pressed="false"><i data-icon="Contrast"></i>半透明</button>
+        </div>
+        <div class="hint"><span>拖动参考画面到时间线上，再松手</span><button data-reset>复位</button></div>
+      </div>
+    </section>
+  </main>
+  <footer></footer>
+</body>
+</html>
