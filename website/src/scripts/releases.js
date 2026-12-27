@@ -123,6 +123,10 @@ export function initDownloadPage(pageData) {
   const pkgTitle = $('#pkg-title');
   const pageMeta = $('#download-meta');
   const fileEl = $('#file');
+  const fileSizeEl = $('#file-size');
+  const versionBanner = $('#version-banner');
+  const versionBannerText = $('#version-banner-text');
+  const resetLatestBtn = $('#reset-latest-version');
   const statusEl = $('#download-status');
   const hashEl = $('#expected-sha256');
   const mirrorNoteEl = $('#mirror-note');
@@ -194,7 +198,14 @@ export function initDownloadPage(pageData) {
     const asset = (release.assets || []).find((a) => a.kind === selectedPkg);
     const activeBtn = pkgButtons.find((btn) => btn.dataset.package === selectedPkg) || pkgButtons[0];
 
-    pkgButtons.forEach((btn) => pressed(btn, btn === activeBtn));
+    pkgButtons.forEach((btn) => {
+      pressed(btn, btn === activeBtn);
+      const sizeSlot = $('[data-pkg-size]', btn);
+      if (sizeSlot) {
+        const matched = (release.assets || []).find((a) => a.kind === btn.dataset.package);
+        sizeSlot.textContent = matched ? formatBytes(matched.size) : '';
+      }
+    });
     const titleLabel = activeBtn ? $('strong', activeBtn)?.textContent || '' : '';
     if (pkgTitle) pkgTitle.textContent = titleLabel;
     if (pageMeta) {
@@ -202,8 +213,23 @@ export function initDownloadPage(pageData) {
         .replace('{version}', release.version);
     }
 
+    const latestVersion = manifest.versions.latest || manifest.versions.releases[0]?.version;
+    if (versionBanner) {
+      const isOlder = Boolean(latestVersion && release.version !== latestVersion);
+      versionBanner.hidden = !isOlder;
+      if (isOlder && versionBannerText) {
+        versionBannerText.textContent = (copyText.olderVersionBanner || 'v{version}')
+          .replace('{version}', release.version);
+      }
+    }
+
     const fileName = asset ? asset.name : defaultFileName(release.version, selectedPkg);
     if (fileEl) fileEl.textContent = fileName;
+    if (fileSizeEl) {
+      const sizeText = asset ? formatBytes(asset.size) : '';
+      fileSizeEl.textContent = sizeText;
+      fileSizeEl.hidden = !sizeText;
+    }
 
     const releasesUrl = `https://github.com/${repo}/releases`;
     if (releasesLink) releasesLink.href = asset ? `${releasesUrl}/tag/${release.tag}` : releasesUrl;
@@ -223,6 +249,7 @@ export function initDownloadPage(pageData) {
         statusEl.textContent = (copyText.statusReady || '{size} · {channel}')
           .replace('{size}', formatBytes(asset.size))
           .replace('{channel}', channelLabel);
+        statusEl.hidden = true;
       }
       if (hashEl) hashEl.textContent = asset.sha256;
       if (commandEl) {
@@ -237,7 +264,10 @@ export function initDownloadPage(pageData) {
         if (btnLabel) btnLabel.textContent = copyText.downloadNow || 'Download';
       }
     } else {
-      if (statusEl) statusEl.textContent = copyText.statusPending || '';
+      if (statusEl) {
+        statusEl.textContent = copyText.statusPending || '';
+        statusEl.hidden = false;
+      }
       if (hashEl) hashEl.textContent = copyText.hashPending || '';
       if (commandEl) {
         commandEl.textContent = `Get-FileHash .\\${fileName} -Algorithm SHA256`;
@@ -266,6 +296,15 @@ export function initDownloadPage(pageData) {
     versionSelect.onchange = () => {
       userPickedVersion = true;
       selectedVersion = versionSelect.value;
+      render();
+    };
+  }
+
+  if (resetLatestBtn) {
+    resetLatestBtn.onclick = () => {
+      userPickedVersion = false;
+      selectedVersion = manifest.versions.latest || manifest.versions.releases[0]?.version || '0.1.0';
+      if (versionSelect) versionSelect.value = selectedVersion;
       render();
     };
   }

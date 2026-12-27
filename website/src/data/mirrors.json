@@ -3,30 +3,30 @@
   "githubRepo": "Adcage/LumaPane",
   "mirrors": [
     {
-      "id": "ghfast",
-      "label": {
-        "zh-CN": "加速线路 A · ghfast",
-        "en": "Mirror A · ghfast"
-      },
-      "kind": "proxy",
-      "note": {
-        "zh-CN": "第三方公共 GitHub 加速中转，适合国内常规网络",
-        "en": "3rd-party GitHub download proxy for mainland China"
-      },
-      "template": "https://ghfast.top/{url}"
-    },
-    {
       "id": "gh-proxy",
       "label": {
-        "zh-CN": "加速线路 B · gh-proxy",
-        "en": "Mirror B · gh-proxy"
+        "zh-CN": "加速线路 A · gh-proxy.com",
+        "en": "Mirror A · gh-proxy.com"
       },
       "kind": "proxy",
       "note": {
-        "zh-CN": "第三方公共 GitHub 加速备用线路",
-        "en": "Alternative 3rd-party GitHub download proxy"
+        "zh-CN": "第三方 GitHub 加速中转，适合国内常规网络",
+        "en": "3rd-party GitHub download proxy for mainland China"
       },
       "template": "https://gh-proxy.com/{url}"
+    },
+    {
+      "id": "gh-proxy-org",
+      "label": {
+        "zh-CN": "加速线路 B · gh-proxy.org",
+        "en": "Mirror B · gh-proxy.org"
+      },
+      "kind": "proxy",
+      "note": {
+        "zh-CN": "第三方 GitHub 加速备用线路",
+        "en": "Alternative 3rd-party GitHub download proxy"
+      },
+      "template": "https://gh-proxy.org/{url}"
     },
     {
       "id": "ghproxy-net",
@@ -36,7 +36,7 @@
       },
       "kind": "proxy",
       "note": {
-        "zh-CN": "第三方公共 GitHub 加速备用线路",
+        "zh-CN": "第三方 GitHub 加速备用线路",
         "en": "Backup 3rd-party GitHub download proxy"
       },
       "template": "https://ghproxy.net/{url}"

@@ -459,7 +459,10 @@ function renderDownloadMain(locale, routes, versions, mirrors) {
   const localeKey = locale.lang === 'en' ? 'en' : 'zh-CN';
   const latest = versions.releases.find((r) => r.version === versions.latest) || versions.releases[0] || { version: '0.1.0', tag: 'v0.1.0', assets: [] };
   const nsisAsset = (latest.assets || []).find((a) => a.kind === 'nsis');
+  const portableAsset = (latest.assets || []).find((a) => a.kind === 'portable');
+  const msiAsset = (latest.assets || []).find((a) => a.kind === 'msi');
   const initialFile = nsisAsset ? nsisAsset.name : `LumaPane_${latest.version}_x64-setup.exe`;
+  const initialSize = nsisAsset ? formatBytes(nsisAsset.size) : '';
 
   const versionOpts = versions.releases
     .map((rel) => {
@@ -474,6 +477,10 @@ function renderDownloadMain(locale, routes, versions, mirrors) {
 
   const githubReleasesUrl = `https://github.com/${mirrors.githubRepo || 'Adcage/LumaPane'}/releases`;
   const initialMeta = d.metaTemplate.replace('{version}', latest.version);
+  const pkgSizeBadge = (asset) => {
+    const size = asset ? formatBytes(asset.size) : '';
+    return `<em class="pkg-size" data-pkg-size>${escapeHtml(size)}</em>`;
+  };
 
   return `<main id="download" class="subpage">
     <div class="wrap">
@@ -486,33 +493,57 @@ function renderDownloadMain(locale, routes, versions, mirrors) {
       <div class="download-panel">
         <div class="choices">
           <h2>${escapeHtml(d.choicesHeading)}</h2>
-          <button type="button" data-package="nsis" aria-pressed="true"><i data-icon="MonitorDown"></i><span><strong>${escapeHtml(d.packages.nsis.title)}</strong><small>${escapeHtml(d.packages.nsis.desc)}</small></span><b>${escapeHtml(d.recommended)}</b></button>
-          <button type="button" data-package="portable" aria-pressed="false"><i data-icon="FolderArchive"></i><span><strong>${escapeHtml(d.packages.portable.title)}</strong><small>${escapeHtml(d.packages.portable.desc)}</small></span></button>
-          <button type="button" data-package="msi" aria-pressed="false"><i data-icon="Package"></i><span><strong>${escapeHtml(d.packages.msi.title)}</strong><small>${escapeHtml(d.packages.msi.desc)}</small></span></button>
+          <button type="button" data-package="nsis" aria-pressed="true"><i data-icon="MonitorDown"></i><span><strong>${escapeHtml(d.packages.nsis.title)}</strong><small>${escapeHtml(d.packages.nsis.desc)}</small></span><span class="choice-aside"><b>${escapeHtml(d.recommended)}</b>${pkgSizeBadge(nsisAsset)}</span></button>
+          <button type="button" data-package="portable" aria-pressed="false"><i data-icon="FolderArchive"></i><span><strong>${escapeHtml(d.packages.portable.title)}</strong><small>${escapeHtml(d.packages.portable.desc)}</small></span><span class="choice-aside">${pkgSizeBadge(portableAsset)}</span></button>
+          <button type="button" data-package="msi" aria-pressed="false"><i data-icon="Package"></i><span><strong>${escapeHtml(d.packages.msi.title)}</strong><small>${escapeHtml(d.packages.msi.desc)}</small></span><span class="choice-aside">${pkgSizeBadge(msiAsset)}</span></button>
         </div>
         <div class="delivery">
-          <img src="${routes.assetPrefix}/assets/logo.png" alt="">
-          <h2 id="pkg-title">${escapeHtml(d.packages.nsis.title)}</h2>
-          <code id="file">${escapeHtml(initialFile)}</code>
-          <label for="version-select">${escapeHtml(d.versionLabel)}</label>
-          <select id="version-select">${versionOpts}</select>
-          <label for="channel">${escapeHtml(d.channelLabel)}</label>
-          <select id="channel">${mirrorOpts}</select>
+          <div class="delivery-head">
+            <img src="${routes.assetPrefix}/assets/logo.png" alt="">
+            <div>
+              <h2 id="pkg-title">${escapeHtml(d.packages.nsis.title)}</h2>
+              <div class="delivery-file">
+                <code id="file">${escapeHtml(initialFile)}</code>
+                <span class="file-size" id="file-size"${initialSize ? '' : ' hidden'}>${escapeHtml(initialSize)}</span>
+              </div>
+            </div>
+          </div>
+          <div class="version-banner" id="version-banner" hidden>
+            <span id="version-banner-text"></span>
+            <button type="button" id="reset-latest-version">${escapeHtml(d.switchToLatest || 'Latest')}</button>
+          </div>
+          <div class="channel-field">
+            <label for="channel">${escapeHtml(d.channelLabel)}</label>
+            <select id="channel">${mirrorOpts}</select>
+          </div>
+          <a class="primary" id="download-btn" href="${escapeHtml(githubReleasesUrl)}"><i data-icon="Download"></i><span>${escapeHtml(d.downloadNow)}</span></a>
+          <div class="delivery-foot">
+            <small id="mirror-note">${escapeHtml(d.proxyNotice)}</small>
+            <a class="secondary-link" id="releases-fallback" href="${escapeHtml(githubReleasesUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.goReleases)}<i data-icon="ArrowUpRight"></i></a>
+          </div>
+          <small id="download-status" hidden>${escapeHtml(d.statusPending)}</small>
+        </div>
+      </div>
+      <div class="download-extras">
+        <details class="verify">
+          <summary>${escapeHtml(d.verifySummary)}</summary>
+          <p>${escapeHtml(d.verifyDesc)}</p>
           <div class="asset-meta">
             <strong>${escapeHtml(d.expectedHashLabel)}</strong>
             <code id="expected-sha256">${escapeHtml(nsisAsset?.sha256 || d.hashPending)}</code>
           </div>
-          <a class="primary" id="download-btn" href="${escapeHtml(githubReleasesUrl)}"><i data-icon="Download"></i><span>${escapeHtml(d.downloadNow)}</span></a>
-          <small id="download-status">${escapeHtml(d.statusPending)}</small>
-          <small id="mirror-note">${escapeHtml(d.proxyNotice)}</small>
-          <a class="secondary-link" id="releases-fallback" href="${escapeHtml(githubReleasesUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.goReleases)}<i data-icon="ArrowUpRight"></i></a>
-        </div>
+          <div class="verify-cmd"><code id="command">Get-FileHash .\\${escapeHtml(initialFile)} -Algorithm SHA256</code><button type="button" id="copy">${escapeHtml(d.copyCmd)}</button></div>
+        </details>
+        <details class="history-versions">
+          <summary>${escapeHtml(d.historySummary || d.versionLabel)}</summary>
+          <p>${escapeHtml(d.historyDesc || '')}</p>
+          <div class="version-picker">
+            <label for="version-select">${escapeHtml(d.versionLabel)}</label>
+            <select id="version-select">${versionOpts}</select>
+            <a href="${routes.changelog}">${escapeHtml(d.viewChangelog)}<i data-icon="ArrowRight"></i></a>
+          </div>
+        </details>
       </div>
-      <details class="verify" open>
-        <summary>${escapeHtml(d.verifySummary)}</summary>
-        <p>${escapeHtml(d.verifyDesc)}</p>
-        <div><code id="command">Get-FileHash .\\${escapeHtml(initialFile)} -Algorithm SHA256</code><button type="button" id="copy">${escapeHtml(d.copyCmd)}</button></div>
-      </details>
     </div>
     <dialog class="dialog" aria-labelledby="dialog-heading">
       <button type="button" class="close" aria-label="${escapeHtml(d.dialogClose)}"><i data-icon="X"></i></button>

@@ -109,7 +109,7 @@ test('initDownloadPage resolves fresh multi-version assets, mirror URLs, and SHA
     );
     assert.equal(
       dom.window.document.querySelector('#download-btn').getAttribute('href'),
-      'https://ghfast.top/https://github.com/Adcage/LumaPane/releases/download/v0.2.0/LumaPane_0.2.0_x64-setup.exe',
+      'https://gh-proxy.com/https://github.com/Adcage/LumaPane/releases/download/v0.2.0/LumaPane_0.2.0_x64-setup.exe',
     );
 
     // Switch package to portable and mirror to direct
