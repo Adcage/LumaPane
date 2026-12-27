@@ -6,7 +6,6 @@ on:
       - main
     paths:
       - 'website/**'
-      - 'CHANGELOG.md'
       - 'scripts/extract-changelog.mjs'
       - '.github/workflows/pages.yml'
   workflow_call:
@@ -85,56 +84,10 @@ jobs:
         run: pnpm build:website
 
       - name: Upload Pages artifact
-        id: upload
         uses: actions/upload-pages-artifact@v3
         with:
           path: website/dist
 
-      # actions/deploy-pages@v4 pins pages_build_version to GITHUB_SHA, causing GitHub Pages
-      # to silently reuse an earlier deployment when a release tag or manual dispatch builds
-      # fresh versions.json assets from the same commit SHA (actions/deploy-pages#383).
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/github-script@v7
-        env:
-          ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
-        with:
-          script: |
-            const artifactId = Number(process.env.ARTIFACT_ID);
-            if (!Number.isFinite(artifactId) || artifactId <= 0) {
-              core.setFailed(`Invalid Pages artifact_id: ${process.env.ARTIFACT_ID}`);
-              return;
-            }
-            const version = `${context.sha}-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`;
-            const { data: created } = await github.request('POST /repos/{owner}/{repo}/pages/deployments', {
-              ...context.repo,
-              artifact_id: artifactId,
-              pages_build_version: version,
-              oidc_token: await core.getIDToken(),
-            });
-            const id = created.id || created.status_url.split('/').pop();
-            core.setOutput('page_url', created.page_url);
-            core.info(`Created Pages deployment ${id} for build version ${version}`);
-            const failed = [
-              'deployment_failed',
-              'deployment_content_failed',
-              'deployment_cancelled',
-              'deployment_lost',
-            ];
-            for (let i = 0; i < 120; i += 1) {
-              await new Promise((resolve) => setTimeout(resolve, 5000));
-              const { data } = await github.request('GET /repos/{owner}/{repo}/pages/deployments/{id}', {
-                ...context.repo,
-                id,
-              });
-              if (data.status === 'succeed') {
-                core.info(`Pages deployment succeeded: ${created.page_url}`);
-                return;
-              }
-              if (failed.includes(data.status)) {
-                core.setFailed(`Pages deployment ended with status ${data.status}`);
-                return;
-              }
-              core.info(`Current Pages deployment status: ${data.status}`);
-            }
-            core.setFailed('Pages deployment did not finish within 10 minutes');
+        uses: actions/deploy-pages@v4
