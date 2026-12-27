@@ -245,3 +245,33 @@ test('initHomeDirectDownload binds Hero and Endcap buttons directly to latest re
     restore();
   }
 });
+
+test('renderWebsitePages injects Umami analytics script only when env vars are configured', async () => {
+  const savedUrl = process.env.WEBSITE_UMAMI_SCRIPT_URL;
+  const savedId = process.env.WEBSITE_UMAMI_WEBSITE_ID;
+  const savedDomains = process.env.WEBSITE_UMAMI_DOMAINS;
+  const { renderWebsitePages } = await import('./render-pages.mjs');
+
+  try {
+    process.env.WEBSITE_UMAMI_SCRIPT_URL = 'https://cloud.umami.is/script.js';
+    process.env.WEBSITE_UMAMI_WEBSITE_ID = '00000000-0000-0000-0000-000000000001';
+    process.env.WEBSITE_UMAMI_DOMAINS = 'lumapane.adcage.top';
+    renderWebsitePages();
+    const withAnalytics = fs.readFileSync(path.resolve('website/src/index.html'), 'utf8');
+    assert.match(
+      withAnalytics,
+      /<script defer src="https:\/\/cloud\.umami\.is\/script\.js" data-website-id="00000000-0000-0000-0000-000000000001" data-domains="lumapane\.adcage\.top"><\/script>/,
+    );
+  } finally {
+    if (savedUrl === undefined) delete process.env.WEBSITE_UMAMI_SCRIPT_URL;
+    else process.env.WEBSITE_UMAMI_SCRIPT_URL = savedUrl;
+    if (savedId === undefined) delete process.env.WEBSITE_UMAMI_WEBSITE_ID;
+    else process.env.WEBSITE_UMAMI_WEBSITE_ID = savedId;
+    if (savedDomains === undefined) delete process.env.WEBSITE_UMAMI_DOMAINS;
+    else process.env.WEBSITE_UMAMI_DOMAINS = savedDomains;
+    renderWebsitePages();
+  }
+
+  const withoutAnalytics = fs.readFileSync(path.resolve('website/src/index.html'), 'utf8');
+  assert.doesNotMatch(withoutAnalytics, /data-website-id=/);
+});
