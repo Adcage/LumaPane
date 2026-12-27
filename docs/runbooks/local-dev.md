@@ -44,7 +44,8 @@
 | 运行原生浮层与着色器测试 | `cargo test -p lumapane-overlay` | 验证 Direct2D 外框/工具栏/锚点、DWM PiP/磁吸裁剪/穿透交互及 D3D11 智能暗黑/语义毛玻璃 HLSL 着色器 |
 | 运行 Tauri 宿主单测 | `cargo test -p lumapane --lib` | 验证双路脱敏滚动日志、单实例 CLI 路由、主线程热键桥接与 300ms 合并防抖持久化 |
 | 运行真实桌面与系统应用点击 E2E 测试 | `cargo test -p lumapane-e2e -- --test-threads=1` | 拉起真实靶机窗口、系统 `notepad.exe` 与 `lumapane.exe`，执行 10 大真机点击/像素/自动避让/强杀崩溃恢复验收 |
-| 枚举/运行设置中心真实浏览器连点测试 | `pnpm test:browser -- --list` / `pnpm test:browser -- --all --screenshots checkpoints --headless` | 复用本机 Edge / WebView2 执行八大设置页真实点击拖拽与 Live `lumapane.exe` 磁盘落盘/关窗回收回归，截图输出至 `.tmp/browser/<run-id>/` |
+| 枚举/运行设置中心真实浏览器连点测试 | `pnpm test:browser -- --list` / `pnpm test:browser -- --all --screenshots checkpoints --headless` | 复用本机 Edge / WebView2 执行八大设置页真实点击拖拽与 Live `lumapane.exe` 磁盘落盘/关窗回收回归，截图输出至 `.tmp/browser/<run-id>/`（每次运行自动保留最近 5 次） |
+| 清理过期构建缓存与历史测试产物 | `pnpm clean:cache` / `pnpm clean:cache:full` | 轻量清理旧增量缓存、冗余 `deps/` 哈希副本及超期 `.tmp/browser/`（`pnpm check` 与 `pnpm build:app` 每 24 小时自动节流触发一次）；加 `:full` 则执行 `cargo clean` 并清空 `.tmp/browser` 与 `.tmp/e2e` |
 
 ---
 

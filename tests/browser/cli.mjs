@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { formatBytes, pruneBrowserRuns } from '../../scripts/clean-cache.mjs';
 import { discoverCases, selectCases } from './runtime/selection.mjs';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -263,6 +264,13 @@ function main() {
     JSON.stringify({ runId, runDir, startedAt: manifest.startedAt }, null, 2),
     'utf8',
   );
+
+  const pruned = pruneBrowserRuns(ROOT_DIR, { protectRunId: runId });
+  if (pruned.removedCount > 0) {
+    console.log(
+      `==> [browser:${runId}] 自动清理 ${pruned.removedCount} 个旧测试目录（释放 ${formatBytes(pruned.freedBytes)}，保留最近 ${pruned.keptCount} 次）`,
+    );
+  }
 
   const uniqueFiles = [...new Set(selection.selected.map((c) => c.file))];
   const loaderUrl = pathToFileURL(path.join(THIS_DIR, 'runtime', 'esm-loader.mjs')).href;

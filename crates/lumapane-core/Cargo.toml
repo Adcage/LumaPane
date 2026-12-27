@@ -3,6 +3,7 @@ name = "lumapane-core"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 description = "Pure platform-independent domain models, configuration schema, hotkey parser, and rule matcher for LumaPane"
 
 [dependencies]

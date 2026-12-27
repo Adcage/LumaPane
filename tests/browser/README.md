@@ -52,7 +52,7 @@ node tests/browser/cli.mjs --page workbench --device mobile --suite mocked --hea
 
 ## 三、 产物隔离目录（`.tmp/browser/<run-id>/`）
 
-每次运行都会分配独立 `<run-id>`，所有截图、失败自动取证与报告**只落盘在 gitignore 的 `.tmp/browser/<run-id>/` 下**，绝不污染工作树：
+每次运行都会分配独立 `<run-id>`，所有截图、失败自动取证与报告**只落盘在 gitignore 的 `.tmp/browser/<run-id>/` 下**，绝不污染工作树；`cli.mjs` 每次运行会自动轮转清理更早的历史目录，默认保留最近 **5** 次（可通过环境变量 `BROWSER_KEEP_RUNS` 调整）：
 
 ```text
 .tmp/browser/<run-id>/

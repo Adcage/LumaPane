@@ -3,6 +3,7 @@ name = "lumapane"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 description = "LumaPane Tauri v2 host shell with zero-resident WebView2 settings center"
 
 [lib]

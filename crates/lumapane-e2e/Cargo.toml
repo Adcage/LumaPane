@@ -3,6 +3,7 @@ name = "lumapane-e2e"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 description = "Real Windows desktop and target-window end-to-end verification suite for LumaPane"
 
 [[bin]]

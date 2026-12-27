@@ -2,6 +2,8 @@
   "name": "lumapane",
   "private": true,
   "version": "0.1.0",
+  "author": "Adcage",
+  "license": "GPL-3.0-only",
   "description": "High-performance Windows desktop window utility powered by native Rust Win32/Direct2D core and Tauri v2 + React 19 on-demand settings UI",
   "type": "module",
   "scripts": {
@@ -17,7 +19,9 @@
     "build:website": "vite build --config website/vite.config.mjs",
     "preview:website": "vite preview --config website/vite.config.mjs",
     "test:website": "node --test website/scripts/website.test.mjs",
-    "build:app": "tauri build --ignore-version-mismatches",
+    "build:app": "tauri build --ignore-version-mismatches && node scripts/clean-cache.mjs --auto",
+    "clean:cache": "node scripts/clean-cache.mjs",
+    "clean:cache:full": "node scripts/clean-cache.mjs --full",
     "test": "vitest run",
     "tauri": "tauri"
   },

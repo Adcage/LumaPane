@@ -67,3 +67,9 @@ LumaPane/
    ```
 6. 发版流水线（推送形如 `v0.1.0` 的 Git Tag 触发 `.github/workflows/release.yml`，自动产出 NSIS 安装包、MSI 安装包、便携版 ZIP、`SHA256SUMS.txt` 与 `versions.json` 并同步部署 GitHub Pages）。
 7. 本地开发环境准备、依赖说明与常用命令详见：[docs/runbooks/local-dev.md](docs/runbooks/local-dev.md)。
+
+## 开源协议
+
+Copyright (C) 2026 Adcage
+
+本项目采用 **[GNU General Public License v3.0 (GPL-3.0-only)](LICENSE)** 开源协议，详情请查阅根目录 [`LICENSE`](LICENSE) 文件。

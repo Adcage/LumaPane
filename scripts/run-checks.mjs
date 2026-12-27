@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runAutoCacheClean } from './clean-cache.mjs';
 
 const rootDir = process.cwd();
 
@@ -49,5 +50,8 @@ if (fs.existsSync(path.join(rootDir, 'tsconfig.json')) && fs.existsSync(path.joi
 } else {
   console.log('==> [check] tsconfig.json / node_modules not yet initialized (skipping TS checks until Phase 1 scaffold).');
 }
+
+// 4. 节流自动维护本地构建缓存与浏览器历史测试产物（默认 24 小时最多执行一次，非阻断）
+runAutoCacheClean(rootDir);
 
 console.log('\n==> [check] All active checks PASSED.');

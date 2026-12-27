@@ -3,6 +3,7 @@ name = "lumapane-win32"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 description = "Native Windows Win32 kernel, DWM probing, window state registry, recovery ledger, and elevation/autostart services for LumaPane"
 
 [dependencies]

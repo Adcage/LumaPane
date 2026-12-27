@@ -11,7 +11,11 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-authors = ["LumaPane"]
+authors = ["Adcage"]
+license = "GPL-3.0-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 lto = "thin"
