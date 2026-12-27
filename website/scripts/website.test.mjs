@@ -112,11 +112,10 @@ test('initDownloadPage resolves fresh multi-version assets, mirror URLs, and SHA
       'https://gh-proxy.com/https://github.com/Adcage/LumaPane/releases/download/v0.2.0/LumaPane_0.2.0_x64-setup.exe',
     );
 
-    // Switch package to portable and mirror to direct
+    // Switch package to portable and mirror to direct via custom dropdown
     dom.window.document.querySelector('[data-package="portable"]').click();
-    const channel = dom.window.document.querySelector('#channel');
-    channel.value = 'direct';
-    channel.onchange();
+    dom.window.document.querySelector('[data-custom-select="channel"] .select-trigger').click();
+    dom.window.document.querySelector('[data-custom-select="channel"] .select-option[data-value="direct"]').click();
 
     assert.equal(dom.window.document.querySelector('#file').textContent, 'LumaPane_0.2.0_x64-portable.zip');
     assert.equal(
@@ -181,6 +180,45 @@ test('initChangelogPage renders localized Chinese notes for 0.1.0 and safe markd
       v1.querySelector('.release-asset-chip')?.getAttribute('href'),
       '../download/?version=0.1.0&package=nsis',
     );
+  } finally {
+    globalThis.fetch = origFetch;
+    restore();
+  }
+});
+
+test('initHomeDirectDownload binds Hero and Endcap buttons directly to latest release installer', async () => {
+  const homeHtml = fs.readFileSync(path.resolve('website/src/index.html'), 'utf8');
+  const dom = new JSDOM(homeHtml, { url: 'https://example.test/' });
+  const restore = setupDomGlobals(dom);
+  const origFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('versions.json')) {
+        return new Response(JSON.stringify(SAMPLE_MANIFEST), { status: 200 });
+      }
+      if (String(url).endsWith('mirrors.json')) {
+        return new Response(JSON.stringify(MIRRORS), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const { initHomeDirectDownload } = await import('../src/scripts/releases.js');
+    initHomeDirectDownload({
+      lang: 'zh-CN',
+      dataPrefix: '.',
+      routes: { download: './download/' },
+      hero: ZH_LOCALE.hero,
+      versions: { latest: '0.1.0', releases: [SAMPLE_MANIFEST.releases[1]] },
+      mirrors: MIRRORS,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const expectedHref =
+      'https://gh-proxy.com/https://github.com/Adcage/LumaPane/releases/download/v0.2.0/LumaPane_0.2.0_x64-setup.exe';
+    assert.equal(dom.window.document.querySelector('#hero-download')?.getAttribute('href'), expectedHref);
+    assert.equal(dom.window.document.querySelector('#endcap-download')?.getAttribute('href'), expectedHref);
+    assert.match(dom.window.document.querySelector('#hero-dl-info')?.textContent || '', /v0\.2\.0/);
   } finally {
     globalThis.fetch = origFetch;
     restore();

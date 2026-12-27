@@ -41,6 +41,11 @@
     "subtitleLine2": "置顶、调透明度，或让它自动避开时间线。",
     "primaryCta": "免费下载",
     "secondaryCta": "体验窗口滤镜",
+    "directMeta": "标准安装版 · v{version} · {size}",
+    "directMetaFallback": "标准安装版 · v{version}",
+    "moreOptions": "便携版 / 切换线路",
+    "downloadToast": "正在下载 {file}（v{version}）",
+    "downloadToastAction": "速度慢？切换线路",
     "sceneAria": "拖动画中画或调整透明度",
     "editorBrand": "Alpine",
     "editorTitle": "山的另一面 · 剪辑",
@@ -168,7 +173,8 @@
   },
   "endcap": {
     "title": "窗口在前，专注不变。",
-    "cta": "下载 LumaPane"
+    "cta": "下载 LumaPane",
+    "moreOptions": "便携版、MSI 与下载线路"
   },
   "download": {
     "backHome": "返回首页",

@@ -41,6 +41,11 @@
     "subtitleLine2": "Pin on top, dial opacity, or let PiP dodge your timeline.",
     "primaryCta": "Free Download",
     "secondaryCta": "Try Window Filters",
+    "directMeta": "Standard Installer · v{version} · {size}",
+    "directMetaFallback": "Standard Installer · v{version}",
+    "moreOptions": "Portable / Mirrors",
+    "downloadToast": "Downloading {file} (v{version})",
+    "downloadToastAction": "Slow? Switch mirror",
     "sceneAria": "Drag the PiP window or adjust opacity",
     "editorBrand": "Alpine",
     "editorTitle": "Beyond the Ridge · Edit",
@@ -168,7 +173,8 @@
   },
   "endcap": {
     "title": "Windows in front, focus intact.",
-    "cta": "Download LumaPane"
+    "cta": "Download LumaPane",
+    "moreOptions": "Portable, MSI & Mirrors"
   },
   "download": {
     "backHome": "Back to Home",

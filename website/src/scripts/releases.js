@@ -109,6 +109,226 @@ export async function loadManifestData(pageData) {
   return { versions, mirrors };
 }
 
+function createCustomSelect(selectEl, getOptionHint) {
+  if (!selectEl) return { sync() {} };
+  const shell = selectEl.closest('.select-shell') || selectEl.parentElement;
+  if (!shell) return { sync() {} };
+
+  selectEl.classList.add('native-select-hidden');
+  selectEl.tabIndex = -1;
+  selectEl.setAttribute('aria-hidden', 'true');
+
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'select-trigger';
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  const labelSpan = document.createElement('span');
+  labelSpan.className = 'select-value';
+  trigger.append(labelSpan);
+  trigger.insertAdjacentHTML(
+    'beforeend',
+    '<svg class="select-chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>',
+  );
+
+  const menu = document.createElement('div');
+  menu.className = 'select-menu';
+  menu.setAttribute('role', 'listbox');
+  menu.hidden = true;
+
+  shell.append(trigger, menu);
+
+  let isOpen = false;
+  const setOpen = (next) => {
+    isOpen = next;
+    shell.classList.toggle('is-open', next);
+    trigger.setAttribute('aria-expanded', String(next));
+    menu.hidden = !next;
+  };
+
+  const choose = (value) => {
+    if (selectEl.value !== value) {
+      selectEl.value = value;
+      if (typeof selectEl.onchange === 'function') {
+        selectEl.onchange(new Event('change'));
+      } else {
+        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+    sync();
+    setOpen(false);
+    trigger.focus();
+  };
+
+  const sync = () => {
+    const opts = [...selectEl.options];
+    const current = opts.find((o) => o.value === selectEl.value) || opts[0];
+    labelSpan.textContent = current ? current.textContent : '';
+    menu.replaceChildren();
+    for (const opt of opts) {
+      const selected = opt.value === selectEl.value;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'select-option';
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(selected));
+      item.dataset.value = opt.value;
+
+      const textCol = document.createElement('span');
+      textCol.className = 'select-option-text';
+      const title = document.createElement('strong');
+      title.textContent = opt.textContent || opt.value;
+      textCol.append(title);
+      const hint = typeof getOptionHint === 'function' ? getOptionHint(opt.value) : '';
+      if (hint) {
+        const sub = document.createElement('small');
+        sub.textContent = hint;
+        textCol.append(sub);
+      }
+      item.append(textCol);
+      item.insertAdjacentHTML(
+        'beforeend',
+        '<svg class="select-check" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></svg>',
+      );
+      item.onclick = () => choose(opt.value);
+      menu.append(item);
+    }
+  };
+
+  trigger.onclick = (event) => {
+    event.stopPropagation();
+    setOpen(!isOpen);
+  };
+
+  trigger.onkeydown = (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (!isOpen) {
+        setOpen(true);
+      } else {
+        const opts = [...menu.querySelectorAll('.select-option')];
+        const idx = opts.findIndex((el) => el.getAttribute('aria-selected') === 'true');
+        const nextIdx =
+          event.key === 'ArrowUp'
+            ? (idx - 1 + opts.length) % opts.length
+            : (idx + 1) % opts.length;
+        opts[nextIdx]?.focus();
+      }
+    } else if (event.key === 'Escape' && isOpen) {
+      event.preventDefault();
+      setOpen(false);
+    }
+  };
+
+  menu.onkeydown = (event) => {
+    const opts = [...menu.querySelectorAll('.select-option')];
+    const idx = opts.indexOf(document.activeElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      opts[(idx + 1) % opts.length]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      opts[(idx - 1 + opts.length) % opts.length]?.focus();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setOpen(false);
+      trigger.focus();
+    }
+  };
+
+  document.addEventListener('click', (event) => {
+    if (isOpen && !shell.contains(event.target)) setOpen(false);
+  });
+
+  sync();
+  return { sync };
+}
+
+export function initHomeDirectDownload(pageData) {
+  const buttons = all('[data-direct-download]');
+  if (buttons.length === 0) return;
+
+  const heroCopy = pageData.hero || {};
+  const infoEl = $('#hero-dl-info');
+  const downloadRoute = pageData.routes?.download || './download/';
+  let latestMeta = null;
+  let toastTimer = null;
+
+  const showToast = (meta) => {
+    if (!meta || !meta.ready) return;
+    let toast = $('.dl-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.className = 'dl-toast';
+      toast.setAttribute('role', 'status');
+      toast.setAttribute('aria-live', 'polite');
+      document.body.append(toast);
+    }
+    toast.replaceChildren();
+    const msg = document.createElement('span');
+    msg.textContent = (heroCopy.downloadToast || 'Downloading {file} (v{version})')
+      .replace('{file}', meta.fileName)
+      .replace('{version}', meta.version);
+    const link = document.createElement('a');
+    link.href = downloadRoute;
+    link.textContent = heroCopy.downloadToastAction || 'Switch mirror';
+    toast.append(msg, link);
+    toast.classList.add('is-visible');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('is-visible'), 6500);
+  };
+
+  const applyManifest = ({ versions, mirrors }) => {
+    const latest =
+      (versions.releases || []).find((r) => r.version === versions.latest) ||
+      versions.releases?.[0];
+    const nsisAsset = (latest?.assets || []).find((a) => a.kind === 'nsis');
+    const repo = mirrors.githubRepo || 'Adcage/LumaPane';
+    const defaultMirror = mirrors.mirrors?.[0] || { template: '{url}' };
+
+    if (latest && nsisAsset && nsisAsset.sha256) {
+      const tag = latest.tag || `v${latest.version}`;
+      const originUrl = `https://github.com/${repo}/releases/download/${tag}/${nsisAsset.name}`;
+      const finalUrl = (defaultMirror.template || '{url}').replace('{url}', originUrl);
+      const sizeText = formatBytes(nsisAsset.size);
+      latestMeta = { ready: true, version: latest.version, fileName: nsisAsset.name, sizeText, url: finalUrl };
+      buttons.forEach((btn) => {
+        btn.href = finalUrl;
+        btn.setAttribute('target', '_blank');
+        btn.setAttribute('rel', 'noopener noreferrer');
+      });
+      if (infoEl) {
+        infoEl.textContent = (heroCopy.directMeta || 'v{version} · {size}')
+          .replace('{version}', latest.version)
+          .replace('{size}', sizeText);
+      }
+    } else if (latest) {
+      latestMeta = { ready: false, version: latest.version, fileName: defaultFileName(latest.version, 'nsis') };
+      buttons.forEach((btn) => {
+        btn.href = downloadRoute;
+        btn.removeAttribute('target');
+        btn.removeAttribute('rel');
+      });
+      if (infoEl) {
+        infoEl.textContent = (heroCopy.directMetaFallback || 'v{version}').replace('{version}', latest.version);
+      }
+    }
+  };
+
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (latestMeta?.ready) showToast(latestMeta);
+    });
+  });
+
+  applyManifest({
+    versions: pageData.versions || { latest: '0.1.0', releases: [] },
+    mirrors: pageData.mirrors || { githubRepo: 'Adcage/LumaPane', mirrors: [] },
+  });
+
+  loadManifestData(pageData).then(applyManifest);
+}
+
 export function initDownloadPage(pageData) {
   const copyText = pageData.download || {};
   const localeKey = pageData.lang === 'en' ? 'en' : 'zh-CN';
@@ -156,6 +376,15 @@ export function initDownloadPage(pageData) {
     manifest.mirrors.mirrors.find((m) => m.id === selectedMirrorId) ||
     manifest.mirrors.mirrors[0] || { id: 'direct', kind: 'direct', label: { 'zh-CN': 'GitHub', en: 'GitHub' }, template: '{url}' };
 
+  const channelCustom = createCustomSelect(channelSelect, (id) => {
+    const m = (manifest.mirrors.mirrors || []).find((item) => item.id === id);
+    return m?.note?.[localeKey] || m?.note?.['zh-CN'] || '';
+  });
+  const versionCustom = createCustomSelect(versionSelect, (ver) => {
+    const r = (manifest.versions.releases || []).find((item) => item.version === ver);
+    return r?.date || '';
+  });
+
   function populateSelects() {
     if (versionSelect) {
       const releases = manifest.versions.releases || [];
@@ -173,6 +402,7 @@ export function initDownloadPage(pageData) {
         versionSelect.append(opt);
       }
       versionSelect.value = selectedVersion;
+      versionCustom.sync();
     }
 
     if (channelSelect) {
@@ -188,6 +418,7 @@ export function initDownloadPage(pageData) {
         channelSelect.append(opt);
       }
       channelSelect.value = selectedMirrorId;
+      channelCustom.sync();
     }
   }
 
@@ -296,6 +527,7 @@ export function initDownloadPage(pageData) {
     versionSelect.onchange = () => {
       userPickedVersion = true;
       selectedVersion = versionSelect.value;
+      versionCustom.sync();
       render();
     };
   }
@@ -305,6 +537,7 @@ export function initDownloadPage(pageData) {
       userPickedVersion = false;
       selectedVersion = manifest.versions.latest || manifest.versions.releases[0]?.version || '0.1.0';
       if (versionSelect) versionSelect.value = selectedVersion;
+      versionCustom.sync();
       render();
     };
   }
@@ -312,6 +545,7 @@ export function initDownloadPage(pageData) {
   if (channelSelect) {
     channelSelect.onchange = () => {
       selectedMirrorId = channelSelect.value;
+      channelCustom.sync();
       render();
     };
   }

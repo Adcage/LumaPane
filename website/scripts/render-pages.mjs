@@ -262,12 +262,45 @@ function renderFooter(locale, routes, githubRepo) {
   </footer>`;
 }
 
-function renderHomeMain(locale, routes) {
+function resolveLatestDirectDownload(versions, mirrors) {
+  const latest =
+    (versions.releases || []).find((r) => r.version === versions.latest) ||
+    versions.releases?.[0] || { version: '0.1.0', tag: 'v0.1.0', assets: [] };
+  const nsisAsset = (latest.assets || []).find((a) => a.kind === 'nsis');
+  const repo = mirrors.githubRepo || 'Adcage/LumaPane';
+  const defaultMirror = mirrors.mirrors?.[0] || { template: '{url}' };
+  if (nsisAsset && nsisAsset.sha256) {
+    const tag = latest.tag || `v${latest.version}`;
+    const originUrl = `https://github.com/${repo}/releases/download/${tag}/${nsisAsset.name}`;
+    return {
+      ready: true,
+      version: latest.version,
+      fileName: nsisAsset.name,
+      sizeText: formatBytes(nsisAsset.size),
+      url: (defaultMirror.template || '{url}').replace('{url}', originUrl),
+    };
+  }
+  return {
+    ready: false,
+    version: latest.version,
+    fileName: `LumaPane_${latest.version}_x64-setup.exe`,
+    sizeText: '',
+    url: null,
+  };
+}
+
+function renderHomeMain(locale, routes, versions, mirrors) {
   const h = locale.hero;
   const f = locale.features;
   const l = locale.lab;
   const faq = locale.help;
   const endcap = locale.endcap;
+  const direct = resolveLatestDirectDownload(versions, mirrors);
+  const directHref = direct.ready ? direct.url : routes.download;
+  const directAttrs = direct.ready ? ' target="_blank" rel="noopener noreferrer"' : '';
+  const heroMetaText = direct.sizeText
+    ? (h.directMeta || 'v{version} · {size}').replace('{version}', direct.version).replace('{size}', direct.sizeText)
+    : (h.directMetaFallback || 'v{version}').replace('{version}', direct.version);
 
   const chaptersHtml = h.chapters
     .map((ch, idx) => {
@@ -323,8 +356,12 @@ function renderHomeMain(locale, routes) {
             <h1>${escapeHtml(h.titleLine1)}<br><span>${escapeHtml(h.titleAccent)}</span></h1>
             <p>${escapeHtml(h.subtitleLine1)}<br>${escapeHtml(h.subtitleLine2)}</p>
             <div class="actions">
-              <a class="primary" href="${routes.download}"><i data-icon="Download"></i>${escapeHtml(h.primaryCta)}</a>
+              <a class="primary" id="hero-download" data-direct-download href="${escapeHtml(directHref)}"${directAttrs}><i data-icon="Download"></i><span>${escapeHtml(h.primaryCta)}</span></a>
               <a href="#features"><i data-icon="CirclePlay"></i>${escapeHtml(h.secondaryCta)}</a>
+            </div>
+            <div class="hero-dl-meta">
+              <span id="hero-dl-info">${escapeHtml(heroMetaText)}</span>
+              <a href="${routes.download}">${escapeHtml(h.moreOptions || 'More options')}<i data-icon="ArrowRight"></i></a>
             </div>
           </div>
           <div class="scene" id="cut" aria-label="${escapeHtml(h.sceneAria)}">
@@ -450,7 +487,12 @@ function renderHomeMain(locale, routes) {
         ${faqHtml}
       </div>
     </section>
-    <section class="endcap"><img src="${routes.assetPrefix}/assets/logo.png" alt=""><h2>${escapeHtml(endcap.title)}</h2><a href="${routes.download}" class="primary"><i data-icon="Windows"></i>${escapeHtml(endcap.cta)}</a></section>
+    <section class="endcap">
+      <img src="${routes.assetPrefix}/assets/logo.png" alt="">
+      <h2>${escapeHtml(endcap.title)}</h2>
+      <a href="${escapeHtml(directHref)}"${directAttrs} id="endcap-download" data-direct-download class="primary"><i data-icon="Windows"></i><span>${escapeHtml(endcap.cta)}</span></a>
+      <a href="${routes.download}" class="endcap-more">${escapeHtml(endcap.moreOptions || h.moreOptions || 'More options')}<i data-icon="ArrowRight"></i></a>
+    </section>
   </main>`;
 }
 
@@ -514,7 +556,9 @@ function renderDownloadMain(locale, routes, versions, mirrors) {
           </div>
           <div class="channel-field">
             <label for="channel">${escapeHtml(d.channelLabel)}</label>
-            <select id="channel">${mirrorOpts}</select>
+            <div class="select-shell" data-custom-select="channel">
+              <select id="channel">${mirrorOpts}</select>
+            </div>
           </div>
           <a class="primary" id="download-btn" href="${escapeHtml(githubReleasesUrl)}"><i data-icon="Download"></i><span>${escapeHtml(d.downloadNow)}</span></a>
           <div class="delivery-foot">
@@ -539,7 +583,9 @@ function renderDownloadMain(locale, routes, versions, mirrors) {
           <p>${escapeHtml(d.historyDesc || '')}</p>
           <div class="version-picker">
             <label for="version-select">${escapeHtml(d.versionLabel)}</label>
-            <select id="version-select">${versionOpts}</select>
+            <div class="select-shell" data-custom-select="version">
+              <select id="version-select">${versionOpts}</select>
+            </div>
             <a href="${routes.changelog}">${escapeHtml(d.viewChangelog)}<i data-icon="ArrowRight"></i></a>
           </div>
         </details>
@@ -664,7 +710,7 @@ function buildDocument({ page, locale, versions, mirrors, zhReleaseNotes, canoni
 
   const mainHtml =
     page === 'home'
-      ? renderHomeMain(locale, routes)
+      ? renderHomeMain(locale, routes, versions, mirrors)
       : page === 'download'
         ? renderDownloadMain(locale, routes, versions, mirrors)
         : renderChangelogMain(locale, routes, versions, mirrors, zhReleaseNotes);

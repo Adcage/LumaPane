@@ -17,12 +17,15 @@ test(`${caseMeta.id} routes-and-interactions`, async ({ page, evidence }) => {
 
   const capture = async (name: string) => {
     await page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter((a) => a.effect?.getTiming().iterations !== Infinity)
-          .map((a) => a.finished.catch(() => null)),
-      ),
+      Promise.race([
+        Promise.all(
+          document
+            .getAnimations()
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished.catch(() => null)),
+        ),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
+      ]),
     );
     await evidence.screenshot(name);
   };
@@ -141,7 +144,9 @@ test(`${caseMeta.id} download-selectors-and-dialog`, async ({ page }) => {
   await expect(page.locator('#file')).toHaveText('LumaPane_0.1.0_x64-portable.zip');
   await expect(page.locator('#command')).toContainText('LumaPane_0.1.0_x64-portable.zip');
 
-  await page.locator('#channel').selectOption('direct');
+  await page.locator('[data-custom-select="channel"] .select-trigger').click();
+  await page.locator('[data-custom-select="channel"] .select-option[data-value="direct"]').click();
+  await expect(page.locator('#channel')).toHaveValue('direct');
   await expect(page.locator('#mirror-note')).toContainText('GitHub Releases');
 
   // 点击未发版状态的下载按钮应弹出诚实引导弹窗而非伪造下载
