@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://adcage.github.io/sitemap.xml
+Sitemap: https://lumapane.adcage.top/sitemap.xml

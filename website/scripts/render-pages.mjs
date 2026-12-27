@@ -30,8 +30,16 @@ function normalizeBasePath(raw) {
 }
 
 function resolveCanonicalBase() {
+  const explicitCanonical = (process.env.WEBSITE_CANONICAL_URL || '').trim();
+  if (explicitCanonical) {
+    return `${explicitCanonical.replace(/\/+$/u, '')}/`;
+  }
   const basePath = normalizeBasePath(process.env.WEBSITE_BASE_PATH || '/');
-  const rawOrigin = (process.env.WEBSITE_SITE_URL || 'https://adcage.github.io').trim().replace(/\/+$/u, '');
+  const rawOrigin = (process.env.WEBSITE_SITE_URL || 'https://lumapane.adcage.top').trim().replace(/\/+$/u, '');
+  const isGithubPagesDefaultHost = /^https?:\/\/[^/]+\.github\.io(?:\/|$)/iu.test(rawOrigin);
+  if (!isGithubPagesDefaultHost) {
+    return `${rawOrigin}/`;
+  }
   if (rawOrigin.endsWith(basePath.slice(0, -1)) && basePath !== '/') {
     return `${rawOrigin}/`;
   }
@@ -48,6 +56,14 @@ function writeIfChanged(filePath, content) {
 
 function syncDataFiles() {
   fs.mkdirSync(path.join(PUBLIC_DIR, 'data'), { recursive: true });
+  const logoSrc = path.join(SRC_DIR, 'assets', 'logo.png');
+  const logoDst = path.join(PUBLIC_DIR, 'logo.png');
+  if (fs.existsSync(logoSrc)) {
+    const srcBuf = fs.readFileSync(logoSrc);
+    if (!fs.existsSync(logoDst) || !fs.readFileSync(logoDst).equals(srcBuf)) {
+      fs.writeFileSync(logoDst, srcBuf);
+    }
+  }
   const mirrorsSrc = path.join(SRC_DIR, 'data', 'mirrors.json');
   const mirrorsDst = path.join(PUBLIC_DIR, 'data', 'mirrors.json');
   writeIfChanged(mirrorsDst, fs.readFileSync(mirrorsSrc, 'utf8'));
@@ -548,7 +564,7 @@ function renderChangelogMain(locale, routes, versions, zhReleaseNotes) {
   </main>`;
 }
 
-function buildJsonLd(page, locale, canonicalUrl, versions, mirrors) {
+function buildJsonLd(page, locale, canonicalUrl, canonicalBase, versions, mirrors) {
   if (page === 'changelog') return '';
   const seo = locale.seo[page];
   const schema = {
@@ -558,8 +574,11 @@ function buildJsonLd(page, locale, canonicalUrl, versions, mirrors) {
     operatingSystem: 'Windows 10, Windows 11',
     applicationCategory: 'UtilitiesApplication',
     softwareVersion: versions.latest || '0.1.0',
+    inLanguage: locale.htmlLang,
+    license: 'https://www.gnu.org/licenses/gpl-3.0.html',
     description: seo.description,
     url: canonicalUrl,
+    image: `${canonicalBase}logo.png`,
     downloadUrl: `https://github.com/${mirrors.githubRepo || 'Adcage/LumaPane'}/releases`,
     offers: {
       '@type': 'Offer',
@@ -610,27 +629,45 @@ function buildDocument({ page, locale, versions, mirrors, zhReleaseNotes, canoni
     zhReleaseNotes: locale.lang !== 'en' ? zhReleaseNotes : {},
   };
 
+  const googleVerification = (process.env.WEBSITE_GOOGLE_SITE_VERIFICATION || '').trim();
+  const baiduVerification = (process.env.WEBSITE_BAIDU_SITE_VERIFICATION || '').trim();
+  const verificationMetas = [
+    googleVerification ? `  <meta name="google-site-verification" content="${escapeHtml(googleVerification)}">` : '',
+    baiduVerification ? `  <meta name="baidu-site-verification" content="${escapeHtml(baiduVerification)}">` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const keywordsMeta = seo.keywords ? `  <meta name="keywords" content="${escapeHtml(seo.keywords)}">\n` : '';
+  const ogImageUrl = `${canonicalBase}logo.png`;
+
   return `<!doctype html>
 <html lang="${escapeHtml(locale.htmlLang)}" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="index, follow">
   <meta name="description" content="${escapeHtml(seo.description)}">
-  <title>${escapeHtml(seo.title)}</title>
+${keywordsMeta}${verificationMetas ? `${verificationMetas}\n` : ''}  <title>${escapeHtml(seo.title)}</title>
   <link rel="icon" href="${routes.assetPrefix}/assets/logo.png">
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}">
   <link rel="alternate" hreflang="zh-CN" href="${escapeHtml(zhUrl)}">
   <link rel="alternate" hreflang="en" href="${escapeHtml(enUrl)}">
   <link rel="alternate" hreflang="x-default" href="${escapeHtml(zhUrl)}">
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="LumaPane">
   <meta property="og:title" content="${escapeHtml(seo.title)}">
   <meta property="og:description" content="${escapeHtml(seo.description)}">
   <meta property="og:url" content="${escapeHtml(canonicalUrl)}">
+  <meta property="og:image" content="${escapeHtml(ogImageUrl)}">
   <meta property="og:locale" content="${locale.lang === 'en' ? 'en_US' : 'zh_CN'}">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="${escapeHtml(seo.title)}">
+  <meta name="twitter:description" content="${escapeHtml(seo.description)}">
+  <meta name="twitter:image" content="${escapeHtml(ogImageUrl)}">
   <link rel="stylesheet" href="${routes.assetPrefix}/styles/base.css">
   <link rel="stylesheet" href="${routes.assetPrefix}/styles/desktops.css">
   <link rel="stylesheet" href="${routes.assetPrefix}/styles/fusion.css">
-  ${buildJsonLd(page, locale, canonicalUrl, versions, mirrors)}
+  ${buildJsonLd(page, locale, canonicalUrl, canonicalBase, versions, mirrors)}
   <script>try { if (localStorage.getItem('lumapane-fusion') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch {}</script>
   <script id="lumapane-page-data" type="application/json">${escapeJsonScript(embeddedData)}</script>
   <script type="module" src="${entryScript}"></script>
@@ -644,18 +681,23 @@ function buildDocument({ page, locale, versions, mirrors, zhReleaseNotes, canoni
 `;
 }
 
-function writeSeoManifests(canonicalBase) {
+function writeSeoManifests(canonicalBase, versions) {
   const routes = [
     { zh: '', en: 'en/' },
     { zh: 'download/', en: 'en/download/' },
     { zh: 'changelog/', en: 'en/changelog/' },
   ];
+  const latestDate = versions?.releases?.[0]?.date;
+  const lastmodTag =
+    latestDate && /^\d{4}-\d{2}-\d{2}$/u.test(latestDate)
+      ? `\n    <lastmod>${escapeHtml(latestDate)}</lastmod>`
+      : '';
 
   const urlNodes = [];
   for (const pair of routes) {
     for (const loc of [pair.zh, pair.en]) {
       urlNodes.push(`  <url>
-    <loc>${escapeHtml(canonicalBase + loc)}</loc>
+    <loc>${escapeHtml(canonicalBase + loc)}</loc>${lastmodTag}
     <xhtml:link rel="alternate" hreflang="zh-CN" href="${escapeHtml(canonicalBase + pair.zh)}"/>
     <xhtml:link rel="alternate" hreflang="en" href="${escapeHtml(canonicalBase + pair.en)}"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="${escapeHtml(canonicalBase + pair.zh)}"/>
@@ -708,7 +750,7 @@ export function renderWebsitePages() {
     writeIfChanged(outPath, html);
   }
 
-  writeSeoManifests(canonicalBase);
+  writeSeoManifests(canonicalBase, versions);
   return { count: targets.length, canonicalBase };
 }
 

@@ -4,6 +4,13 @@
 
 <h1 align="center">LumaPane</h1>
 
+<p align="center">
+  <a href="https://lumapane.adcage.top/">官方网站</a> ·
+  <a href="https://lumapane.adcage.top/download/">下载中心</a> ·
+  <a href="https://lumapane.adcage.top/changelog/">更新日志</a> ·
+  <a href="https://lumapane.adcage.top/en/">English</a>
+</p>
+
 **LumaPane** 是一款面向 Windows 10/11 的原生级轻量桌面窗口增强与多任务空间编排工具：底层采用 **纯 Rust + Win32 / DWM / Direct2D / Direct3D 11** 实现后台常驻内核与零焦点抢占原生浮层（无界面常驻内存目标 **8~15 MB**，静止 CPU **0.00%**），配置端采用 **Tauri v2 + React 19 + Tailwind CSS v4 + `shadcn/ui` + Zustand** 实现按需创建、即关即毁的现代云母（Mica）设置中心。
 
 > 项目全量功能目标见：[docs/product-spec.md](docs/product-spec.md) · 总体架构蓝图见：[docs/architecture.md](docs/architecture.md) · Phase 1 技术设计见：[docs/design/2026-12-23-phase1-core-architecture-design.md](docs/design/2026-12-23-phase1-core-architecture-design.md) · Agent 协作约束总入口见：[AGENTS.md](AGENTS.md)

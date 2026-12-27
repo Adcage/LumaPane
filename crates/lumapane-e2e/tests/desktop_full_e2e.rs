@@ -2308,7 +2308,7 @@ fn save_wgc_monitor_crop_png(
     let mut sum_g = 0.0_f64;
     let mut sum_b = 0.0_f64;
     let mut non_black = 0_usize;
-    for px in bgra.chunks_exact(4) {
+    for px in bgra.as_chunks::<4>().0 {
         let (b, g, r) = (px[0], px[1], px[2]);
         rgba.extend_from_slice(&[r, g, b, 255]);
         sum_r += f64::from(r);

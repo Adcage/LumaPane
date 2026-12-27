@@ -6,15 +6,18 @@
   "seo": {
     "home": {
       "title": "LumaPane · Windows 窗口置顶、透明度调节、鼠标穿透与阅读滤镜工具",
-      "description": "LumaPane 是基于 Rust 与 Direct2D 构建的轻量 Windows 桌面窗口效率工具，支持窗口置顶、无极透明、鼠标穿透、画中画自动避让与护眼阅读滤镜。"
+      "description": "LumaPane 是基于 Rust 与 Direct2D 构建的轻量 Windows 桌面窗口效率工具，支持窗口置顶、无极透明、鼠标穿透、画中画自动避让与护眼阅读滤镜。",
+      "keywords": "LumaPane,Windows窗口置顶,窗口置顶工具,窗口透明度调节,鼠标穿透,画中画置顶,智能暗黑模式,护眼阅读滤镜,桌面效率工具"
     },
     "download": {
       "title": "下载 LumaPane · Windows 安装包、便携版与加速镜像线路",
-      "description": "下载 LumaPane 最新及历史 Windows 10/11 安装版、绿色便携版与 MSI 部署包，提供多条 GitHub 中转加速线路与 SHA-256 校验。"
+      "description": "下载 LumaPane 最新及历史 Windows 10/11 安装版、绿色便携版与 MSI 部署包，提供多条 GitHub 中转加速线路与 SHA-256 校验。",
+      "keywords": "LumaPane下载,Windows窗口置顶软件下载,LumaPane绿色便携版,LumaPane安装包,LumaPane镜像加速"
     },
     "changelog": {
       "title": "LumaPane 更新日志 · 版本发布说明与下载入口",
-      "description": "查看 LumaPane 各版本新特性、悬浮工具栏改进、Direct2D/D3D11 滤镜与系统安全恢复更新记录。"
+      "description": "查看 LumaPane 各版本新特性、悬浮工具栏改进、Direct2D/D3D11 滤镜与系统安全恢复更新记录。",
+      "keywords": "LumaPane更新日志,LumaPane版本记录,LumaPane发布说明,Windows窗口工具更新"
     }
   },
   "nav": {

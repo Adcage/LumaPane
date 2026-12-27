@@ -6,15 +6,18 @@
   "seo": {
     "home": {
       "title": "LumaPane — Always on Top, Opacity, Click-Through & Reading Filters for Windows",
-      "description": "LumaPane is a lightweight Windows 10/11 desktop utility built with Rust and Direct2D for always-on-top pinning, stepless opacity, click-through notes, auto-avoiding PiP, and eye-care filters."
+      "description": "LumaPane is a lightweight Windows 10/11 desktop utility built with Rust and Direct2D for always-on-top pinning, stepless opacity, click-through notes, auto-avoiding PiP, and eye-care filters.",
+      "keywords": "LumaPane,Windows always on top,window opacity tool,click-through window,picture in picture Windows,smart dark mode,eye care reading filter,Windows desktop utility"
     },
     "download": {
       "title": "Download LumaPane — Windows Installer, Portable ZIP & MSI",
-      "description": "Download the latest or previous LumaPane Windows 10/11 builds (NSIS installer, portable archive, MSI package) with mirror options and SHA-256 verification."
+      "description": "Download the latest or previous LumaPane Windows 10/11 builds (NSIS installer, portable archive, MSI package) with mirror options and SHA-256 verification.",
+      "keywords": "Download LumaPane,LumaPane Windows installer,LumaPane portable ZIP,LumaPane MSI,Windows always on top download"
     },
     "changelog": {
       "title": "LumaPane Changelog — Release History & Notes",
-      "description": "Explore LumaPane version release notes, hover toolbar updates, Direct2D/D3D11 window filters, and crash-safe state recovery improvements."
+      "description": "Explore LumaPane version release notes, hover toolbar updates, Direct2D/D3D11 window filters, and crash-safe state recovery improvements.",
+      "keywords": "LumaPane changelog,LumaPane release notes,LumaPane version history"
     }
   },
   "nav": {

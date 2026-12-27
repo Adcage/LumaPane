@@ -79,7 +79,9 @@ jobs:
       - name: Build website static bundle
         env:
           WEBSITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}/
-          WEBSITE_SITE_URL: ${{ vars.WEBSITE_SITE_URL || steps.pages.outputs.origin }}
+          WEBSITE_SITE_URL: ${{ vars.WEBSITE_SITE_URL || 'https://lumapane.adcage.top' }}
+          WEBSITE_GOOGLE_SITE_VERIFICATION: ${{ vars.WEBSITE_GOOGLE_SITE_VERIFICATION }}
+          WEBSITE_BAIDU_SITE_VERIFICATION: ${{ vars.WEBSITE_BAIDU_SITE_VERIFICATION }}
         run: pnpm build:website
 
       - name: Upload Pages artifact
