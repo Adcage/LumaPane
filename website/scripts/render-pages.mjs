@@ -166,6 +166,12 @@ function formatDate(isoDate, locale) {
   }).format(parsed);
 }
 
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function buildRoutes(locale, page) {
   const isEn = locale.lang === 'en';
   if (page === 'home') {
@@ -519,8 +525,10 @@ function renderDownloadMain(locale, routes, versions, mirrors) {
   </main>`;
 }
 
-function renderChangelogMain(locale, routes, versions, zhReleaseNotes) {
+function renderChangelogMain(locale, routes, versions, mirrors, zhReleaseNotes) {
   const c = locale.changelog;
+  const repo = mirrors.githubRepo || 'Adcage/LumaPane';
+  const kindOrder = ['nsis', 'portable', 'msi'];
   const articles = versions.releases
     .map((rel) => {
       const badge = rel.version === versions.latest ? `<span class="release-badge">${escapeHtml(c.latestBadge)}</span>` : '';
@@ -528,9 +536,26 @@ function renderChangelogMain(locale, routes, versions, zhReleaseNotes) {
         ? `<time datetime="${escapeHtml(rel.date)}">${escapeHtml(formatDate(rel.date, c.dateLocale))}</time>`
         : '';
       const dlText = c.downloadVersion.replace('{version}', rel.version);
+      const tag = rel.tag || `v${rel.version}`;
+      const ghUrl = `https://github.com/${repo}/releases/tag/${encodeURIComponent(tag)}`;
+      const sortedAssets = [...(rel.assets || [])].sort(
+        (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind),
+      );
+      const assetsHtml = sortedAssets.length
+        ? `<div class="release-assets" aria-label="${escapeHtml(c.assetsHeading || 'Packages')}">${sortedAssets
+            .map((asset) => {
+              const label = c.assetLabels?.[asset.kind] || asset.kind;
+              const size = formatBytes(asset.size);
+              const text = size ? `${label} · ${size}` : label;
+              return `<a class="release-asset-chip" href="${routes.download}?version=${encodeURIComponent(rel.version)}&amp;package=${encodeURIComponent(asset.kind)}">${escapeHtml(text)}</a>`;
+            })
+            .join('')}</div>`
+        : '';
       const zhData = locale.lang !== 'en' ? zhReleaseNotes[rel.version] : null;
       let notesHtml;
-      if (zhData) {
+      if (zhData?.notes) {
+        notesHtml = markdownToHtml(zhData.notes);
+      } else if (zhData) {
         const secHtml = (zhData.sections || [])
           .map((s) => `<h3>${escapeHtml(s.title)}</h3><p>${escapeHtml(s.body)}</p>`)
           .join('');
@@ -543,7 +568,11 @@ function renderChangelogMain(locale, routes, versions, zhReleaseNotes) {
         <div class="release-meta">
           <div class="release-version-row"><h2>v${escapeHtml(rel.version)}</h2>${badge}</div>
           ${timeHtml}
-          <a href="${routes.download}?version=${encodeURIComponent(rel.version)}">${escapeHtml(dlText)}<i data-icon="ArrowRight"></i></a>
+          <div class="release-links">
+            <a href="${routes.download}?version=${encodeURIComponent(rel.version)}">${escapeHtml(dlText)}<i data-icon="ArrowRight"></i></a>
+            <a class="release-gh-link" href="${escapeHtml(ghUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.viewOnGithub || 'GitHub Release')}<i data-icon="ArrowUpRight"></i></a>
+          </div>
+          ${assetsHtml}
         </div>
         <div class="notes">${notesHtml}</div>
       </article>`;
@@ -607,7 +636,7 @@ function buildDocument({ page, locale, versions, mirrors, zhReleaseNotes, canoni
       ? renderHomeMain(locale, routes)
       : page === 'download'
         ? renderDownloadMain(locale, routes, versions, mirrors)
-        : renderChangelogMain(locale, routes, versions, zhReleaseNotes);
+        : renderChangelogMain(locale, routes, versions, mirrors, zhReleaseNotes);
 
   const embeddedData = {
     lang: locale.lang,

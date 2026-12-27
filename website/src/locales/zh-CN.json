@@ -216,10 +216,17 @@
   "changelog": {
     "backHome": "返回首页",
     "heading": "更新日志",
-    "subtitle": "看看 LumaPane 最近有哪些变化。",
+    "subtitle": "同步自 GitHub Releases 的完整版本变更记录。",
     "downloadVersion": "下载 v{version}",
+    "viewOnGithub": "GitHub Release",
+    "assetsHeading": "发行包",
+    "assetLabels": {
+      "nsis": "安装版",
+      "portable": "便携版",
+      "msi": "MSI"
+    },
     "latestBadge": "最新版",
-    "fallbackHint": "注：该版本暂未提供独立中文摘要，以下展示 GitHub Release 原始说明。",
+    "fallbackHint": "注：该版本暂未提供独立中文译文，以下直接展示 GitHub Release 原始说明。",
     "dateLocale": "zh-CN"
   },
   "footer": {

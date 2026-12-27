@@ -136,9 +136,11 @@ export function initDownloadPage(pageData) {
   const dialogBody = $('#dialog-body');
   const dialogLink = $('#dialog-link');
 
-  const queryVersion = new URLSearchParams(location.search).get('version');
+  const searchParams = new URLSearchParams(location.search);
+  const queryVersion = searchParams.get('version');
+  const queryPkg = searchParams.get('package');
   let userPickedVersion = Boolean(queryVersion);
-  let selectedPkg = 'nsis';
+  let selectedPkg = ['nsis', 'portable', 'msi'].includes(queryPkg) ? queryPkg : 'nsis';
   let selectedVersion = queryVersion || manifest.versions.latest || manifest.versions.releases[0]?.version || '0.1.0';
   let selectedMirrorId = manifest.mirrors.mirrors[0]?.id || 'direct';
 
@@ -355,10 +357,12 @@ export function initChangelogPage(pageData) {
     }).format(parsed);
   };
 
-  const renderReleases = (versions) => {
+  const renderReleases = (versions, mirrors) => {
     const releases = versions.releases || [];
     if (releases.length === 0) return;
     const downloadRoute = pageData.routes?.download || '../download/';
+    const repo = mirrors?.githubRepo || pageData.mirrors?.githubRepo || 'Adcage/LumaPane';
+    const kindOrder = ['nsis', 'portable', 'msi'];
     listRoot.replaceChildren();
 
     for (const rel of releases) {
@@ -390,6 +394,9 @@ export function initChangelogPage(pageData) {
         metaCol.append(timeEl);
       }
 
+      const linksBox = document.createElement('div');
+      linksBox.className = 'release-links';
+
       const dlLink = document.createElement('a');
       dlLink.href = `${downloadRoute}?version=${encodeURIComponent(rel.version)}`;
       dlLink.textContent = (copyText.downloadVersion || 'Download v{version}').replace('{version}', rel.version);
@@ -397,13 +404,48 @@ export function initChangelogPage(pageData) {
         'beforeend',
         '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>',
       );
-      metaCol.append(dlLink);
+      linksBox.append(dlLink);
+
+      const tag = rel.tag || `v${rel.version}`;
+      const ghLink = document.createElement('a');
+      ghLink.className = 'release-gh-link';
+      ghLink.href = `https://github.com/${repo}/releases/tag/${encodeURIComponent(tag)}`;
+      ghLink.target = '_blank';
+      ghLink.rel = 'noopener noreferrer';
+      ghLink.textContent = copyText.viewOnGithub || 'GitHub Release';
+      ghLink.insertAdjacentHTML(
+        'beforeend',
+        '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg>',
+      );
+      linksBox.append(ghLink);
+      metaCol.append(linksBox);
+
+      const sortedAssets = [...(rel.assets || [])].sort(
+        (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind),
+      );
+      if (sortedAssets.length > 0) {
+        const assetsWrap = document.createElement('div');
+        assetsWrap.className = 'release-assets';
+        assetsWrap.setAttribute('aria-label', copyText.assetsHeading || 'Packages');
+        for (const asset of sortedAssets) {
+          const chip = document.createElement('a');
+          chip.className = 'release-asset-chip';
+          chip.href = `${downloadRoute}?version=${encodeURIComponent(rel.version)}&package=${encodeURIComponent(asset.kind)}`;
+          const label = copyText.assetLabels?.[asset.kind] || asset.kind;
+          const size = formatBytes(asset.size);
+          chip.textContent = size ? `${label} · ${size}` : label;
+          assetsWrap.append(chip);
+        }
+        metaCol.append(assetsWrap);
+      }
 
       const notesCol = document.createElement('div');
       notesCol.className = 'notes';
 
       const zhData = pageData.lang !== 'en' ? zhOverrides[rel.version] : null;
-      if (zhData) {
+      if (zhData?.notes) {
+        renderMarkdownNotes(notesCol, zhData.notes);
+      } else if (zhData) {
         const head = document.createElement('h2');
         head.textContent = zhData.headline;
         const summary = document.createElement('p');
@@ -434,7 +476,7 @@ export function initChangelogPage(pageData) {
     }
   };
 
-  loadManifestData(pageData).then(({ versions }) => {
-    renderReleases(versions);
+  loadManifestData(pageData).then(({ versions, mirrors }) => {
+    renderReleases(versions, mirrors);
   });
 }

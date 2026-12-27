@@ -170,8 +170,17 @@ test('initChangelogPage renders localized Chinese notes for 0.1.0 and safe markd
 
     const v1 = dom.window.document.querySelector('#v-0\\.1\\.0');
     assert.ok(v1, '0.1.0 article should render');
-    assert.match(v1.textContent, /窗口管理，从悬浮工具栏开始/);
+    assert.match(v1.textContent, /新增功能/);
+    assert.match(v1.textContent, /WindowStateRegistry/);
     assert.equal(v1.querySelector('a').getAttribute('href'), '../download/?version=0.1.0');
+    assert.equal(
+      v1.querySelector('.release-gh-link')?.getAttribute('href'),
+      'https://github.com/Adcage/LumaPane/releases/tag/v0.1.0',
+    );
+    assert.equal(
+      v1.querySelector('.release-asset-chip')?.getAttribute('href'),
+      '../download/?version=0.1.0&package=nsis',
+    );
   } finally {
     globalThis.fetch = origFetch;
     restore();

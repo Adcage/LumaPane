@@ -216,8 +216,15 @@
   "changelog": {
     "backHome": "Back to Home",
     "heading": "Changelog",
-    "subtitle": "See what changed across recent LumaPane releases.",
+    "subtitle": "Release history synchronized with GitHub Releases.",
     "downloadVersion": "Download v{version}",
+    "viewOnGithub": "GitHub Release",
+    "assetsHeading": "Packages",
+    "assetLabels": {
+      "nsis": "Installer",
+      "portable": "Portable",
+      "msi": "MSI"
+    },
     "latestBadge": "Latest",
     "fallbackHint": "",
     "dateLocale": "en-US"
