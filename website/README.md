@@ -33,8 +33,30 @@ pnpm preview:website  # 本地预览 website/dist/ 生产产物
 ### 常用环境变量
 
 * `WEBSITE_BASE_PATH`：静态资源与规范路由前缀，默认 `/`；GitHub Pages 子路径部署时由 CI 自动传入 `/LumaPane/`。
-* `WEBSITE_SITE_URL`：写入 `<link rel="canonical">`、`hreflang` 与 `sitemap.xml` 的主站域名（如 `https://your-domain.example`）。
+* `WEBSITE_SITE_URL`：写入 `<link rel="canonical">`、`hreflang` 与 `sitemap.xml` 的主站域名（如 `https://lumapane.adcage.top`）。
 * `WEBSITE_MANIFEST_PATH`：可选覆盖 `versions.json` 来源路径；未设置时自动从仓库根目录 `CHANGELOG.md` 提取结构。
+* `WEBSITE_UMAMI_SCRIPT_URL` / `WEBSITE_UMAMI_WEBSITE_ID` / `WEBSITE_UMAMI_DOMAINS`：可选 Umami 统计注入参数；配置后构建期自动在全部 6 个静态页注入统计脚本，未配置时不发送任何统计请求。
+
+---
+
+## 四、访问量来源与下载量后台统计（Umami）
+
+官网已内置零耦合事件打点（无第三方 Cookie、未配置统计地址时不产生任何网络请求）：
+
+* **自动统计指标**：页面 PV/UV、来源域名（Referer）、搜索引擎关键词/入口页、地区与系统、中英文页面访问占比。
+* **自定义事件**：
+  * `download-click`：附带 `{ source: "home-hero" | "home-endcap" | "download-page", version, package: "nsis" | "portable" | "msi", channel, lang }`，即使走第三方 GitHub 中转缓存也能精准统计每次下载点击。
+  * `github-click`：附带 `{ source: "header" | "hero" | "mobile-menu" | "footer", lang }`。
+
+### 启用步骤（自建国内服务器或 Umami Cloud 二选一）
+
+1. **方式 A（推荐，国内直连不丢数）**：在自有服务器使用 [`deploy/umami-docker-compose.yml`](deploy/umami-docker-compose.yml) 启动 Umami，并通过 OpenResty/Nginx 反代至独立子域名（如 `https://stats.adcage.top`），在后台新增站点 `lumapane.adcage.top` 获取 `Website ID`。
+2. **方式 B（零部署）**：在 [Umami Cloud](https://cloud.umami.is/) 免费创建站点获取脚本地址和 `Website ID`。
+3. 在 GitHub 仓库 **Settings → Secrets and variables → Actions → Variables** 新增：
+   * `WEBSITE_UMAMI_SCRIPT_URL`（例如 `https://stats.adcage.top/collect.js` 或 `https://cloud.umami.is/script.js`）
+   * `WEBSITE_UMAMI_WEBSITE_ID`（后台生成的 UUID）
+   * （可选）`WEBSITE_UMAMI_DOMAINS`（例如 `lumapane.adcage.top`，避免预览/测试域名污染正式数据）
+4. 手动触发一次 **Actions → Deploy Website (GitHub Pages)**，全站统计即刻生效。
 
 ---
 

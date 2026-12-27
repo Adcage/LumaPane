@@ -30,11 +30,14 @@
     "themeToDark": "切换到深色",
     "themeToLight": "切换到浅色",
     "menu": "菜单",
+    "github": "GitHub",
+    "githubAria": "访问 LumaPane GitHub 开源仓库",
     "langSwitch": "EN",
     "langSwitchAria": "Switch to English"
   },
   "hero": {
     "platform": "Windows 10 / 11",
+    "githubBadge": "GPL-3.0 开源 · GitHub",
     "titleLine1": "窗口在前，",
     "titleAccent": "专注不变。",
     "subtitleLine1": "把参考画面留在手边。",

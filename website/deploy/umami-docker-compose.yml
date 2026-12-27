@@ -1,0 +1,43 @@
+# LumaPane 官网轻量访问与下载统计（Umami 自建参考配置）
+# 用途：部署在国内自有服务器，仅监听本机 127.0.0.1:3000，再由 OpenResty/Nginx 反代至独立子域名（例如 stats.adcage.top）。
+# 启动前请先在同目录创建 .env 文件并替换强随机密码与 APP_SECRET：
+#   UMAMI_DB_PASSWORD=change_me_strong_password
+#   UMAMI_APP_SECRET=change_me_32_char_random_secret
+#
+# 启动命令：docker compose -f umami-docker-compose.yml up -d
+# 默认首次登录：admin / umami（登录后请立即修改密码）
+
+services:
+  umami:
+    image: ghcr.io/umami-software/umami:postgresql-latest
+    container_name: lumapane-umami
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:-replace_me}@umami-db:5432/umami
+      DATABASE_TYPE: postgresql
+      APP_SECRET: ${UMAMI_APP_SECRET:-replace_me_with_random_secret}
+      TRACKER_SCRIPT_NAME: collect.js
+    depends_on:
+      umami-db:
+        condition: service_healthy
+
+  umami-db:
+    image: postgres:16-alpine
+    container_name: lumapane-umami-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: ${UMAMI_DB_PASSWORD:-replace_me}
+    volumes:
+      - umami_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami -d umami"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  umami_pgdata:

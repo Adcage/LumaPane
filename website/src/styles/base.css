@@ -16,7 +16,7 @@ button:active { transform:scale(.98); }
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible { outline:3px solid #2696ff; outline-offset:3px; }
 img { max-width:100%; display:block; object-fit:cover; }
 svg { width:1.2em; height:1.2em; flex:none; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round; }
-svg.win { width:1em; height:1em; stroke:none; fill:currentColor; }
+svg.win,svg.brand-mark { width:1em; height:1em; stroke:none; fill:currentColor; }
 .wrap { width:min(88%,1240px); margin-inline:auto; }
 .bar,footer .wrap,.under { justify-content:space-between; }
 .bar { height:calc(var(--nav) - 1px); position:relative; z-index:4; gap:14px; }

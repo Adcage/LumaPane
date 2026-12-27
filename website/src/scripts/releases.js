@@ -1,4 +1,4 @@
-import { $, all, pressed } from './shared.js';
+import { $, all, pressed, trackEvent } from './shared.js';
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
@@ -291,7 +291,14 @@ export function initHomeDirectDownload(pageData) {
       const originUrl = `https://github.com/${repo}/releases/download/${tag}/${nsisAsset.name}`;
       const finalUrl = (defaultMirror.template || '{url}').replace('{url}', originUrl);
       const sizeText = formatBytes(nsisAsset.size);
-      latestMeta = { ready: true, version: latest.version, fileName: nsisAsset.name, sizeText, url: finalUrl };
+      latestMeta = {
+        ready: true,
+        version: latest.version,
+        fileName: nsisAsset.name,
+        sizeText,
+        channel: defaultMirror.id || 'direct',
+        url: finalUrl,
+      };
       buttons.forEach((btn) => {
         btn.href = finalUrl;
         btn.setAttribute('target', '_blank');
@@ -317,7 +324,16 @@ export function initHomeDirectDownload(pageData) {
 
   buttons.forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (latestMeta?.ready) showToast(latestMeta);
+      if (latestMeta?.ready) {
+        trackEvent('download-click', {
+          source: btn.id === 'endcap-download' ? 'home-endcap' : 'home-hero',
+          version: latestMeta.version,
+          package: 'nsis',
+          channel: latestMeta.channel || 'direct',
+          lang: pageData.lang || 'zh-CN',
+        });
+        showToast(latestMeta);
+      }
     });
   });
 
@@ -566,7 +582,15 @@ export function initDownloadPage(pageData) {
           if (linkText) linkText.textContent = copyText.dialogOpenReleases || 'GitHub Releases';
         }
         dialog.showModal();
+        return;
       }
+      trackEvent('download-click', {
+        source: 'download-page',
+        version: release.version,
+        package: selectedPkg,
+        channel: selectedMirrorId,
+        lang: pageData.lang || 'zh-CN',
+      });
     };
   }
 

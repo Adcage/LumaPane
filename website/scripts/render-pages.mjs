@@ -222,10 +222,11 @@ function buildRoutes(locale, page) {
   };
 }
 
-function renderHeader(locale, routes, currentPage) {
+function renderHeader(locale, routes, currentPage, githubRepo) {
   const nav = locale.nav;
   const targetLang = locale.lang === 'en' ? 'zh-CN' : 'en';
   const cur = (name) => (currentPage === name ? ' aria-current="page"' : '');
+  const repoUrl = `https://github.com/${githubRepo || 'Adcage/LumaPane'}`;
 
   return `<header>
     <div class="bar wrap">
@@ -236,8 +237,10 @@ function renderHeader(locale, routes, currentPage) {
         <a href="${routes.changelog}"${cur('changelog')}>${escapeHtml(nav.changes)}</a>
         <a href="${routes.help}">${escapeHtml(nav.help)}</a>
         <a href="${routes.download}" class="mobile-only"${cur('download')}>${escapeHtml(nav.download)}</a>
+        <a href="${escapeHtml(repoUrl)}" class="mobile-only" target="_blank" rel="noopener noreferrer" data-track-github="mobile-menu"><i data-icon="Github"></i>${escapeHtml(nav.github || 'GitHub')}</a>
       </nav>
       <div class="header-actions">
+        <a class="gh-icon-btn" href="${escapeHtml(repoUrl)}" target="_blank" rel="noopener noreferrer" data-track-github="header" aria-label="${escapeHtml(nav.githubAria || 'GitHub')}" title="${escapeHtml(nav.github || 'GitHub')}"><i data-icon="Github"></i></a>
         <a class="lang-toggle" href="${routes.altLang}" data-target-lang="${targetLang}" aria-label="${escapeHtml(nav.langSwitchAria)}" hreflang="${targetLang === 'en' ? 'en' : 'zh-CN'}"><i data-icon="Globe"></i><span>${escapeHtml(nav.langSwitch)}</span></a>
         <button type="button" id="theme" aria-label="${escapeHtml(nav.themeToDark)}" title="${escapeHtml(nav.themeToDark)}"><i data-icon="Moon"></i></button>
         <a class="nav-cta" href="${routes.download}"${cur('download')}><i data-icon="Download"></i>${escapeHtml(nav.download)}</a>
@@ -256,7 +259,7 @@ function renderFooter(locale, routes, githubRepo) {
         <a href="${routes.help}">${escapeHtml(f.help)}</a>
         <a href="${routes.changelog}">${escapeHtml(f.changes)}</a>
         <a href="${routes.download}">${escapeHtml(f.download)}</a>
-        <a href="https://github.com/${escapeHtml(githubRepo)}" target="_blank" rel="noopener noreferrer">${escapeHtml(f.github)}</a>
+        <a href="https://github.com/${escapeHtml(githubRepo)}" target="_blank" rel="noopener noreferrer" data-track-github="footer">${escapeHtml(f.github)}</a>
       </div>
     </div>
   </footer>`;
@@ -352,7 +355,10 @@ function renderHomeMain(locale, routes, versions, mirrors) {
       <section class="hero studio">
         <div class="wrap stage">
           <div class="intro">
-            <div class="platform"><i data-icon="Windows"></i> ${escapeHtml(h.platform)}</div>
+            <div class="platform-row">
+              <div class="platform"><i data-icon="Windows"></i> ${escapeHtml(h.platform)}</div>
+              <a class="hero-gh-pill" href="https://github.com/${escapeHtml(mirrors.githubRepo || 'Adcage/LumaPane')}" target="_blank" rel="noopener noreferrer" data-track-github="hero"><i data-icon="Github"></i><span>${escapeHtml(h.githubBadge || 'GitHub')}</span><i data-icon="ArrowUpRight"></i></a>
+            </div>
             <h1>${escapeHtml(h.titleLine1)}<br><span>${escapeHtml(h.titleAccent)}</span></h1>
             <p>${escapeHtml(h.subtitleLine1)}<br>${escapeHtml(h.subtitleLine2)}</p>
             <div class="actions">
@@ -743,8 +749,16 @@ function buildDocument({ page, locale, versions, mirrors, zhReleaseNotes, canoni
   ]
     .filter(Boolean)
     .join('\n');
+  const umamiScriptUrl = (process.env.WEBSITE_UMAMI_SCRIPT_URL || '').trim();
+  const umamiWebsiteId = (process.env.WEBSITE_UMAMI_WEBSITE_ID || '').trim();
+  const umamiDomains = (process.env.WEBSITE_UMAMI_DOMAINS || '').trim();
+  const umamiScriptTag =
+    umamiScriptUrl && umamiWebsiteId
+      ? `  <script defer src="${escapeHtml(umamiScriptUrl)}" data-website-id="${escapeHtml(umamiWebsiteId)}"${umamiDomains ? ` data-domains="${escapeHtml(umamiDomains)}"` : ''}></script>\n`
+      : '';
   const keywordsMeta = seo.keywords ? `  <meta name="keywords" content="${escapeHtml(seo.keywords)}">\n` : '';
   const ogImageUrl = `${canonicalBase}logo.png`;
+  const githubRepo = mirrors.githubRepo || 'Adcage/LumaPane';
 
   return `<!doctype html>
 <html lang="${escapeHtml(locale.htmlLang)}" data-theme="light">
@@ -776,12 +790,12 @@ ${keywordsMeta}${verificationMetas ? `${verificationMetas}\n` : ''}  <title>${es
   ${buildJsonLd(page, locale, canonicalUrl, canonicalBase, versions, mirrors)}
   <script>try { if (localStorage.getItem('lumapane-fusion') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch {}</script>
   <script id="lumapane-page-data" type="application/json">${escapeJsonScript(embeddedData)}</script>
-  <script type="module" src="${entryScript}"></script>
+${umamiScriptTag}  <script type="module" src="${entryScript}"></script>
 </head>
 <body class="${page === 'home' ? 'is-home' : 'is-subpage'}">
-  ${renderHeader(locale, routes, page)}
+  ${renderHeader(locale, routes, page, githubRepo)}
   ${mainHtml}
-  ${renderFooter(locale, routes, mirrors.githubRepo || 'Adcage/LumaPane')}
+  ${renderFooter(locale, routes, githubRepo)}
 </body>
 </html>
 `;

@@ -44,10 +44,12 @@ test(`${caseMeta.id} routes-and-interactions`, async ({ page, evidence }) => {
     .toBe(true);
   await capture('home-zh-light');
 
-  // SEO 标签校验（canonical + hreflang + JSON-LD）
+  // SEO 标签与 GitHub 双露出校验（canonical + hreflang + JSON-LD + 顶栏/Hero GitHub）
   await expect(page.locator('link[rel="canonical"]')).toHaveCount(1);
   await expect(page.locator('link[rel="alternate"][hreflang="zh-CN"]')).toHaveCount(1);
   await expect(page.locator('link[rel="alternate"][hreflang="en"]')).toHaveCount(1);
+  await expect(page.locator('.gh-icon-btn')).toHaveAttribute('href', /github\.com\/Adcage\/LumaPane$/);
+  await expect(page.locator('.hero-gh-pill')).toHaveAttribute('href', /github\.com\/Adcage\/LumaPane$/);
   const jsonLd = await page.locator('script[type="application/ld+json"]').textContent();
   expect(jsonLd).toContain('SoftwareApplication');
 

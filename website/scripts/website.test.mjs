@@ -219,6 +219,27 @@ test('initHomeDirectDownload binds Hero and Endcap buttons directly to latest re
     assert.equal(dom.window.document.querySelector('#hero-download')?.getAttribute('href'), expectedHref);
     assert.equal(dom.window.document.querySelector('#endcap-download')?.getAttribute('href'), expectedHref);
     assert.match(dom.window.document.querySelector('#hero-dl-info')?.textContent || '', /v0\.2\.0/);
+    assert.equal(
+      dom.window.document.querySelector('.gh-icon-btn')?.getAttribute('href'),
+      'https://github.com/Adcage/LumaPane',
+    );
+    assert.equal(
+      dom.window.document.querySelector('.hero-gh-pill')?.getAttribute('href'),
+      'https://github.com/Adcage/LumaPane',
+    );
+
+    const tracked = [];
+    dom.window.umami = { track: (name, props) => tracked.push({ name, props }) };
+    dom.window.document.querySelector('#hero-download')?.click();
+    assert.equal(tracked.length, 1);
+    assert.equal(tracked[0].name, 'download-click');
+    assert.deepEqual(tracked[0].props, {
+      source: 'home-hero',
+      version: '0.2.0',
+      package: 'nsis',
+      channel: 'gh-proxy',
+      lang: 'zh-CN',
+    });
   } finally {
     globalThis.fetch = origFetch;
     restore();

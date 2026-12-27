@@ -81,6 +81,9 @@ jobs:
           WEBSITE_SITE_URL: ${{ vars.WEBSITE_SITE_URL || 'https://lumapane.adcage.top' }}
           WEBSITE_GOOGLE_SITE_VERIFICATION: ${{ vars.WEBSITE_GOOGLE_SITE_VERIFICATION }}
           WEBSITE_BAIDU_SITE_VERIFICATION: ${{ vars.WEBSITE_BAIDU_SITE_VERIFICATION }}
+          WEBSITE_UMAMI_SCRIPT_URL: ${{ vars.WEBSITE_UMAMI_SCRIPT_URL }}
+          WEBSITE_UMAMI_WEBSITE_ID: ${{ vars.WEBSITE_UMAMI_WEBSITE_ID }}
+          WEBSITE_UMAMI_DOMAINS: ${{ vars.WEBSITE_UMAMI_DOMAINS }}
         run: pnpm build:website
 
       - name: Upload Pages artifact

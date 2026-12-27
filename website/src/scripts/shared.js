@@ -17,6 +17,16 @@ export function readPageData() {
 
 export const isDark = () => document.documentElement.dataset.theme === 'dark';
 
+export function trackEvent(name, props = {}) {
+  try {
+    if (typeof window !== 'undefined' && window.umami && typeof window.umami.track === 'function') {
+      window.umami.track(name, props);
+    }
+  } catch {
+    /* 统计脚本未加载或被拦截时静默跳过 */
+  }
+}
+
 export function initChrome(pageData, onThemeChange) {
   hydrateIcons(document);
 
@@ -79,6 +89,15 @@ export function initChrome(pageData, onThemeChange) {
   if (header && !document.body.classList.contains('is-home')) {
     header.classList.add('raised');
   }
+
+  all('[data-track-github]').forEach((link) => {
+    link.addEventListener('click', () => {
+      trackEvent('github-click', {
+        source: link.dataset.trackGithub || 'unknown',
+        lang: pageData.lang || 'zh-CN',
+      });
+    });
+  });
 
   return { applyTheme, setMenu };
 }

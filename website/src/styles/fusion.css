@@ -16,8 +16,9 @@ body.is-home main { margin-top:calc(-1 * var(--nav)); }
 header { position:fixed; inset:0 0 auto; z-index:20; transition:background .25s,border-color .25s; border-bottom:1px solid transparent; }
 header.raised { background:var(--glass); backdrop-filter:blur(24px) saturate(160%); border-color:var(--line); }
 
-#theme { width:40px; height:40px; border-radius:50%; }
-#theme:hover { background:var(--line); }
+#theme,.gh-icon-btn { width:40px; height:40px; border-radius:50%; }
+#theme:hover,.gh-icon-btn:hover { background:var(--line); color:var(--accent); }
+.gh-icon-btn svg { width:20px; height:20px; }
 .nav-cta { background:var(--surface); color:var(--ink); border-color:var(--line); }
 .nav-cta:hover { background:var(--tint); }
 nav a[aria-current] { color:var(--accent); }
@@ -86,7 +87,12 @@ nav a[aria-current] { color:var(--accent); }
 .hero .sequence { transform:translate3d(0,calc(25px * var(--enter)),0); }
 .stage { display:grid; grid-template-columns:39% 61%; align-items:center; row-gap:clamp(16px,4vh,60px); }
 .stage>* { min-width:0; }
+.platform-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .platform { color:var(--muted); font-size:clamp(15px,1.2vw,18px); }
+.hero-gh-pill { font-size:13px; font-weight:500; color:var(--muted); padding:4px 11px; border-radius:999px; border:1px solid var(--line); background:var(--glass); gap:6px; transition:border-color .2s,color .2s,background .2s; }
+.hero-gh-pill:hover { border-color:var(--accent); color:var(--accent); background:var(--tint); }
+.hero-gh-pill svg.brand-mark { width:14px; height:14px; }
+.hero-gh-pill svg:last-child { width:14px; height:14px; opacity:.75; }
 .intro h1,.lab-intro h2,.story-slide h2 { font-size:clamp(48px,5.35vw,83px); line-height:1.18; letter-spacing:-.046em; margin:26px 0 22px; }
 html[lang="en"] .intro h1,html[lang="en"] .lab-intro h2,html[lang="en"] .story-slide h2 { font-size:clamp(42px,4.5vw,70px); }
 .intro h1 span,.story-slide h2 span,.lab-intro h2 { color:transparent; background:linear-gradient(112deg,var(--ink) 20%,#236bda 94%); background-clip:text; }
